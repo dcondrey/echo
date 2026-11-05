@@ -671,20 +671,23 @@ q = 2^128 is the field size:
   constraints;
 * each GKR layer contributes `(5j+2)/q`;
 * a multiset fingerprint over N leaves of arity a contributes `N*a/q`;
-* ring switching contributes per {{DP24}};
-* BaseFold's query phase contributes at most 2^-96 by construction, with its
-  folding phase per {{DP24}}.
+* ring switching contributes `(kappa + 2l')/q` with kappa = 7 {{DP24}};
+* BaseFold's folding phase contributes `2l/q + 2^(l+R)/q`, with R the log
+  inverse rate, and its query phase at most 2^-96 by construction {{DP24}}.
 
-At 100,000 events every algebraic term is at most about 2^-103. The query
-phase therefore dominates, and the target is 96 bits.
+At 100,000 events every algebraic term is at most about 2^-103, and the
+folding term is about 2^-104 for a 2^24-element codeword. The query phase
+therefore dominates, and the target is 96 bits. The folding term caps what
+more queries can buy at about 103 bits for this codeword size.
 
 Each prover message precedes the challenge that depends on it. The
 non-interactive bound against an adversary making Q hash queries is
 therefore about Q times the largest per-round error {{BCS16}}.
 
-The exact constants of the ring-switching, BaseFold folding and
-zero-knowledge batching terms are being computed. They will be stated in a
-later version.
+The soundness cost of the zero-knowledge mask batching {{D25}} is not yet
+stated here. It is expected to be of the order of the folding term. The
+constants above will be checked against the current revisions of {{DP24}} and
+{{D25}}.
 
 ## Zero Knowledge
 

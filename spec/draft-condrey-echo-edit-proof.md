@@ -1,0 +1,819 @@
+---
+title: "ECHO: Zero-Knowledge Proofs of Plain-Text Editing Histories"
+abbrev: "ECHO Editing-History Proofs"
+docname: draft-condrey-echo-edit-proof-00
+category: exp
+submissiontype: IETF
+ipr: trust200902
+area: Security
+keyword:
+  - zero-knowledge proof
+  - editing history
+  - provenance
+  - sumcheck
+stand_alone: yes
+pi: [toc, sortrefs, symrefs]
+
+author:
+  -
+    fullname: David Condrey
+    email: davidcondrey@gmail.com
+
+normative:
+  RFC3629:
+  FIPS180-4:
+    title: "Secure Hash Standard (SHS)"
+    author:
+      org: National Institute of Standards and Technology
+    date: 2015-08
+    seriesinfo:
+      FIPS: "180-4"
+    target: https://doi.org/10.6028/NIST.FIPS.180-4
+  BINIUS64:
+    title: "Binius64 reference implementation, commit ca91c46c24d8"
+    author:
+      org: Binius
+    date: 2026-10-29
+    target: https://github.com/binius-zk/binius64
+
+informative:
+  RFC7942:
+  RFC9334:
+  DP24:
+    title: "Polylogarithmic Proofs for Multilinears over Binary Towers"
+    author:
+      - name: Benjamin E. Diamond
+      - name: Jim Posen
+    date: 2024
+    seriesinfo:
+      "IACR ePrint": "2024/504"
+    target: https://eprint.iacr.org/2024/504
+  D25:
+    title: "Zero-knowledge BaseFold over binary fields"
+    author:
+      - name: Benjamin E. Diamond
+    date: 2025
+    seriesinfo:
+      "IACR ePrint": "2025/1015"
+    target: https://eprint.iacr.org/2025/1015
+  LIBRA:
+    title: "Libra: Succinct Zero-Knowledge Proofs with Optimal Prover Computation"
+    author:
+      - name: Tiancheng Xie
+      - name: Jiaheng Zhang
+      - name: Yupeng Zhang
+      - name: Charalampos Papamanthou
+      - name: Dawn Song
+    date: 2019
+    seriesinfo:
+      "IACR ePrint": "2019/317"
+    target: https://eprint.iacr.org/2019/317
+  GKR:
+    title: "Delegating Computation: Interactive Proofs for Muggles"
+    author:
+      - name: Shafi Goldwasser
+      - name: Yael Tauman Kalai
+      - name: Guy N. Rothblum
+    date: 2008
+    seriesinfo:
+      DOI: 10.1145/1374376.1374396
+  BCS16:
+    title: "Interactive Oracle Proofs"
+    author:
+      - name: Eli Ben-Sasson
+      - name: Alessandro Chiesa
+      - name: Nicholas Spooner
+    date: 2016
+    seriesinfo:
+      "IACR ePrint": "2016/116"
+    target: https://eprint.iacr.org/2016/116
+  BLUM91:
+    title: "Checking the Correctness of Memories"
+    author:
+      - name: Manuel Blum
+      - name: William Evans
+      - name: Peter Gemmell
+      - name: Sampath Kannan
+      - name: Moni Naor
+    date: 1991
+    seriesinfo:
+      DOI: 10.1109/SFCS.1991.185352
+  ECHO-REPO:
+    title: "ECHO research repository: reference machine, AIR checker and native prover"
+    author:
+      - name: David Condrey
+    date: 2026
+
+--- abstract
+
+This document specifies ECHO, an experimental protocol in which a prover
+convinces a verifier that a public final plain-text document, with its final
+selection, results from a private editing history of a public number of
+events. The history is bound to checkpoint values that a capture device
+signed while the history was recorded. The proof reveals no history content
+beyond the public statement. The document defines the editing semantics, a
+canonical piece-table encoding of a history, the checkpoint binding, the
+relation being proven, and a proof system built from masked sumcheck
+arguments over GF(2^128) with a zero-knowledge BaseFold polynomial
+commitment. This version fixes the relation and the proof-system components.
+Their arithmetization is provisional and expected to change.
+
+--- middle
+
+# Introduction
+
+Writing tools increasingly record how a document came to be: a capture
+device observes every edit, and later a reader asks whether the final text
+was produced by that recorded process. Revealing the history answers the
+question but discloses drafts, deletions and timing that authors usually
+consider private. ECHO lets the holder of a history prove a narrow statement
+about it without revealing it:
+
+* a history of exactly E events, each valid under the plain-text editing
+  rules of {{history}}, transforms some initial document into the public final
+  text F with the public final selection; and
+* that history and the content it inserted are the ones committed to by
+  checkpoint values that a capture device signed during the session
+  ({{binding}}).
+
+The proof does not establish that a human typed the events, that the device
+was honest, or anything about the timing of the events. {{security}} explains
+these limits. Timing evidence, when needed, stays in the natively verified
+signed checkpoints and is outside this relation.
+
+## Status of This Version
+
+This is an experimental -00. It fixes the editing semantics, the piece-table
+encoding, the checkpoint binding and the relation, and it specifies the
+proof-system components and their composition. Two parts are not yet complete
+enough for an independent interoperable implementation:
+
+1. The arithmetization of the relation into the proof system's constraints
+   ({{arith}}) is specified as a constraint inventory, with a reference checker
+   that agrees with the relation on every tested mutant. Its encoding into
+   the proof system's committed columns is provisional. The proof system meets
+   its performance targets only with a packed-bit constraint phase that this
+   version does not yet specify.
+2. The Fiat-Shamir transcript is specified by reference to a pinned revision
+   of {{BINIUS64}}. A self-contained byte-level description is planned for a
+   later version.
+
+The test vectors in {{vectors}} exercise the complete composite proof system on
+a small statement. Vectors for the full relation will follow its
+arithmetization.
+
+# Conventions and Definitions
+
+{::boilerplate bcp14-tagged}
+
+Byte strings are written in hexadecimal. `||` denotes concatenation. `u32le(x)`
+and `u64le(x)` are the 4- and 8-byte little-endian encodings of an unsigned
+integer. All lengths and offsets count bytes.
+
+Capture Device:
+: The software that observes editing and signs checkpoint values. In the
+  terms of {{RFC9334}} it plays the role of an Attester, and its signed
+  checkpoints are Evidence.
+
+Prover:
+: The party that holds the history and produces a proof.
+
+Verifier:
+: The party that checks a proof against a public statement. It
+  corresponds to a Relying Party, or to a Verifier that produces an
+  Attestation Result, in {{RFC9334}}.
+
+History:
+: An initial state followed by a sequence of events ({{history}}).
+
+Statement:
+: The public input of the relation ({{relation}}).
+
+Witness:
+: The private input of the relation ({{relation}}).
+
+Content Array:
+: A byte string holding the initial text followed by every inserted
+  byte string, from which every document of the history is assembled
+  ({{piece}}).
+
+# Protocol Overview
+
+~~~ ascii-art
+ +----------------+  checkpoint values   +--------+
+ | Capture Device |--------------------->| Signed |
+ | (records the   |  (h, g), signed      | Check- |
+ |  history)      |                      | points |
+ +-------+--------+                      +---+----+
+         | history, content array, blind     |
+         v                                   v
+     +--------+   proof, statement    +----------+
+     | Prover |---------------------->| Verifier |
+     +--------+                       +----------+
+~~~
+
+The capture device maintains the piece-table encoding of {{piece}} while
+the user edits. At checkpoints it computes the chain values of {{binding}} and
+signs them. Later the prover, which may be the same software, takes the
+history, content array and blind, and produces a proof for a statement naming
+the final text, the final selection, the event count, the content class and
+the signed checkpoint values. The verifier checks the checkpoint signatures,
+which is out of scope here, and then the proof.
+
+# Editing Histories {#history}
+
+## Documents and Positions
+
+A document is a byte string that is valid UTF-8 {{RFC3629}}. Malformed
+sequences, overlong encodings and encoded surrogates are invalid. Documents
+are not normalized: no Unicode normalization, newline translation, BOM
+removal or trailing-newline insertion is applied. A position in a document
+of length n is an integer in \[0, n\] that is a scalar boundary: either 0, n,
+or the offset of a byte that is not a UTF-8 continuation byte (10xxxxxx).
+
+## State
+
+The state is `(D, anchor, focus, focused)`: a document D, two positions in D,
+and a Boolean. Anchor and focus are kept separately, so the direction of a
+selection is preserved.
+
+## Events
+
+Each event carries a nondecreasing timestamp in microseconds in
+\[0, 2^63-1\], relative to the session start, and is one of:
+
+replace(start, removed, inserted):
+: `start` and `start + removed` MUST be positions of D, `inserted` MUST be
+  valid UTF-8, and the new document is
+  `D[0:start] || inserted || D[start+removed:]`. Either `removed > 0` or
+  `inserted` is nonempty, and the new document MUST differ from D. The event
+  also carries the post-event selection, either explicitly
+  `(anchor, focus, focused)` or as "collapsed" with a `focused` flag. A
+  collapsed selection is the position just after the inserted text, or at
+  `start` when nothing is inserted.
+
+observe(anchor, focus, focused):
+: The document is unchanged. The selection MUST differ from the current
+  selection.
+
+Every selection position MUST be a position of the document it refers to.
+
+## Limits
+
+A history MUST satisfy these limits:
+
+| Quantity | Limit |
+|---|---|
+| events E | 100,000 |
+| document length at any time | 2^20 bytes |
+| total inserted bytes | 2^24 bytes |
+| timestamps | 2^63 - 1 |
+{: title="History limits"}
+
+# Piece-Table Encoding {#piece}
+
+The checkpoint binding and the relation refer to a history through a piece
+table, which the capture device and the prover MUST maintain identically.
+
+## Content Array and Content Class
+
+The content array starts with the initial document. For each replacement
+with nonempty `inserted`, the device appends `inserted` unless an identical
+byte string was appended earlier, in which case it reuses the earlier
+offset. Before the first event and before each event whose index is a
+checkpoint count ({{binding}}), the array is padded with zero bytes to a
+multiple of 64. The content class C is the smallest power of two that is at
+least 64 and at least the array's length. The array is then padded with zero
+bytes to length C.
+
+The content array MUST be valid UTF-8 as a whole. Because every inserted
+string and the initial document are valid UTF-8 and zero bytes are ASCII,
+this holds for an honestly built array.
+
+## Rows
+
+A row is a tuple `(base, len, next, alive)` naming the content-array slice
+`[base, base+len)`. Rows are numbered 0, 1, 2, ... in allocation order. Two
+sentinels exist: HEAD, whose `next` names the first row, and TAIL. The
+document is the concatenation of the slices of the live rows reached from
+HEAD.
+
+Initially, if the initial document has length L0 > 0, row 0 is
+`(0, L0, TAIL, alive)` and HEAD.next is row 0. Otherwise no row exists and
+HEAD.next is TAIL. The allocation counter starts at 1 if L0 > 0 and at 0
+otherwise.
+
+## Canonical Positions
+
+A position p of the current document is encoded as `(HEAD, 0)` when p = 0,
+and otherwise as `(r, k)`, where r is the row whose slice holds byte p-1 of
+the document and k is p minus the document offset at which row r starts.
+Thus 1 <= k <= len(r).
+
+## Applying a Replacement
+
+A replacement with canonical start position (r, k), removal length m and
+insertion `(B, L)` (the insertion's offset and length in the content array,
+with B = 0 when L = 0) is applied as follows:
+
+1. Cut: if r is not HEAD and k < len(r), split row r. Row r becomes
+   `(base, k, c, alive)`, and a new row c (the allocation counter, which
+   then increments) becomes `(base+k, len-k, next_r, alive)`. Let q be the
+   row after the cut point: row c after a split, otherwise next_r.
+2. Delete: while m > 0, let `take = min(len(q), m)`. If take = len(q), mark
+   q dead and continue with q's successor. Otherwise shrink q to
+   `(base+take, len-take, next, alive)`, which MUST leave base+take at a
+   scalar boundary of the content array. Subtract take from m.
+3. Insert: if L > 0, allocate row n = `(B, L, q, alive)`.
+4. Link: set the `next` of the cut row r (HEAD when r is HEAD) to n if
+   L > 0, and otherwise to q.
+
+When `removed = len(inserted) > 0`, the new document differs from the old
+exactly when the removed bytes differ from the inserted bytes. The witness
+names the first differing index j, with 0 <= j < L, and the encoding checks
+one byte pair.
+
+## Event Records
+
+Each event has an 18-byte record:
+
+* observe: 18 zero bytes.
+* replace: `0x01 || u32le(row) || u24le(k) || u24le(removed) ||
+  u32le(B) || u24le(L)`, where `(row, k)` is the canonical start position,
+  with row = 0xFFFFFFFF for HEAD.
+
+Timestamps and selections are not part of the record. {{binding}} explains why.
+
+# Checkpoint Binding {#binding}
+
+Let `H(tag, x1, ..., xk) = SHA-256("echo-bind-v1/" || tag || 0x00 || x1 ||
+... || xk)` {{FIPS180-4}}. For a 32-byte seed s and a byte string X of
+length a multiple of 64, `chain(s, X)` is the sequence
+`s_0 = s`, `s_{i+1} = H("block", s_i, X[64i : 64i+64])`.
+
+The capture device chooses a secret 32-byte blind and a nondecreasing list of
+checkpoint counts `0 = n_0 <= n_1 <= ... <= n_m = E`. It maintains:
+
+* the record stream: the concatenation of event records, zero-padded to a
+  multiple of 64 bytes at each checkpoint count n, that is, before record n,
+  or at the end when n = E;
+* `h = chain(H("genesis", session, blind, u32le(L0)), record stream)`;
+* `g = chain(H("content", blind), content array)`.
+
+The checkpoint value for count n is `(h_a, g_b)`. Here `a` is the number of
+64-byte blocks of the record stream before record n, and
+`b = ceil(end_n / 64)`, where end_n is the largest `B + L` over the first n
+replacements, or L0 if larger. `g_b` thus covers every content byte that the
+first n events reference.
+
+The device signs each checkpoint value. The signature format belongs to the
+capture system and is out of scope. The blind keeps checkpoint values from
+revealing low-entropy content. Timestamps and selections are excluded,
+because no proven output depends on them.
+
+This version uses SHA-256 in H. A later version is expected to replace it
+with a hash whose arithmetization is cheaper. That change will alter the
+profile identifier.
+
+# Statement, Witness and Relation {#relation}
+
+The statement is:
+
+* the profile identifier "echo-edit-plaintext-v0";
+* the 32-byte session identifier;
+* the event count E;
+* the content class C;
+* the final text F;
+* the final selection `(anchor, focus, focused)`, as positions of F;
+* the checkpoint values `(h, g)` for counts n_0 .. n_m, in order.
+
+The witness is:
+
+* the content array of length C;
+* L0;
+* the initial selection, as canonical positions;
+* the session start time;
+* the blind;
+* the checkpoint counts;
+* for each event, its time delta and either the observed selection or
+  `(start position, removed, B, L, j, post-selection)`.
+
+The relation holds exactly when all of the following are true:
+
+1. The content array has length C and is valid UTF-8. L0 <= min(C, 2^20) and
+   L0 is a scalar boundary of the content array.
+2. Replaying the events by {{piece}}, starting from row 0 = (0, L0) when
+   L0 > 0, satisfies every rule of {{history}}. The rules are: positions at
+   scalar boundaries; removed ranges inside the document; insertion slices
+   `[B, B+L)` inside the content array with scalar boundaries at both ends;
+   no empty or no-op replacement; no no-op observation; nondecreasing time
+   within the limit; and the length limits.
+3. The live rows reached from HEAD spell F, and the final selection's
+   positions resolve to the public final selection.
+4. Recomputing the checkpoint values from the witness by {{binding}} yields
+   exactly the statement's list.
+
+The reference machine `echo-wave60c-machine.py` {{ECHO-REPO}} implements this
+relation. Every history it accepts is decoded and checked against an
+independent replay of the {{history}} semantics. This held on all fixtures and
+mutants tested, including 100,000-event histories.
+
+# Proof System {#proofsystem}
+
+## Field, Oracle and Commitment
+
+All arithmetic is in GF(2^128) defined by the GHASH polynomial
+`x^128 + x^7 + x^2 + x + 1`, with elements encoded as 16 bytes in the
+encoding of {{BINIUS64}}. The prover commits to a single oracle T of 2^l
+field elements. Its bits are also read as a multilinear polynomial in l + 7
+variables, the 7 low variables indexing bits within an element. T is
+committed with the zero-knowledge BaseFold channel {{D25}} of {{BINIUS64}}:
+
+* exactly one zero-knowledge oracle;
+* Reed-Solomon rate 1/2;
+* a query count from upstream `calculate_n_test_queries(96, 1)`, which sets
+  the proximity parameter to the unique decoding radius;
+* binary Merkle trees over SHA-256.
+
+Evaluation claims on T's bits are reduced to an evaluation of the packed
+oracle by ring switching {{DP24}}.
+
+An implementation MUST use a single zero-knowledge oracle. A transcript
+with more than one zero-knowledge oracle needs a separate hiding analysis
+that this document does not provide.
+
+## Oracle Layout
+
+T is laid out in this order:
+
+1. the witness columns;
+2. a mask block holding the batching sumcheck's mask, aligned to a power of
+   two;
+3. the extra cells of the sub-protocols, allocated in statement order:
+   each multiset instance's GKR cells, then each zerocheck's cells;
+4. the pad: the top aligned 2^12 elements, filled with independent
+   uniformly random elements.
+
+Unused cells are zero. Every mask cell and pad element MUST be drawn from a
+cryptographically secure random number generator, freshly for each proof.
+
+## Masked Sumcheck
+
+Every sumcheck over v variables with round degree d is masked by a staircase
+polynomial
+
+~~~
+g(x) = c * x_1 * ... * x_v + sum_{i=1}^{v} g_i(x_i) * prod_{j>i} x_j
+~~~
+
+whose v*d + 1 coefficients (each `g_i` has degree d with zero constant term)
+are cells of T, in the spirit of {{LIBRA}}. The prover first sends
+`G = sum_{x in {0,1}^v} g(x)`. The verifier then samples rho, and the sumcheck
+proves `S + rho*G` for the masked summand `f + rho*g`. G MUST be sent before
+rho is sampled. Each round message is the round polynomial's coefficients
+`c_0, c_2, ..., c_d`, in that order. The verifier derives
+`c_1 = claim + c_0 + c_2 + ... + c_d`. Variables are bound low to high. The
+final claim `f(P) + rho*g(P)` becomes a claim on T plus a claim on the mask
+cells.
+
+## Claim Batching
+
+All claims produced by the sub-protocols are linear in T's bits: each is a
+sum of rank-one terms (a bit weighting on one aligned block times an
+equality polynomial on the block's element coordinates), with a public value.
+The verifier samples mu and batches the claims with weights mu^i. One masked
+sumcheck of degree 2 over l + 7 variables reduces the batch to a single
+point P. It binds the 7 bit variables first. The prover sends
+`beta = g_batch(P)`. The verifier derives `T_bits(P) = (final - rho*beta) /
+W(P)` and MUST reject if W(P) = 0. `T_bits(P)` and beta are checked by one
+ring switch and the single BaseFold opening.
+
+## Masked Product GKR {#gkr}
+
+A multiset instance asserts that the rows 1 .. 2^n - 1 of two sides, each a
+list of bit-packed columns, agree as multisets. After the oracle commitment
+the verifier samples gamma and alpha. Row z of side s has the leaf
+`gamma + sum_i alpha^i * val_{s,i}(z)`. Leaf 0 of both sides is a mask cell
+delta specific to the instance, so the roots are `delta * prod(side)`.
+
+The two product trees are batched under a selector variable and reduced
+layer by layer {{GKR}}. Each layer's values are masked by
+`W_j = V_j + Z_j * S_j`, where Z_j vanishes on the Boolean cube and S_j comes
+from four committed cells per layer. Each layer is a masked sumcheck of degree
+5. The prover sends the two roots, and the verifier MUST reject unequal roots
+and a zero root.
+
+Each instance has its own gamma, alpha and delta. Sharing delta across
+instances would reveal the ratio of their products.
+
+## Masked Zerocheck
+
+A zerocheck asserts that a set of row constraints `C_j` vanish on every row of
+a domain of 2^n rows. A constraint reads:
+
+* the values of committed columns;
+* the next-row values of selected columns, where the last row's next value
+  is defined as 0, so transition constraints carry a public not-last factor;
+* public columns whose multilinear extensions the verifier evaluates itself.
+
+The verifier samples lambda and then r_z. The prover proves
+`sum_x eq(r_z, x) * sum_j lambda^j C_j(...) = 0` by a masked sumcheck of
+degree `1 + 3 * max deg C_j`. In it, each committed and each next-row column is
+replaced by `col + x_0 (1 + x_0)(a + b x_0)`, with two fresh mask cells. At
+the final point the prover reveals the masked values. Each becomes a claim on
+T: a next-row value is the sum of n rank-one terms, by the lowest set bit of
+z + 1.
+
+A row domain MUST use one zerocheck with all its constraints batched by
+lambda. Two zerochecks that reveal the same column with the same mask cells
+would let the verifier subtract the masks.
+
+## Composite Protocol
+
+A proof for a statement with multiset instances M_1..M_a and zerochecks
+Z_1..Z_b runs in this order:
+
+1. Observe the statement bytes ({{wire}}).
+2. Commit T and send its root.
+3. For each M_i: sample gamma, alpha; run the GKR of {{gkr}}.
+4. For each Z_i: run the zerocheck.
+5. Run the claim batching over all claims from steps 3 and 4.
+6. Ring switch and BaseFold opening.
+
+## Arithmetization of the Relation {#arith}
+
+This section is provisional.
+
+The relation is encoded as a step machine over five row domains:
+
+* STEP: 9E + 3 steps, padded to a power of two;
+* EVENT: E + 2 rows;
+* CONTENT: C rows;
+* FINAL: 2E + 4 memory cells;
+* FBYTE: one row per byte of F.
+
+Memory consistency uses offline memory checking {{BLUM91}} with one multiset
+instance. Every timestamp is a row index of one row domain:
+
+* row 0 is unused;
+* rows 1 .. 2E + 4 hold the memory cells;
+* the steps follow.
+
+Read-only lookups into the content, event and final tables use the same
+technique with 32-bit multiplicative counters in GF(2^32). The write side's
+multiplication by a generator of order 2^32 - 1 is applied as a GF(2)-linear
+map on the counter bits.
+
+{{inventory}} lists every check of the relation by class:
+
+* a per-row constraint;
+* a transition between consecutive rows;
+* a memory access;
+* a lookup;
+* a structural check fixed by the statement.
+
+A reference checker restates every check over committed columns and
+agrees with the reference machine on every mutant of the machine's control
+and fuzz suites. The constraint encoding over bit columns, including widths
+and the packed-bit constraint phase needed for the performance targets, is
+left to a later version.
+
+# Proof Format {#wire}
+
+A proof is the byte string of the Fiat-Shamir transcript of {{BINIUS64}}: a
+duplex construction over SHA-256 (`HasherChallenger<Sha256>`). Prover
+messages are appended in protocol order, and challenges are sampled from the
+transcript state. Field elements occupy 16 bytes and Merkle roots 32 bytes.
+The BaseFold opening data follows {{BINIUS64}}.
+
+Before any message, the transcript observes the statement bytes:
+
+~~~
+"ECHO-wave61-native-step1" || u64le(l) || u64le(log_inv_rate)
+  || u64le(12) || u64le(extra_cells)
+|| "ECHO-wave61-composite" || instance descriptions
+~~~
+
+Each instance description is length-prefixed. It lists the instance's row
+count, its columns as (block index, log bit width), its next-row columns, its
+public-column tags and its constraint degrees. The relation's public inputs
+({{relation}}) will be added to these bytes when the arithmetization is fixed.
+
+The message order is:
+
+| Step | Messages |
+|---|---|
+| commit | Merkle root of T |
+| per multiset | two roots; per layer: G, rounds, two values; the final leaf value |
+| per zerocheck | G, rounds, one masked value per committed and per next-row column |
+| batch | the claims are implicit; G, l + 7 rounds, beta |
+| ring switch | s_hat (128 values) |
+| opening | BaseFold commitments, final values, query openings |
+{: title="Transcript message order"}
+
+A verifier MUST reject a proof that does not consume the transcript exactly:
+trailing or missing bytes are an error.
+
+# Verification
+
+The verifier:
+
+1. checks the checkpoint signatures (out of scope);
+2. recomputes the statement bytes;
+3. replays the transcript, checking each sumcheck's round consistency, the
+   GKR root conditions and the batching division;
+4. checks the ring switch and the BaseFold opening; and
+5. accepts only if every check passes and the transcript is fully consumed.
+
+# Implementation Status
+
+This section records the status of known implementations at the time of
+writing, as described in {{RFC7942}}. It is to be removed before
+publication as an RFC.
+
+{{ECHO-REPO}} contains:
+
+* the reference machine;
+* the constraint-inventory checker (`echo-wave61-air.py`);
+* a Rust implementation of the proof system (`experiments/wave61-native-prover`),
+  which uses the unmodified {{BINIUS64}} crates at commit ca91c46c24d8.
+
+The Rust implementation covers the oracle commitment and ring switch, claim
+batching, the masked product GKR, the masked zerocheck with next-row and
+public columns, and the composite protocol. Its 38 tests include tamper,
+truncation and statement-binding controls. It does not yet implement the full
+relation.
+
+Measured single-threaded on an Apple M4 at rate 1/2, the commitment, ring
+switch and batching of a 2^23-element oracle prove in 3.85 s. They verify in
+1.2 ms with a 567 KB proof.
+
+# Security Considerations {#security}
+
+## What Is Proven
+
+A valid proof shows that some witness satisfies {{relation}}. It does not
+show that a person produced the events, that the capture device observed real
+input, or anything about timing. A party that controls the capture device
+can sign checkpoints for a fabricated history. The checkpoint signatures, and
+the device's own attestation, carry that trust. Relying parties MUST NOT treat
+a proof as evidence of human authorship on its own.
+
+## Soundness
+
+The interactive argument's error is the sum of per-component terms, where
+q = 2^128 is the field size:
+
+* each masked sumcheck over v variables of degree d contributes `v*d/q`,
+  plus `1/q` for the mask combination;
+* claim batching contributes `(k-1)/q` for k claims;
+* a zerocheck contributes `n/q` for r_z and `(m-1)/q` for m batched
+  constraints;
+* each GKR layer contributes `(5j+2)/q`;
+* a multiset fingerprint over N leaves of arity a contributes `N*a/q`;
+* ring switching contributes per {{DP24}};
+* BaseFold's query phase contributes at most 2^-96 by construction, with its
+  folding phase per {{DP24}}.
+
+At 100,000 events every algebraic term is at most about 2^-103. The query
+phase therefore dominates, and the target is 96 bits.
+
+Each prover message precedes the challenge that depends on it. The
+non-interactive bound against an adversary making Q hash queries is
+therefore about Q times the largest per-round error {{BCS16}}.
+
+The exact constants of the ring-switching, BaseFold folding and
+zero-knowledge batching terms are being computed. They will be stated in a
+later version.
+
+## Zero Knowledge
+
+Hiding rests on four mechanisms:
+
+* every sumcheck is masked by a committed staircase polynomial;
+* every revealed column value carries two fresh mask cells;
+* every GKR layer is masked;
+* the final opening is masked by the zero-knowledge BaseFold channel and the
+  2^12-element pad.
+
+The pad makes the revealed ring-switch values uniform. With the batching
+point's high coordinates nonzero, the GF(2)-span condition fails with
+probability below 2^-95.
+
+Three caveats apply:
+
+* the joint simulation of all revealed values together with the Merkle
+  openings is argued per component, not yet as one simulator;
+* the Merkle leaves are unsalted, and hiding of opened leaves relies on the
+  BaseFold masking;
+* an implementation that reuses mask cells or randomness across
+  sub-protocols or proofs loses hiding.
+
+Implementations MUST allocate disjoint cells to each sub-protocol and MUST
+draw fresh randomness for each proof.
+
+## Public Parameters
+
+The statement reveals E, the content class C, the final text and
+selection, the session identifier and the checkpoint values. C reveals the
+size of the content array to within a factor of two. The checkpoint values
+are salted chain states and reveal nothing about content without the blind.
+Deployments that need to hide E or C must pad them, for example by fixing
+them per deployment.
+
+## Implementation Pitfalls
+
+The verifier MUST:
+
+* reject a zero product root;
+* reject a zero batching weight W(P);
+* reject unconsumed transcript bytes.
+
+Arithmetic on offsets and lengths MUST be checked against the limits of
+{{history}} before use.
+
+# Privacy Considerations
+
+The history, intermediate documents, deletions, timestamps and selections
+are witness data and are not revealed by a proof. The statement is public by
+design. Because the final text is public, a proof concerns a document its
+author has chosen to publish. Session identifiers link proofs and checkpoint
+values from one session. Capture systems SHOULD NOT reuse session identifiers
+across documents whose linkage the author has not chosen to reveal.
+
+# IANA Considerations
+
+This document has no IANA actions.
+
+--- back
+
+# Test Vectors {#vectors}
+
+The file `spec/ietf/vectors/echo-composite-toy.json` in {{ECHO-REPO}} holds
+vectors for the composite protocol on a toy statement over 2^8 rows. The
+statement has four full-element columns A, B, C and D:
+
+* one zerocheck with `B = A^2` on every row and `A(z+1) = B(z)` on all but
+  the last row;
+* one multiset instance: rows 1.. of (A, B) equal rows 1.. of (C, D).
+
+The parameters are l = 13, rate 1/2, 370 extra cells and 96-bit queries.
+
+The SHA-256 of the statement bytes is
+
+~~~
+598499e957849b0092276b42966b7c9c3065eccf1d174b135d1e98b8e029adae
+~~~
+
+All three proofs are 161392 bytes long:
+
+| Vector | Verdict |
+|---|---|
+| valid | accept |
+| multiset fault | reject (unequal roots) |
+| constraint fault | reject (ring-switch assertion) |
+{: title="Composite toy vectors"}
+
+The SHA-256 digests of the proofs are:
+
+~~~
+valid
+  febeb29309fbfae78fac04264e8c028faf3baf65a357be73b7d20893e7efcc39
+multiset fault
+  2fab325b111b1a41afd7c08e724bb2c846997b60a92c160a7b025266833e03cb
+constraint fault
+  f41b187fc6c804fdb7874f5b7c513984b60e2ed6b80c84857492fb2ec9936607
+~~~
+
+The file also lists the valid proof with single bytes flipped, all rejected.
+
+# Constraint Inventory {#inventory}
+
+| Check | Class | Domain |
+|---|---|---|
+| content length, trace length, final table shape, final byte count | structural | all |
+| content is UTF-8 (9-state DFA) | transition and per-row | CONTENT |
+| initial length range and scalar boundary; row 0 and HEAD initialization | per-row, lookup, memory | EVENT row 0 |
+| time accumulates and stays within the limit | transition | EVENT |
+| event kind, focus flags, nonempty replacement, first-difference range | per-row | EVENT |
+| insertion slice inside C with scalar-boundary ends | per-row and lookup | EVENT |
+| document and cumulative-insertion limits; removed <= document length | transition | EVENT |
+| each step reads its event's fields | lookup | STEP to EVENT |
+| phase sequencing and register updates | transition | STEP |
+| position checks for selections and cuts | per-row and lookup | STEP |
+| split, allocation, deletion, insertion and link writes | per-row and transition | STEP |
+| first-difference byte and no-op replacement | per-row and lookup | STEP |
+| read timestamp below the reader's row; read and write sets | per-row and memory | STEP |
+| final memory reads; read set equals write set | memory | FINAL |
+| rank chain, live-row eligibility, rank range, length total | lookup, per-row, transition | FINAL |
+| final bytes: flags, address steps, content lookup against F | per-row, transition, lookup | FBYTE |
+| final byte runs match live rows | lookup and count | FBYTE and FINAL |
+| final selection resolves to the public selection | lookup | FINAL |
+| checkpoint binding | to be arithmetized | EVENT and CONTENT |
+{: title="Constraint inventory"}
+
+# Acknowledgments
+{:numbered="false"}
+
+This work builds on the Binius64 implementation and on the binary-field
+proof systems of Diamond and Posen.

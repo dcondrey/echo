@@ -108,7 +108,7 @@ pub fn place_column(elems: &mut [B128], shape: &Shape, c: &Column, values: &[u12
     }
 }
 
-fn read_column(oracle: &FieldBuffer<P>, shape: &Shape, c: &Column) -> Vec<B128> {
+pub(crate) fn read_column(oracle: &FieldBuffer<P>, shape: &Shape, c: &Column) -> Vec<B128> {
     let start = shape.block(c).range().start;
     let row_bits = LOG_PACKING - c.log_bits;
     let mask = if c.log_bits == LOG_PACKING {

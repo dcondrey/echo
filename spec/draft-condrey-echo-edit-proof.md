@@ -49,7 +49,7 @@ informative:
       "IACR ePrint": "2024/504"
     target: https://eprint.iacr.org/2024/504
   D25:
-    title: "Zero-knowledge BaseFold over binary fields"
+    title: "Zero-Knowledge Polynomial Commitment in Binary Fields"
     author:
       - name: Benjamin E. Diamond
     date: 2025
@@ -671,23 +671,33 @@ q = 2^128 is the field size:
   constraints;
 * each GKR layer contributes `(5j+2)/q`;
 * a multiset fingerprint over N leaves of arity a contributes `N*a/q`;
-* ring switching contributes `(kappa + 2l')/q` with kappa = 7 {{DP24}};
-* BaseFold's folding phase contributes `2l/q + 2^(l+R)/q`, with R the log
-  inverse rate, and its query phase at most 2^-96 by construction {{DP24}}.
+* ring switching and its sumcheck contribute `(kappa + 2l')/q` with
+  kappa = 7, and BaseFold's folding phase `2^(l'+R)/q`, where 2^l' is the
+  committed message length and R the log inverse rate ({{DP24}}, Section
+  5.1, eq. 43); the query phase contributes at most 2^-96 by construction;
+* the zero-knowledge oracle commits the message interleaved with an
+  equal-length mask and combines the two on an affine line. With
+  n = 2^(l'+1+R) the codeword length, the line costs `n/q` by the
+  Reed-Solomon proximity gap for lines and the combined claim `1/q`
+  {{D25}}, and the folding term becomes `n/q`.
 
-At 100,000 events every algebraic term is at most about 2^-103, and the
-folding term is about 2^-104 for a 2^24-element codeword. The query phase
-therefore dominates, and the target is 96 bits. The folding term caps what
-more queries can buy at about 103 bits for this codeword size.
+The modelled 100,000-event layouts commit 2^23 elements, so n = 2^25 at
+rate 1/2. The folding, mask-line and multiset terms are then each about
+2^-103 and every other term is below 2^-114, for an algebraic sum of about
+2^-101.4. The query phase therefore dominates, the total is about
+2^-95.97, and the target is 96 bits. The algebraic terms cap what more
+queries can buy at about 101 bits; a 2^24-element layout lowers the cap by
+about one bit.
 
 Each prover message precedes the challenge that depends on it. The
 non-interactive bound against an adversary making Q hash queries is
 therefore about Q times the largest per-round error {{BCS16}}.
 
-The soundness cost of the zero-knowledge mask batching {{D25}} is not yet
-stated here. It is expected to be of the order of the folding term. The
-constants above will be checked against the current revisions of {{DP24}} and
-{{D25}}.
+{{D25}} proves soundness by a sketch without explicit constants; the two
+mask terms above are read from its steps. {{D25}} makes only the large-field
+scheme zero-knowledge and does not cover ring switching, so the hiding of
+the ring-switch values rests on the pad argument of the Zero Knowledge
+section.
 
 ## Zero Knowledge
 

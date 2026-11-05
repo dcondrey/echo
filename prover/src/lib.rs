@@ -1,0 +1,230 @@
+//! Wave61 native ECHO prover, build-order step 1.
+//!
+//! One packed ZK-BaseFold oracle `T` of `2^log_elems` GF(2^128) elements holds the witness bits
+//! and a pad column. A claim on `T`'s bit multilinear at a transcript point is reduced by one
+//! ring-switch (Diamond–Posen 2024/504) to an inner-product relation on `T`, which the BaseFold
+//! ZK channel opens.
+//!
+//! Layout of `T`, in packed-element indices:
+//!
+//! ```text
+//! [ witness: 0 .. len | zero slack | pad: 2^log_elems - 2^LOG_PAD .. 2^log_elems ]
+//! ```
+//!
+//! The pad is the top aligned block of `2^LOG_PAD` elements. It varies the low `LOG_PAD`
+//! element-index coordinates, which are the ring-switch suffix coordinates
+//! `point[7 .. 7 + LOG_PAD]`, and fixes the remaining element-index coordinates to 1. Its
+//! contribution to `s_hat_v[b]` is `prod(point[7 + LOG_PAD ..]) * sum_y eq(point[7 .. 7 +
+//! LOG_PAD], y) * bit_b(pad_y)`, uniform exactly when those `eq` values span GF(2^128) over GF(2)
+//! (the Wave61b pad-span condition). No constraint, fingerprint or batched relation other than the
+//! final ring-switch may read the pad block; [`Layout::vanishes_on_pad`] checks that for a
+//! transparent.
+
+use anyhow::{Result, anyhow, ensure};
+use binius_compute::GlobalAllocator;
+use binius_field::{Field, Ghash128b, Random};
+use binius_hash::{StdDigest, StdHashSuite};
+use binius_iop::{
+	basefold::compiler::BaseFoldVerifierCompiler,
+	channel::{IOPVerifierChannel, OracleSchedule, OracleSpec},
+	fri::{ConstantArityStrategy, calculate_n_test_queries},
+	merkle_tree::BinaryMerkleTreeScheme,
+};
+use binius_iop_prover::{basefold::compiler::BaseFoldProverCompiler, channel::IOPProverChannel};
+use binius_ip::channel::IPVerifierChannel;
+use binius_ip_prover::channel::IPProverChannel;
+use binius_math::{
+	FieldBuffer,
+	ntt::{NeighborsLastSingleThread, domain_context::GaoMateerOnTheFly},
+};
+use binius_prover::{OptimalPackedB128, ring_switch};
+use binius_transcript::{ProverTranscript, VerifierTranscript, fiat_shamir::HasherChallenger};
+use binius_verifier::ring_switch as rs_verify;
+use rand::CryptoRng;
+
+pub type B128 = Ghash128b;
+pub type P = OptimalPackedB128;
+type Challenger = HasherChallenger<StdDigest>;
+
+/// Base-2 log of the pad column's length in packed elements (Wave61b: failure at most ~2^-95).
+pub const LOG_PAD: usize = 12;
+/// FRI soundness target, upstream's `SECURITY_BITS`.
+pub const SECURITY_BITS: usize = 96;
+/// Base-2 log of the bits per packed element.
+pub const LOG_PACKING: usize = 7;
+/// Domain separator observed before anything else.
+const DOMAIN: &[u8] = b"ECHO-wave61-native-step1";
+
+/// The shape of `T` and the code parameters, all fixed by the statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+	pub log_elems: usize,
+	pub log_inv_rate: usize,
+}
+
+impl Layout {
+	pub fn new(log_elems: usize, log_inv_rate: usize) -> Result<Self> {
+		ensure!(log_elems > LOG_PAD, "log_elems {log_elems} must exceed LOG_PAD {LOG_PAD}");
+		ensure!(log_elems <= 26, "log_elems {log_elems} too large");
+		ensure!((1..=4).contains(&log_inv_rate), "log_inv_rate {log_inv_rate} out of range");
+		Ok(Self { log_elems, log_inv_rate })
+	}
+
+	/// First packed-element index of the pad block.
+	pub const fn pad_offset(&self) -> usize {
+		(1 << self.log_elems) - (1 << LOG_PAD)
+	}
+
+	/// The most witness elements `T` can hold below the pad.
+	pub const fn witness_capacity(&self) -> usize {
+		self.pad_offset()
+	}
+
+	/// Variables of `T`'s bit multilinear: 7 bit coordinates, then the element index.
+	pub const fn n_bit_vars(&self) -> usize {
+		self.log_elems + LOG_PACKING
+	}
+
+	/// Whether a transparent over `T`'s packed elements is zero on the whole pad block.
+	pub fn vanishes_on_pad(&self, transparent: &FieldBuffer<P>) -> bool {
+		transparent.log_len() == self.log_elems
+			&& (self.pad_offset()..1 << self.log_elems).all(|i| transparent.get(i) == B128::ZERO)
+	}
+
+	fn statement_bytes(&self) -> Vec<u8> {
+		let mut bytes = DOMAIN.to_vec();
+		bytes.extend_from_slice(&(self.log_elems as u64).to_le_bytes());
+		bytes.extend_from_slice(&(self.log_inv_rate as u64).to_le_bytes());
+		bytes.extend_from_slice(&(LOG_PAD as u64).to_le_bytes());
+		bytes
+	}
+
+	fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
+		let merkle = BinaryMerkleTreeScheme::<B128, StdHashSuite>::new();
+		let log_code_len = self.log_elems + self.log_inv_rate;
+		let arity = ConstantArityStrategy::with_optimal_arity::<B128, _>(&merkle, log_code_len).arity;
+		BaseFoldVerifierCompiler::new(
+			&merkle,
+			OracleSchedule::from_rounds([[OracleSpec::new_zk(1 << self.log_elems)]]),
+			self.log_inv_rate,
+			calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate),
+			&ConstantArityStrategy::new(arity),
+		)
+	}
+}
+
+/// Builds `T`: the witness elements, zero slack, then `2^LOG_PAD` uniform pad elements from `rng`.
+pub fn build_oracle(layout: &Layout, witness: &[B128], rng: &mut impl CryptoRng) -> Result<FieldBuffer<P>> {
+	ensure!(
+		witness.len() <= layout.witness_capacity(),
+		"witness of {} elements exceeds capacity {}",
+		witness.len(),
+		layout.witness_capacity()
+	);
+	let mut values = vec![B128::ZERO; 1 << layout.log_elems];
+	values[..witness.len()].copy_from_slice(witness);
+	for v in &mut values[layout.pad_offset()..] {
+		*v = B128::random(&mut *rng);
+	}
+	Ok(FieldBuffer::from_values(&values))
+}
+
+/// Proves knowledge of the committed `T` and the value of its bit multilinear at a point drawn
+/// after the commitment. `rng` supplies the BaseFold masks and must be cryptographic.
+pub fn prove(layout: &Layout, oracle: &FieldBuffer<P>, rng: impl CryptoRng) -> Result<Vec<u8>> {
+	ensure!(oracle.log_len() == layout.log_elems, "oracle length does not match the layout");
+	let compiler = layout.compiler();
+	let ntt = NeighborsLastSingleThread::new(GaoMateerOnTheFly::generate(compiler.max_log_domain_size()));
+	let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(&compiler, ntt);
+
+	let mut transcript = ProverTranscript::new(Challenger::default());
+	transcript.observe().write_bytes(&layout.statement_bytes());
+	let mut channel = prover_compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _, _>(
+		&mut transcript,
+		rng,
+		GlobalAllocator,
+	);
+
+	let handle = channel.send_oracle(oracle.as_view());
+	let point = channel.sample_many(layout.n_bit_vars());
+	channel.send_one(evaluate_bits(oracle, &point));
+
+	let ring_switch::RingSwitchOutput { rs_eq_ind, sumcheck_claim } =
+		ring_switch::prove(&GlobalAllocator, oracle.as_view(), &point, &mut channel);
+	channel.prove_oracle_relation(handle, rs_eq_ind, sumcheck_claim);
+	channel.finish();
+	Ok(transcript.finalize())
+}
+
+/// Verifies a proof from [`prove`]. Returns the point and the evaluation of `T`'s bit
+/// multilinear there, which a later protocol step consumes.
+pub fn verify(layout: &Layout, proof: Vec<u8>) -> Result<(Vec<B128>, B128)> {
+	let compiler = layout.compiler();
+	let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
+	transcript.observe().write_bytes(&layout.statement_bytes());
+	let (point, value) = {
+		let mut channel =
+			compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _>(&mut transcript);
+		let handle = channel.recv_oracle(1 << layout.log_elems, true).map_err(|e| anyhow!("oracle: {e}"))?;
+		let point = channel.sample_many(layout.n_bit_vars());
+		let value = channel.recv_one().map_err(|e| anyhow!("claim: {e}"))?;
+
+		let rs_verify::RingSwitchVerifyOutput { eq_r_double_prime, sumcheck_claim } =
+			rs_verify::verify(value, &point, &mut channel).map_err(|e| anyhow!("ring switch: {e}"))?;
+		let point_high = point[LOG_PACKING..].to_vec();
+		channel
+			.verify_oracle_relation(
+				handle,
+				Box::new(move |x: &[B128]| rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())),
+				sumcheck_claim,
+			)
+			.map_err(|e| anyhow!("oracle relation: {e}"))?;
+		channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
+		(point, value)
+	};
+	transcript.finalize().map_err(|e| anyhow!("transcript: {e}"))?;
+	Ok((point, value))
+}
+
+/// `T`'s bit multilinear at `point` (7 bit coordinates low, element index high), through the
+/// ring-switch row fold: `sum_b eq(point_lo, b) * s_hat_v[b]`.
+pub fn evaluate_bits(oracle: &FieldBuffer<P>, point: &[B128]) -> B128 {
+	let (lo, hi) = point.split_at(LOG_PACKING);
+	let (hi_lo, hi_hi) = hi.split_at(hi.len().min(LOG_PACKING));
+	let s_hat_v = ring_switch::fold_1b_rows_for_b128_split(
+		oracle,
+		&FieldBuffer::from_values(&eq_scalars(hi_lo)),
+		&FieldBuffer::from_values(&eq_scalars(hi_hi)),
+	);
+	s_hat_v.iter_scalars().zip(eq_scalars(lo)).map(|(s, w)| s * w).sum()
+}
+
+/// [`evaluate_bits`] by definition, bit by bit: `sum_r eq(point_hi, r) * sum_b eq(point_lo, b) *
+/// bit_b(T_r)`.
+pub fn evaluate_bits_reference(oracle: &FieldBuffer<P>, point: &[B128]) -> B128 {
+	let (lo, hi) = point.split_at(LOG_PACKING);
+	let eq_lo = eq_scalars(lo);
+	let eq_hi = eq_scalars(hi);
+	oracle
+		.iter_scalars()
+		.zip(&eq_hi)
+		.map(|(elem, &w)| {
+			let bits = u128::from(elem);
+			w * (0..128).filter(|b| bits >> b & 1 == 1).map(|b| eq_lo[b]).sum::<B128>()
+		})
+		.sum()
+}
+
+/// `eq(point, x)` for every `x` in the cube, `x`'s bit `i` against `point[i]`.
+fn eq_scalars(point: &[B128]) -> Vec<B128> {
+	let mut out = vec![B128::ONE];
+	for &r in point {
+		let ones = out.iter().map(|&v| v * r).collect::<Vec<_>>();
+		out.iter_mut().for_each(|v| *v *= B128::ONE - r);
+		out.extend(ones);
+	}
+	out
+}
+
+#[cfg(test)]
+mod tests;

@@ -60,6 +60,8 @@ const DOMAIN: &[u8] = b"ECHO-wave61-native-step1";
 pub struct Layout {
 	pub log_elems: usize,
 	pub log_inv_rate: usize,
+	/// Mask cells beyond the batching mask, for the protocol steps before the batch.
+	pub extra_cells: usize,
 }
 
 impl Layout {
@@ -67,7 +69,14 @@ impl Layout {
 		ensure!(log_elems > LOG_PAD, "log_elems {log_elems} must exceed LOG_PAD {LOG_PAD}");
 		ensure!(log_elems <= 26, "log_elems {log_elems} too large");
 		ensure!((1..=4).contains(&log_inv_rate), "log_inv_rate {log_inv_rate} out of range");
-		Ok(Self { log_elems, log_inv_rate })
+		Ok(Self { log_elems, log_inv_rate, extra_cells: 0 })
+	}
+
+	/// A layout whose mask block also holds `extra_cells` cells after the batching mask.
+	pub fn with_extra_cells(log_elems: usize, log_inv_rate: usize, extra_cells: usize) -> Result<Self> {
+		let layout = Self { extra_cells, ..Self::new(log_elems, log_inv_rate)? };
+		ensure!(layout.n_mask() <= 1 << (log_elems - 2), "{extra_cells} mask cells do not fit");
+		Ok(layout)
 	}
 
 	/// First packed-element index of the pad block.
@@ -78,7 +87,12 @@ impl Layout {
 	/// Coefficients of the batching sumcheck's staircase Libra mask over the `n_bit_vars`
 	/// variables, degree [`batch::MASK_DEGREE`] per variable: `c`, then `g_(i,d)` for each `i, d`.
 	pub const fn n_mask(&self) -> usize {
-		1 + self.n_bit_vars() * (batch::MASK_DEGREE + 1)
+		sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE) + self.extra_cells
+	}
+
+	/// First cell of the extra mask cells, right after the batching mask.
+	pub const fn extra_offset(&self) -> usize {
+		self.mask_offset() + sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE)
 	}
 
 	/// Base-2 log of the mask block, the aligned block just below the pad.
@@ -112,6 +126,7 @@ impl Layout {
 		bytes.extend_from_slice(&(self.log_elems as u64).to_le_bytes());
 		bytes.extend_from_slice(&(self.log_inv_rate as u64).to_le_bytes());
 		bytes.extend_from_slice(&(LOG_PAD as u64).to_le_bytes());
+		bytes.extend_from_slice(&(self.extra_cells as u64).to_le_bytes());
 		bytes
 	}
 
@@ -245,6 +260,7 @@ pub(crate) fn eq_scalars(point: &[B128]) -> Vec<B128> {
 }
 
 pub mod batch;
+pub mod sumcheck;
 
 #[cfg(test)]
 mod tests;

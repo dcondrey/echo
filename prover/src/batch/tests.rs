@@ -71,7 +71,7 @@ fn round_trip_binds_each_claim_and_the_batched_point() {
 fn the_split_prover_matches_the_whole_cube_prover() {
     let layout = layout();
     let t = oracle(&layout, 2);
-    let cube = prove_with(&layout, &t, &SPECS, StdRng::seed_from_u64(11), Engine::cube).unwrap();
+    let cube = prove_batch_with(&layout, &t, &SPECS, StdRng::seed_from_u64(11), Kind::Cube).unwrap();
     assert_eq!(proof(&layout, &t), cube);
 }
 
@@ -151,8 +151,9 @@ fn claim_blocks_cannot_reach_mask_or_pad() {
 fn the_mask_block_holds_the_coefficients_and_its_relation_reads_only_them() {
     let layout = layout();
     let t = oracle(&layout, 5);
-    let mask = Mask::from_oracle(&layout, &t);
+    let mask = batch_mask(&layout, &t);
     assert_eq!(1 + 3 * mask.g.len(), layout.n_mask());
+    assert_eq!(layout.extra_offset(), layout.mask_offset() + layout.n_mask());
     for j in layout.n_mask()..1 << layout.log_mask_block() {
         assert_eq!(
             t.get(layout.mask_offset() + j),
@@ -171,108 +172,17 @@ fn the_mask_block_holds_the_coefficients_and_its_relation_reads_only_them() {
     assert_eq!(inner, mask.evaluate(&point));
 }
 
-/// `sum over x_(>i) of f(r_(<i), X, x_(>i))` by brute force.
-fn cube_round(f: impl Fn(&[B128]) -> B128, bound: &[B128], x: B128, v: usize) -> B128 {
-    let rest = v - bound.len() - 1;
-    (0..1usize << rest)
-        .map(|b| {
-            let mut pt = bound.to_vec();
-            pt.push(x);
-            pt.extend((0..rest).map(|j| {
-                if b >> j & 1 == 1 {
-                    B128::ONE
-                } else {
-                    B128::ZERO
-                }
-            }));
-            f(&pt)
-        })
-        .sum()
-}
-
-fn eval3(c: [B128; 3], x: B128) -> B128 {
-    c[0] + x * (c[1] + x * c[2])
-}
-
 #[test]
-fn the_staircase_rounds_match_brute_force_and_every_round_depends_on_the_mask() {
-    let v = 5;
-    let mut rng = StdRng::seed_from_u64(9);
-    let mask = Mask {
-        c: B128::random(&mut rng),
-        g: (0..v)
-            .map(|_| std::array::from_fn(|_| B128::random(&mut rng)))
-            .collect(),
-    };
-    let other = Mask {
-        c: B128::random(&mut rng),
-        g: (0..v)
-            .map(|_| std::array::from_fn(|_| B128::random(&mut rng)))
-            .collect(),
-    };
-    let xs = [B128::ZERO, B128::ONE, B128::new(2), B128::new(0x1234)];
-    let total = cube_round(|p| mask.evaluate(p), &[], B128::ZERO, v)
-        + cube_round(|p| mask.evaluate(p), &[], B128::ONE, v);
-    assert_eq!(total, mask.sum());
-
-    let point = rand_point(&mut rng, v);
-    let (mut acc, mut acc_other) = (mask.c, other.c);
-    for i in 0..v {
-        let round = mask.round(i, acc);
-        for &x in &xs {
-            assert_eq!(
-                eval3(round, x),
-                cube_round(|p| mask.evaluate(p), &point[..i], x, v),
-                "round {i}"
-            );
-        }
-        assert_ne!(
-            round,
-            other.round(i, acc_other),
-            "round {i} must depend on the mask"
-        );
-        acc = acc * point[i] + mask.g_at(i, point[i]);
-        acc_other = acc_other * point[i] + other.g_at(i, point[i]);
+fn a_cell_term_reads_the_element_itself() {
+    let layout = layout();
+    let t = oracle(&layout, 6);
+    let basis = basis_table();
+    for i in [0, 17, 4000] {
+        let e = t.get(i);
+        let bits = u128::from(e);
+        let rebuilt: B128 = (0..128).filter(|b| bits >> b & 1 == 1).map(|b| basis[b]).sum();
+        assert_eq!(rebuilt, e, "element {i}");
+        let s = B128::new(0x5555);
+        assert_eq!(Term::cell(i, s).evaluate(&t), s * e);
     }
-    assert_eq!(acc, mask.evaluate(&point));
-    let flat: Vec<B128> = std::iter::once(mask.c)
-        .chain(mask.g.iter().flatten().copied())
-        .collect();
-    let dot: B128 = Mask::weights(&point)
-        .iter()
-        .zip(&flat)
-        .map(|(w, c)| *w * *c)
-        .sum();
-    assert_eq!(dot, acc);
-}
-
-#[test]
-fn control_a_plain_separable_mask_hides_only_the_last_round() {
-    // g(x) = c + sum_i g_i(x_i) leaves every round before the last unmasked in X.
-    let v = 5;
-    let mut rng = StdRng::seed_from_u64(10);
-    let c = B128::random(&mut rng);
-    let g: Vec<[B128; 3]> = (0..v)
-        .map(|_| std::array::from_fn(|_| B128::random(&mut rng)))
-        .collect();
-    let plain = |p: &[B128]| {
-        c + p
-            .iter()
-            .zip(&g)
-            .map(|(&x, gi)| gi[0] + x * (gi[1] + x * gi[2]))
-            .sum::<B128>()
-    };
-    let point = rand_point(&mut rng, v);
-    // Before the last round the X-dependent part is zero; round v - 2 alone gets the constant
-    // g_(v-1)(0) + g_(v-1)(1), from the one free variable left.
-    for i in 0..v - 1 {
-        let at0 = cube_round(plain, &point[..i], B128::ZERO, v);
-        for x in [B128::ONE, B128::new(7)] {
-            assert_eq!(cube_round(plain, &point[..i], x, v), at0, "round {i}");
-        }
-        let expect = if i == v - 2 { g[v - 1][1] + g[v - 1][2] } else { B128::ZERO };
-        assert_eq!(at0, expect, "round {i}");
-    }
-    let last = &point[..v - 1];
-    assert_ne!(cube_round(plain, last, B128::new(7), v), cube_round(plain, last, B128::ZERO, v));
 }

@@ -705,8 +705,13 @@ probability below 2^-95.
 
 Three caveats apply:
 
-* the joint simulation of all revealed values together with the Merkle
-  openings is argued per component, not yet as one simulator;
+* the joint distribution of the revealed field values is checked by an
+  exact rank screen of one toy-size composite (two multiset instances, a
+  shifted column, a public column, the batch and the ring-switch values),
+  which finds them uniform for random challenges and finds a leak in each
+  of seven deliberately broken variants; this is evidence, not a proof,
+  and it does not cover the Merkle openings, the GF(2) span of the pad
+  (argued separately above) or Fiat-Shamir;
 * the Merkle leaves are unsalted, and hiding of opened leaves relies on the
   BaseFold masking;
 * an implementation that reuses mask cells or randomness across

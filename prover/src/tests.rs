@@ -153,8 +153,13 @@ fn the_row_fold_evaluation_matches_the_definition() {
     let layout = layout();
     let mut rng = StdRng::seed_from_u64(5);
     let oracle = build_oracle(&layout, &witness(1000, 9), &mut rng).unwrap();
-    let point: Vec<B128> = (0..layout.n_bit_vars()).map(|_| B128::random(&mut rng)).collect();
-    assert_eq!(evaluate_bits(&oracle, &point), evaluate_bits_reference(&oracle, &point));
+    let point: Vec<B128> = (0..layout.n_bit_vars())
+        .map(|_| B128::random(&mut rng))
+        .collect();
+    assert_eq!(
+        evaluate_bits(&oracle, &point),
+        evaluate_bits_reference(&oracle, &point)
+    );
 }
 
 /// GF(2) rank of a set of 128-bit vectors.
@@ -184,7 +189,9 @@ fn the_pad_weights_at_the_protocol_point_span_the_field() {
         let (point, _) = verify(&layout, proof).unwrap();
         let pad_coords = &point[LOG_PACKING..LOG_PACKING + LOG_PAD];
         let scale: B128 = point[LOG_PACKING + LOG_PAD..].iter().copied().product();
-        let weights = eq_scalars(pad_coords).into_iter().map(|w| u128::from(w * scale));
+        let weights = eq_scalars(pad_coords)
+            .into_iter()
+            .map(|w| u128::from(w * scale));
         assert_eq!(gf2_rank(weights), 128, "seed {seed}");
     }
     // Control: coordinates of degree at most 3 keep every weight below degree 37, so no span.

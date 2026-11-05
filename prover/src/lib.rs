@@ -8,7 +8,7 @@
 //! Layout of `T`, in packed-element indices:
 //!
 //! ```text
-//! [ witness: 0 .. len | zero slack | pad: 2^log_elems - 2^LOG_PAD .. 2^log_elems ]
+//! [ witness: 0 .. len | zero slack | batching mask | pad: 2^log_elems - 2^LOG_PAD .. 2^log_elems ]
 //! ```
 //!
 //! The pad is the top aligned block of `2^LOG_PAD` elements. It varies the low `LOG_PAD`
@@ -75,9 +75,25 @@ impl Layout {
 		(1 << self.log_elems) - (1 << LOG_PAD)
 	}
 
-	/// The most witness elements `T` can hold below the pad.
+	/// Coefficients of the batching sumcheck's staircase Libra mask over the `n_bit_vars`
+	/// variables, degree [`batch::MASK_DEGREE`] per variable: `c`, then `g_(i,d)` for each `i, d`.
+	pub const fn n_mask(&self) -> usize {
+		1 + self.n_bit_vars() * (batch::MASK_DEGREE + 1)
+	}
+
+	/// Base-2 log of the mask block, the aligned block just below the pad.
+	pub const fn log_mask_block(&self) -> usize {
+		(usize::BITS - (self.n_mask() - 1).leading_zeros()) as usize
+	}
+
+	/// First packed-element index of the mask block.
+	pub const fn mask_offset(&self) -> usize {
+		self.pad_offset() - (1 << self.log_mask_block())
+	}
+
+	/// The most witness elements `T` can hold below the mask block.
 	pub const fn witness_capacity(&self) -> usize {
-		self.pad_offset()
+		self.mask_offset()
 	}
 
 	/// Variables of `T`'s bit multilinear: 7 bit coordinates, then the element index.
@@ -91,7 +107,7 @@ impl Layout {
 			&& (self.pad_offset()..1 << self.log_elems).all(|i| transparent.get(i) == B128::ZERO)
 	}
 
-	fn statement_bytes(&self) -> Vec<u8> {
+	pub(crate) fn statement_bytes(&self) -> Vec<u8> {
 		let mut bytes = DOMAIN.to_vec();
 		bytes.extend_from_slice(&(self.log_elems as u64).to_le_bytes());
 		bytes.extend_from_slice(&(self.log_inv_rate as u64).to_le_bytes());
@@ -99,7 +115,7 @@ impl Layout {
 		bytes
 	}
 
-	fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
+	pub(crate) fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
 		let merkle = BinaryMerkleTreeScheme::<B128, StdHashSuite>::new();
 		let log_code_len = self.log_elems + self.log_inv_rate;
 		let arity = ConstantArityStrategy::with_optimal_arity::<B128, _>(&merkle, log_code_len).arity;
@@ -113,7 +129,8 @@ impl Layout {
 	}
 }
 
-/// Builds `T`: the witness elements, zero slack, then `2^LOG_PAD` uniform pad elements from `rng`.
+/// Builds `T`: the witness elements, zero slack, the batching mask's coefficients (uniform, zero
+/// past [`Layout::n_mask`]), then `2^LOG_PAD` uniform pad elements, all random values from `rng`.
 pub fn build_oracle(layout: &Layout, witness: &[B128], rng: &mut impl CryptoRng) -> Result<FieldBuffer<P>> {
 	ensure!(
 		witness.len() <= layout.witness_capacity(),
@@ -123,8 +140,9 @@ pub fn build_oracle(layout: &Layout, witness: &[B128], rng: &mut impl CryptoRng)
 	);
 	let mut values = vec![B128::ZERO; 1 << layout.log_elems];
 	values[..witness.len()].copy_from_slice(witness);
-	for v in &mut values[layout.pad_offset()..] {
-		*v = B128::random(&mut *rng);
+	let mask = layout.mask_offset()..layout.mask_offset() + layout.n_mask();
+	for i in mask.chain(layout.pad_offset()..1 << layout.log_elems) {
+		values[i] = B128::random(&mut *rng);
 	}
 	Ok(FieldBuffer::from_values(&values))
 }
@@ -216,7 +234,7 @@ pub fn evaluate_bits_reference(oracle: &FieldBuffer<P>, point: &[B128]) -> B128 
 }
 
 /// `eq(point, x)` for every `x` in the cube, `x`'s bit `i` against `point[i]`.
-fn eq_scalars(point: &[B128]) -> Vec<B128> {
+pub(crate) fn eq_scalars(point: &[B128]) -> Vec<B128> {
 	let mut out = vec![B128::ONE];
 	for &r in point {
 		let ones = out.iter().map(|&v| v * r).collect::<Vec<_>>();
@@ -225,6 +243,8 @@ fn eq_scalars(point: &[B128]) -> Vec<B128> {
 	}
 	out
 }
+
+pub mod batch;
 
 #[cfg(test)]
 mod tests;

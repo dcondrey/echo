@@ -260,6 +260,7 @@ pub(crate) fn eq_scalars(point: &[B128]) -> Vec<B128> {
 }
 
 pub mod batch;
+pub mod composite;
 pub mod gkr;
 pub mod zerocheck;
 pub mod sumcheck;

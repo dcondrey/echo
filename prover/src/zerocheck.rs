@@ -116,7 +116,7 @@ impl ZeroShape {
         Ok(())
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub(crate) fn bytes(&self) -> Vec<u8> {
         let mut b = Vec::new();
         let mut put = |v: usize| b.extend_from_slice(&(v as u64).to_le_bytes());
         put(self.n);

@@ -80,7 +80,7 @@ impl Shape {
         }
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub(crate) fn bytes(&self) -> Vec<u8> {
         let mut b = (self.n as u64).to_le_bytes().to_vec();
         b.extend_from_slice(&(self.sides[0].len() as u64).to_le_bytes());
         for c in self.sides.iter().flatten() {

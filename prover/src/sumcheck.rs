@@ -106,6 +106,8 @@ pub struct Bound {
     pub point: Vec<B128>,
     pub rho: B128,
     pub mask_at_point: B128,
+    /// The last round polynomial at the last challenge, the verifier's final value.
+    pub final_value: B128,
 }
 
 pub fn prove<C: IPProverChannel<B128>>(
@@ -119,6 +121,7 @@ pub fn prove<C: IPProverChannel<B128>>(
     channel.send_one(mask.sum());
     let rho = channel.sample();
     let mut acc = mask.c;
+    let mut final_value = B128::ZERO;
     let mut point = Vec::with_capacity(n_vars);
     for i in 0..n_vars {
         let mut coeffs = prover.round();
@@ -133,15 +136,12 @@ pub fn prove<C: IPProverChannel<B128>>(
         channel.send_one(coeffs[0]);
         channel.send_many(&coeffs[2..]);
         let r = channel.sample();
+        final_value = coeffs.iter().rev().fold(B128::ZERO, |v, &c| v * r + c);
         prover.bind(r);
         acc = acc * r + mask.g_at(i, r);
         point.push(r);
     }
-    Bound {
-        point,
-        rho,
-        mask_at_point: acc,
-    }
+    Bound { point, rho, mask_at_point: acc, final_value }
 }
 
 /// Runs the verifier's rounds from `claim`. Returns the bound point, `rho`, and the final value,

@@ -128,11 +128,11 @@ pub fn check_terms(layout: &Layout, claims: &[Claim]) -> Result<()> {
 		let b = term.block;
 		ensure!(b.log_len <= layout.log_elems, "claim block 2^{} too large", b.log_len);
 		ensure!(term.elem_point.len() == b.log_len, "element point does not match its block");
+		let extra = layout.extra_offset()..layout.extra_offset() + layout.extra_cells;
+		let r = b.range();
 		ensure!(
-			b.range().end <= layout.mask_offset(),
-			"claim block {:?} reaches the batching mask or pad at {}",
-			b.range(),
-			layout.mask_offset()
+			r.end <= layout.mask_offset() || (extra.start <= r.start && r.end <= extra.end),
+			"claim block {r:?} reaches the batching mask or pad"
 		);
 		match &term.bit {
 			BitPart::Eq(p) => ensure!(p.len() == LOG_PACKING, "bit point length"),

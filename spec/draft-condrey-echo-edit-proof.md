@@ -427,7 +427,8 @@ All arithmetic is in GF(2^128) defined by the GHASH polynomial
 encoding of {{BINIUS64}}. The prover commits to a single oracle T of 2^l
 field elements. Its bits are also read as a multilinear polynomial in l + 7
 variables, the 7 low variables indexing bits within an element. T is
-committed with the zero-knowledge BaseFold channel {{D25}} of {{BINIUS64}}:
+committed with the zero-knowledge BaseFold channel of {{BINIUS64}}, which
+interleaves the message with an equal-length random mask (compare {{D25}}):
 
 * exactly one zero-knowledge oracle;
 * Reed-Solomon rate 1/2;
@@ -578,6 +579,52 @@ and fuzz suites. The constraint encoding over bit columns, including widths
 and the packed-bit constraint phase needed for the performance targets, is
 left to a later version.
 
+### Checkpoint Binding Gadget
+
+This subsection is provisional. The reference checker enforces the
+checkpoint binding at the relation level, but the gadget below is neither
+implemented in the reference prover nor priced.
+
+The checkpoint counts are part of the witness, so the record-stream layout
+is private. The gadget adds three row domains:
+
+* RBLK: one row per 64-byte block of the record stream, at most
+  `ceil((18E + 63(m + 1)) / 64)` rows, with a committed active flag that is
+  1 on a prefix of the rows;
+* CBLK: one row per 64-byte block of the content array, `C / 64` rows at
+  public offsets;
+* HASH: the rows of every SHA-256 compression {{FIPS180-4}} that the chains
+  need.
+
+Each chain step `H("block", s_i, X)` hashes a 115-byte message, so it is two
+compressions from the standard initial value: the first takes the fixed
+19-byte prefix, `s_i` and the first 13 bytes of X, and the second takes the
+other 51 bytes of X and the fixed padding. A compression is checked round by
+round over 32-bit words. XOR and rotation are linear, and each modular
+addition commits only its carry bits, with one degree-2 constraint per bit.
+
+Each byte of an active RBLK row carries a stream cursor `(r, o)`: record r,
+offset o in 0 .. 17, or a padding marker. A transition rule advances the
+cursor through the bytes in order. After offset 17 the cursor moves to
+`(r + 1, 0)`. It enters a zero-padding run only when record r + 1 is at a
+checkpoint count, and the run ends at the next multiple of 64. Record bytes
+are looked up in a table of the EVENT rows keyed by `(r, o)`. Padding runs
+are looked up against the private list of checkpoint counts.
+
+The chain values reach the statement as follows:
+
+* the RBLK row reached at checkpoint k has state `s_a`, and `(k, s_a)` is
+  looked up in the public list of `h` values;
+* the EVENT domain carries a running maximum of `B + L` (at least L0), from
+  which each checkpoint k yields `b = ceil(end_n / 64)`;
+* `(k, g_b)` from the CBLK row b is looked up in the public list of `g`
+  values;
+* the two seeds `H("genesis", session, blind, u32le(L0))` and
+  `H("content", blind)` are two further hashes over the private blind and
+  L0 and the public session identifier.
+
+A later profile that replaces SHA-256 changes only the HASH domain.
+
 # Proof Format {#wire}
 
 A proof is the byte string of the Fiat-Shamir transcript of {{BINIUS64}}: a
@@ -675,28 +722,30 @@ q = 2^128 is the field size:
   kappa = 7, and BaseFold's folding phase `2^(l'+R)/q`, where 2^l' is the
   committed message length and R the log inverse rate ({{DP24}}, Section
   5.1, eq. 43); the query phase contributes at most 2^-96 by construction;
-* the zero-knowledge oracle commits the message interleaved with an
-  equal-length mask and combines the two on an affine line. With
-  n = 2^(l'+1+R) the codeword length, the line costs `n/q` by the
-  Reed-Solomon proximity gap for lines and the combined claim `1/q`
-  {{D25}}, and the folding term becomes `n/q`.
+* the zero-knowledge oracle interleaves the message with an equal-length
+  random mask, two rows of the same code of block length n = 2^(l'+R),
+  and the verifier combines them on an affine line. The line costs `n/q`
+  by the Reed-Solomon proximity gap for lines ({{DP24}}, Theorem 2.3) and
+  the combined claim `1/q`.
 
-The modelled 100,000-event layouts commit 2^23 elements, so n = 2^25 at
-rate 1/2. The folding, mask-line and multiset terms are then each about
-2^-103 and every other term is below 2^-114, for an algebraic sum of about
-2^-101.4. The query phase therefore dominates, the total is about
-2^-95.97, and the target is 96 bits. The algebraic terms cap what more
-queries can buy at about 101 bits; a 2^24-element layout lowers the cap by
-about one bit.
+The modelled 100,000-event layouts commit 2^23 elements, so n = 2^24 at
+rate 1/2. The folding and mask-line terms are then each about 2^-104, the
+multiset term about 2^-103, and every other term below 2^-114, for an
+algebraic sum of about 2^-102. The query phase therefore dominates, the
+total is about 2^-95.98, and the target is 96 bits. The algebraic terms cap
+what more queries can buy at about 102 bits; a 2^24-element layout lowers
+the cap by about one bit.
 
 Each prover message precedes the challenge that depends on it. The
 non-interactive bound against an adversary making Q hash queries is
 therefore about Q times the largest per-round error {{BCS16}}.
 
-{{D25}} proves soundness by a sketch without explicit constants; the two
-mask terms above are read from its steps. {{D25}} makes only the large-field
-scheme zero-knowledge and does not cover ring switching, so the hiding of
-the ring-switch values rests on the pad argument of the Zero Knowledge
+The implemented zero-knowledge oracle differs from the construction of
+{{D25}}, which pads the message with a few random coefficients on a domain
+of twice the size and adds a separate blinding codeword; the mask terms
+above are derived for the implemented construction, not taken from
+{{D25}}. {{D25}} also does not cover ring switching, so the hiding of the
+ring-switch values rests on the pad argument of the Zero Knowledge
 section.
 
 ## Zero Knowledge
@@ -827,7 +876,9 @@ The file also lists the valid proof with single bytes flipped, all rejected.
 | final bytes: flags, address steps, content lookup against F | per-row, transition, lookup | FBYTE |
 | final byte runs match live rows | lookup and count | FBYTE and FINAL |
 | final selection resolves to the public selection | lookup | FINAL |
-| checkpoint binding | to be arithmetized | EVENT and CONTENT |
+| record-stream cursor, padding at checkpoint counts, record-byte lookup | transition and lookup (provisional) | RBLK to EVENT |
+| chain steps: two SHA-256 compressions per block; seeds | per-row and transition (provisional) | HASH, RBLK, CBLK |
+| checkpoint states equal the public (h, g) list | lookup (provisional) | RBLK, CBLK, EVENT |
 {: title="Constraint inventory"}
 
 # Acknowledgments

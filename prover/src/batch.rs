@@ -87,22 +87,49 @@ pub struct Term {
 	pub bit: BitPart,
 	/// `block.log_len` coordinates, low first.
 	pub elem_point: Vec<B128>,
+	/// One coefficient per consecutive block from `block`: the term is
+	/// `sum_c coeffs[c] * a(x_bits) * eq(elem_point, x_elem - (block.index + c) * 2^log_len)`.
+	pub coeffs: Vec<B128>,
 }
 
 impl Term {
 	pub fn cell(cell: usize, scale: B128) -> Self {
-		Self { block: ClaimSpec::cell(cell), bit: BitPart::Basis(scale), elem_point: Vec::new() }
+		Self { block: ClaimSpec::cell(cell), bit: BitPart::Basis(scale), elem_point: Vec::new(), coeffs: vec![B128::ONE] }
+	}
+
+	/// A term on the single block `block`.
+	pub fn single(block: ClaimSpec, bit: BitPart, elem_point: Vec<B128>) -> Self {
+		Self { block, bit, elem_point, coeffs: vec![B128::ONE] }
+	}
+
+	/// The blocks with nonzero coefficients.
+	pub fn blocks(&self) -> impl Iterator<Item = (ClaimSpec, B128)> + '_ {
+		self.coeffs
+			.iter()
+			.enumerate()
+			.filter(|(_, k)| **k != B128::ZERO)
+			.map(|(c, &k)| (ClaimSpec { log_len: self.block.log_len, index: self.block.index + c }, k))
+	}
+
+	/// The elements spanned by all of the term's blocks.
+	pub fn span(&self) -> Range<usize> {
+		self.block.range().start..(self.block.index + self.coeffs.len()) << self.block.log_len
 	}
 
 	/// `sum_x T_bits(x) * term(x)`, by definition.
 	pub fn evaluate(&self, oracle: &FieldBuffer<P>) -> B128 {
 		let a = self.bit.table();
-		self.block
-			.range()
-			.zip(eq_scalars(&self.elem_point))
-			.map(|(i, e)| {
-				let bits = u128::from(oracle.get(i));
-				e * (0..128).filter(|b| bits >> b & 1 == 1).map(|b| a[b]).sum::<B128>()
+		let eqs = eq_scalars(&self.elem_point);
+		self.blocks()
+			.map(|(block, k)| {
+				k * block
+					.range()
+					.zip(&eqs)
+					.map(|(i, e)| {
+						let bits = u128::from(oracle.get(i));
+						*e * (0..128).filter(|b| bits >> b & 1 == 1).map(|b| a[b]).sum::<B128>()
+					})
+					.sum::<B128>()
 			})
 			.sum()
 	}
@@ -128,8 +155,9 @@ pub fn check_terms(layout: &Layout, claims: &[Claim]) -> Result<()> {
 		let b = term.block;
 		ensure!(b.log_len <= layout.log_elems, "claim block 2^{} too large", b.log_len);
 		ensure!(term.elem_point.len() == b.log_len, "element point does not match its block");
+		ensure!(!term.coeffs.is_empty(), "term without blocks");
 		let extra = layout.extra_offset()..layout.extra_offset() + layout.extra_cells;
-		let r = b.range();
+		let r = term.span();
 		ensure!(
 			r.end <= layout.mask_offset() || (extra.start <= r.start && r.end <= extra.end),
 			"claim block {r:?} reaches the batching mask or pad"
@@ -251,7 +279,13 @@ impl<'a> BatchProver<'a> {
 			.iter()
 			.map(|(t, w)| {
 				let a = t.bit.table().into_iter().map(|e| e * *w).collect();
-				(a, row_fold(&block_buffer(oracle, &t.block), &t.elem_point))
+				let mut s = vec![B128::ZERO; 128];
+				for (block, k) in t.blocks() {
+					for (x, y) in s.iter_mut().zip(row_fold(&block_buffer(oracle, &block), &t.elem_point)) {
+						*x += k * y;
+					}
+				}
+				(a, s)
 			})
 			.collect();
 		Self { layout, oracle, terms, tables: Tables::Bits { pairs, bound: Vec::new() } }
@@ -266,9 +300,12 @@ impl<'a> BatchProver<'a> {
 		let mut w = vec![B128::ZERO; 1 << n];
 		for (term, weight) in &terms {
 			let a = term.bit.table();
-			for (r, e) in term.block.range().zip(eq_scalars(&term.elem_point)) {
-				for (b, &ab) in a.iter().enumerate() {
-					w[r << LOG_PACKING | b] += *weight * ab * e;
+			let eqs = eq_scalars(&term.elem_point);
+			for (block, k) in term.blocks() {
+				for (r, e) in block.range().zip(&eqs) {
+					for (b, &ab) in a.iter().enumerate() {
+						w[r << LOG_PACKING | b] += *weight * k * ab * *e;
+					}
 				}
 			}
 		}
@@ -300,8 +337,12 @@ impl RoundProver for BatchProver<'_> {
 				if bound.len() == LOG_PACKING {
 					let mut w = vec![B128::ZERO; 1 << self.layout.log_elems];
 					for ((term, _), (a, _)) in self.terms.iter().zip(pairs.iter()) {
-						for (k, e) in term.block.range().zip(eq_scalars(&term.elem_point)) {
-							w[k] += a[0] * e;
+						let eqs = eq_scalars(&term.elem_point);
+						for (block, k) in term.blocks() {
+							let ak = a[0] * k;
+							for (i, e) in block.range().zip(&eqs) {
+								w[i] += ak * *e;
+							}
 						}
 					}
 					self.tables = Tables::Elems { t: fold_bits(self.oracle, bound), w };
@@ -401,7 +442,8 @@ pub fn verify_claims<C: IOPVerifierChannel<B128, Elem = B128>>(
 		.iter()
 		.map(|(t, weight)| {
 			let (lo, hi) = elems.split_at(t.block.log_len);
-			*weight * t.bit.evaluate(bits, &eq_bits, xi) * eq(&t.elem_point, lo) * eq_index(hi, t.block.index)
+			let blocks: B128 = t.blocks().map(|(b, k)| k * eq_index(hi, b.index)).sum();
+			*weight * t.bit.evaluate(bits, &eq_bits, xi) * eq(&t.elem_point, lo) * blocks
 		})
 		.sum();
 	ensure!(w_at_point != B128::ZERO, "batched transparent vanishes at the point");
@@ -459,7 +501,7 @@ pub fn check_specs(layout: &Layout, specs: &[ClaimSpec]) -> Result<()> {
 }
 
 fn eval_term(spec: ClaimSpec, bit_point: Vec<B128>, elem_point: Vec<B128>) -> Term {
-	Term { block: spec, bit: BitPart::Eq(bit_point), elem_point }
+	Term::single(spec, BitPart::Eq(bit_point), elem_point)
 }
 
 /// Step 2 standalone: commits `T`, samples a point per block of `specs`, sends `T`'s bit

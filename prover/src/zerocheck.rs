@@ -168,11 +168,7 @@ pub fn column_term(n: usize, c: &Column, point: &[B128], scale: B128) -> Term {
     let table = (0..128)
         .map(|x| scale * basis[x % width] * eq_rows[x / width])
         .collect();
-    Term {
-        block,
-        bit: BitPart::Table(table),
-        elem_point: point[row_bits..].to_vec(),
-    }
+    Term::single(block, BitPart::Table(table), point[row_bits..].to_vec())
 }
 
 /// `scale * next(point)`, `next(z) = col(z + 1)` and 0 at the last row, as `n` rank-one terms: with

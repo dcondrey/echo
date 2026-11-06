@@ -355,11 +355,11 @@ fn leaf_claim(
                 .map(|x| scale * basis[x % width] * eq_rows[x / width])
                 .collect();
             let block = shape.block(c);
-            terms.push(Term {
+            terms.push(Term::single(
                 block,
-                bit: BitPart::Table(table),
-                elem_point: pz[row_bits..].to_vec(),
-            });
+                BitPart::Table(table),
+                pz[row_bits..].to_vec(),
+            ));
             // Row 0 holds no leaf: remove its value (subtraction is addition here).
             let row0: Vec<B128> = (0..128)
                 .map(|x| {
@@ -370,11 +370,11 @@ fn leaf_claim(
                     }
                 })
                 .collect();
-            terms.push(Term {
-                block: ClaimSpec::cell(block.range().start),
-                bit: BitPart::Table(row0),
-                elem_point: Vec::new(),
-            });
+            terms.push(Term::single(
+                ClaimSpec::cell(block.range().start),
+                BitPart::Table(row0),
+                Vec::new(),
+            ));
             a *= alpha;
         }
     }

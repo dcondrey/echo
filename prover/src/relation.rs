@@ -169,22 +169,37 @@ pub fn eq_table(p: &[B128]) -> Vec<B128> {
 }
 
 /// A transparent column's bit multilinear at (z by Lagrange weights, block point by eq table).
-fn column_eval(col: &[Word], s: u8, lag: &[B128; 64], eq_lo: &[B128]) -> B128 {
+/// `sum_i lag[i] bit_i(w)` for every byte value at each of the 8 byte positions of a word.
+fn lagrange_byte_tables(lag: &[B128; 64]) -> [[B128; 256]; 8] {
+    std::array::from_fn(|j| {
+        let mut t = [B128::ZERO; 256];
+        for v in 1..256usize {
+            let low = v & v.wrapping_neg();
+            t[v] = t[v ^ low] + lag[8 * j + low.trailing_zeros() as usize];
+        }
+        t
+    })
+}
+
+fn column_eval(col: &[Word], s: u8, tables: &[[B128; 256]; 8], eq_lo: &[B128]) -> B128 {
     (0..col.len())
-        .map(|b| {
+        .filter_map(|b| {
             let w = shifted(col, b, s);
-            (0..64)
-                .filter(|i| w >> i & 1 == 1)
-                .map(|i| lag[i])
-                .sum::<B128>()
-                * eq_lo[b]
+            (w != 0).then(|| {
+                tables
+                    .iter()
+                    .enumerate()
+                    .map(|(j, t)| t[(w >> (8 * j)) as usize & 0xff])
+                    .sum::<B128>()
+                    * eq_lo[b]
+            })
         })
         .sum()
 }
 
-/// Element offsets of the committed columns (largest domains first, so every column is aligned),
-/// the layout, and the packed witness.
-fn place(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
+/// Element offsets of the committed columns and the layout, from the shapes alone. Largest domains
+/// come first, so every column is aligned; a domain's committed columns are back to back.
+fn placement(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
     let mut order: Vec<usize> = (0..domains.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(domains[i].lb));
     let mut offsets = vec![Vec::new(); domains.len()];
@@ -212,6 +227,18 @@ fn place(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B12
         }
         log_elems += 1;
     };
+    Ok((layout, offsets))
+}
+
+/// The placement and the packed witness.
+fn place(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
+    let (layout, offsets) = placement(domains)?;
+    let next = offsets
+        .iter()
+        .zip(domains)
+        .flat_map(|(o, d)| o.iter().flatten().map(move |&x| x + (1 << (d.lb - 1))))
+        .max()
+        .unwrap_or(0);
     let mut witness = vec![B128::ZERO; next];
     for (d, offs) in domains.iter().zip(&offsets) {
         for (c, off) in offs.iter().enumerate() {
@@ -308,7 +335,12 @@ fn wiring_claim(
         .sum::<B128>()
         + konst;
     let eq_lo = eq_table(&p[..lb]);
-    let mut terms = Vec::new();
+    let tables = lagrange_byte_tables(&lag);
+    // committed columns are back to back from `first`, one coefficient each per shift
+    let size = 1usize << (lb - 1);
+    let first = offs.iter().flatten().copied().min();
+    let n_committed = offs.iter().flatten().count();
+    let mut coeffs = [vec![B128::ZERO; n_committed], vec![B128::ZERO; n_committed]];
     for (c, a) in alpha.iter().enumerate() {
         for s in 0..2u8 {
             let w = a[s as usize];
@@ -316,15 +348,22 @@ fn wiring_claim(
                 continue;
             }
             if d.transparent[c] {
-                value += w * column_eval(&d.cols[c], s, &lag, &eq_lo);
+                value += w * column_eval(&d.cols[c], s, &tables, &eq_lo);
             } else {
                 let off = offs[c].context("committed column without an offset")?;
-                if s == 0 {
-                    terms.push(x_term(off, lb, &lag, &p[..lb], w));
-                } else {
-                    terms.extend(y_terms(off, lb, &lag, &p[..lb], w));
-                }
+                let i = (off - first.context("no committed column")?) / size;
+                ensure!(i < n_committed, "{}: committed columns are not back to back", d.name);
+                coeffs[s as usize][i] = w;
             }
+        }
+    }
+    let mut terms = Vec::new();
+    if let Some(first) = first {
+        if coeffs[0].iter().any(|&k| k != B128::ZERO) {
+            terms.push(x_term(first, lb, &lag, &p[..lb], &coeffs[0]));
+        }
+        if coeffs[1].iter().any(|&k| k != B128::ZERO) {
+            terms.extend(y_terms(first, lb, &lag, &p[..lb], &coeffs[1]));
         }
     }
     Ok(Claim { terms, value })
@@ -411,31 +450,8 @@ pub fn prove_with_oracle(
 /// Verifies with the public part of each domain only.
 pub fn verify(domains: &[Domain], proof: Vec<u8>) -> Result<()> {
     let public: Vec<Domain> = domains.iter().map(Domain::public).collect();
-    let (layout, offsets) = {
-        // the placement depends only on shapes and the transparent flags
-        let shapes: Vec<Domain> = public
-            .iter()
-            .map(|d| Domain {
-                name: d.name.clone(),
-                lb: d.lb,
-                cols: d
-                    .cols
-                    .iter()
-                    .map(|c| {
-                        if c.is_empty() {
-                            vec![Word(0); 1 << d.lb]
-                        } else {
-                            c.clone()
-                        }
-                    })
-                    .collect(),
-                transparent: d.transparent.clone(),
-                rels: Vec::new(),
-            })
-            .collect();
-        let (l, o, _) = place(&shapes)?;
-        (l, o)
-    };
+    // the placement depends only on shapes and the transparent flags
+    let (layout, offsets) = placement(&public)?;
     let compiler = layout.compiler();
     let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
     transcript

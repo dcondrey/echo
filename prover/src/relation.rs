@@ -576,6 +576,17 @@ pub fn prove_with_oracle(
 
 /// Verifies with the public part of each domain only.
 pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<()> {
+    verify_timed(rel, proof).map(|_| ())
+}
+
+/// [`verify`], returning the seconds spent in each phase.
+pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>> {
+    let mut phases = Vec::new();
+    let mut clock = std::time::Instant::now();
+    let mut lap = |phases: &mut Vec<(String, f64)>, name: &str| {
+        phases.push((name.to_string(), clock.elapsed().as_secs_f64()));
+        clock = std::time::Instant::now();
+    };
     let public = rel.public();
     // the placement depends only on shapes and the transparent flags
     let (layout, offsets) = placement(&public)?;
@@ -590,6 +601,7 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<()> {
         let handle = channel
             .recv_oracle(1 << layout.log_elems, true)
             .map_err(|e| anyhow!("oracle: {e}"))?;
+        lap(&mut phases, "setup");
         let mut claims = Vec::new();
         for (d, offs) in public.domains.iter().zip(&offsets) {
             if d.rels.is_empty() {
@@ -601,24 +613,29 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<()> {
             let lambda = IPVerifierChannel::sample(&mut channel);
             claims.push(wiring_claim(d, offs, &out, lambda)?);
         }
+        lap(&mut phases, "and-check");
         for (lk, cells) in public.lookups.iter().zip(lookup_cells(&layout, &public)) {
             let gamma = IPVerifierChannel::sample(&mut channel);
             let alpha = IPVerifierChannel::sample(&mut channel);
             let pl = lk.placement(&public.domains);
             let factor =
                 lookup::public_factor(&lk.public, lk.sets[0].1.len(), gamma, alpha);
+            lap(&mut phases, &format!("{} public", lk.name));
             let end = verify_tree(&mut channel, &cells, pl.n + 1, true, factor)
                 .with_context(|| format!("lookup {}", lk.name))?;
             let leaf =
                 lookup::leaf_claim(lk, &public.domains, &offsets, &pl, &cells, gamma, alpha, &end)?;
             claims.extend(end.claims);
             claims.push(leaf);
+            lap(&mut phases, &format!("{} tree", lk.name));
         }
         verify_claims(&mut channel, handle, &layout, &claims)?;
+        lap(&mut phases, "batch");
         channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
+        lap(&mut phases, "opening");
     }
     transcript
         .finalize()
         .map_err(|e| anyhow!("transcript: {e}"))?;
-    Ok(())
+    Ok(phases)
 }

@@ -21,7 +21,7 @@ fn main() -> Result<()> {
 	let proven = relation::prove(&rel, StdRng::seed_from_u64(1))?;
 	let prove_s = t1.elapsed().as_secs_f64();
 	let t2 = Instant::now();
-	relation::verify(&rel, proven.proof.clone())?;
+	let phases = relation::verify_timed(&rel, proven.proof.clone())?;
 	let verify_s = t2.elapsed().as_secs_f64();
 	// control: flip row 1 of the first committed column a relation reads (columns read only by
 	// lookups are not bound yet)
@@ -70,6 +70,7 @@ fn main() -> Result<()> {
 		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,
 		"control_public_init_rejected": public_rejected,
+		"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>(),
 		"lookups": proven.lookup_s.iter().map(|(n, d, t)| serde_json::json!({"name": n, "leaf_log": d, "prove_s": t})).collect::<Vec<_>>()});
 	println!("{out}");
 	ensure!(control_rejected, "a flipped committed bit was accepted");

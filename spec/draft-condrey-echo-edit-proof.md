@@ -107,6 +107,27 @@ informative:
     date: 1991
     seriesinfo:
       DOI: 10.1109/SFCS.1991.185352
+  DUPLEX:
+    title: "Duplexing the Sponge: Single-Pass Authenticated Encryption and Other Applications"
+    author:
+      - name: Guido Bertoni
+      - name: Joan Daemen
+      - name: Michaël Peeters
+      - ins: G. Van Assche
+        name: Gilles Van Assche
+    date: 2011
+    seriesinfo:
+      DOI: 10.1007/978-3-642-28496-0_19
+  FSKD:
+    title: "Full-State Keyed Duplex with Built-In Multi-User Support"
+    author:
+      - name: Joan Daemen
+      - name: Bart Mennink
+      - ins: G. Van Assche
+        name: Gilles Van Assche
+    date: 2017
+    seriesinfo:
+      DOI: 10.1007/978-3-319-70697-9_21
   ECHO-REPO:
     title: "ECHO research repository: reference machine, AIR checker and native prover"
     author:
@@ -362,11 +383,14 @@ Timestamps and selections are not part of the record. {{binding}} explains why.
 
 # Checkpoint Binding {#binding}
 
-Let `K(M)` be the first 32 bytes of `TurboSHAKE128(M, D = 0x1F)`
-{{TURBOSHAKE}}: the sponge over the permutation Keccak-p\[1600, 12\]
-{{FIPS202}} with a 168-byte rate, which absorbs M in 168-byte blocks and
-then the padding block `0x1F || 0x00^166 || 0x80`. Let `Z(x)` be x followed
-by zero bytes to a length of 168. Quoted strings are ASCII.
+Let `f` be the permutation Keccak-p\[1600, 12\] {{FIPS202}} on a 200-byte
+state, the permutation of TurboSHAKE128 {{TURBOSHAKE}}, with the state
+bytes in the order of {{FIPS202}}. For a state S and a 168-byte block X, let
+`absorb(S, X) = f(S XOR (X || 0x00^32))`. The chain over blocks
+`X_0, X_1, ..., X_a` has the states `S_0 = absorb(0x00^200, X_0)` and
+`S_i = absorb(S_(i-1), X_i)`; its value after a blocks, `V(X_0 .. X_a)`, is
+the first 32 bytes of S_a. Let `Z(x)` be x followed by zero bytes to a
+length of 168. Quoted strings are ASCII.
 
 The capture device chooses a secret 32-byte blind and a nondecreasing list of
 checkpoint counts `0 = n_0 <= n_1 <= ... <= n_m = E`. It maintains:
@@ -381,18 +405,21 @@ checkpoint counts `0 = n_0 <= n_1 <= ... <= n_m = E`. It maintains:
 
 The checkpoint value for count n is `(h, g)`, where
 
-* `h = K(G || S)`, with S the first `168 a` bytes of the record stream and
-  a the number of 168-byte blocks of the record stream before record n;
-* `g = K(Q || T)`, with T the first `168 b` bytes of the content array,
-  `b = ceil(end_n / 168)`, and end_n the largest `B + L` over the first n
-  replacements, or L0 if larger. `g` thus covers every content byte that the
-  first n events reference. The relation requires `168 b <= C`, which holds
-  for an honestly built content array ({{piece}}).
+* `h = V(G, R_1 .. R_a)`, with `R_1 .. R_a` the blocks of the record stream
+  before record n;
+* `g = V(Q, T_1 .. T_b)`, with `T_1 .. T_b` the first b 168-byte blocks of
+  the content array, `b = ceil(end_n / 168)`, and end_n the largest `B + L`
+  over the first n replacements, or L0 if larger. `g` thus covers every
+  content byte that the first n events reference. The relation requires
+  `168 b <= C`, which holds for an honestly built content array ({{piece}}).
 
-Both messages are whole blocks, so the device keeps one sponge state per
-chain: absorbing a block is one permutation, and a checkpoint value costs
-one more permutation on a copy of the state. In the proof, every permutation
-is one row of the binding gadget ({{gadget}}).
+Each chain is a keyed duplex {{DUPLEX}} {{FSKD}}: the blind in its first
+block keys it, every call absorbs one whole block, and a value is 256 bits
+of the outer state. No padding is absorbed, so a value is not a TurboSHAKE128
+output of the blocks. The device keeps one state per chain: absorbing a
+block is one permutation, and a checkpoint value is a copy of 32 bytes of
+the state. In the proof, every permutation is one row of the binding gadget
+({{gadget}}).
 
 The device signs each checkpoint value. The signature format belongs to the
 capture system and is out of scope. The blind keeps checkpoint values from
@@ -806,7 +833,8 @@ is private. The gadget adds three row domains:
 * CBLK: one row per 168-byte block of the content array, `floor(C / 168)`
   rows at public offsets;
 * KECCAK: one row per permutation: the two first blocks G and Q, one row
-  per RBLK and CBLK row, and one padding block per checkpoint value.
+  per RBLK and CBLK row, and one terminal row per chain, whose output no
+  constraint reads.
 
 A KECCAK row commits the 1,600-bit input state and the 1,344-bit absorbed
 block; its output state is virtual. Consecutive rows of one chain satisfy
@@ -833,15 +861,16 @@ private list of checkpoint counts; the last active row ends at E.
 
 The chain values reach the statement as follows:
 
-* the output state of the RBLK row reached at checkpoint k is the input of
-  a padding row, and the first 32 bytes of that row's output are looked up
+* the first 32 bytes of the output state of the RBLK row reached at
+  checkpoint k, read as the next row's input XOR its block, are looked up
   with k in the public list of h values;
 * the EVENT domain carries a running maximum of `B + L` (at least L0), from
   which each checkpoint k yields `b = ceil(end_n / 168)`;
-* the padding row over CBLK row b is looked up with k in the public list of
-  g values;
-* the first blocks G and Q are rows whose input state is the block itself,
-  formed from the private blind and L0 and the public session identifier.
+* the first 32 bytes of the output state of CBLK row b, read the same way,
+  are looked up with k in the public list of g values;
+* the first blocks G and Q are rows whose input state is zero, with the
+  block formed from the private blind and L0 and the public session
+  identifier; the public bytes of each are checked against the statement.
 
 # Proof Format {#wire}
 
@@ -1102,8 +1131,11 @@ draw fresh randomness for each proof.
 The statement reveals E, the content class C, the final text and
 selection, the session identifier and the checkpoint values. C reveals the
 size of the content array to within a factor of two. The checkpoint values
-are TurboSHAKE128 outputs of messages that begin with the blind, and reveal
-nothing about content without it.
+are outputs of a keyed duplex whose key, the blind, is in its first block;
+without the blind they reveal nothing about content {{FSKD}}. A prover who
+knows the blind is bound to one history by the collision resistance of the
+chain: a different stream with the same value needs an inner-state
+collision or a 256-bit output collision, each about 2^128 work.
 Deployments that need to hide E or C must pad them, for example by fixing
 them per deployment.
 

@@ -24,7 +24,7 @@ use serde_json::Value;
 use crate::{
     batch::{eq_index, Claim, Term},
     gkr::{z_factor, Cells, TreeEnd},
-    relation::{eq_table, linear_terms, operand_word, Domain, Form},
+    relation::{eq_table, linear_terms, operand_word, prefix_terms, Domain, Form},
     B128,
 };
 
@@ -35,6 +35,19 @@ pub struct Block {
     /// `None` is the constant 1.
     pub gate: Option<Form>,
     pub twist: u32,
+    /// Only the first `2^rows_log` rows of the domain (shift-0 forms only); `None` is all rows.
+    pub rows_log: Option<usize>,
+}
+
+/// Public rows of side 1 kept out of the tree: rows `a` in `start..start + count` with
+/// coordinates `value`, plus the bits of `a` at `addr` and of `a + ts.2` at `ts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicRun {
+    pub start: u64,
+    pub count: u64,
+    pub value: Vec<bool>,
+    pub addr: (usize, usize),
+    pub ts: (usize, usize, u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,8 +55,9 @@ pub struct Lookup {
     pub name: String,
     /// (domain, coordinate forms); queries and table segments have the same width.
     pub sets: Vec<(usize, Vec<Form>)>,
-    /// Queries, then table bits.
+    /// Queries (or reads), then table bits (or writes).
     pub sides: [Vec<Block>; 2],
+    pub public: Vec<PublicRun>,
 }
 
 /// Where each block's leaves start, per side, and the leaf-space dimension `n`.
@@ -56,9 +70,59 @@ fn log_rows(d: &Domain) -> usize {
     6 + d.lb
 }
 
+impl Block {
+    fn log_rows(&self, domains: &[Domain], sets: &[(usize, Vec<Form>)]) -> usize {
+        self.rows_log.unwrap_or_else(|| log_rows(&domains[sets[self.set].0]))
+    }
+}
+
+/// `prod` over the public rows of `F(row) = gamma + sum_i alpha^i row_i`.
+pub fn public_factor(runs: &[PublicRun], width: usize, gamma: B128, alpha: B128) -> B128 {
+    let mut pows = Vec::with_capacity(width);
+    let mut x = B128::ONE;
+    for _ in 0..width {
+        pows.push(x);
+        x *= alpha;
+    }
+    let table = |at: usize, w: usize| -> Vec<[B128; 256]> {
+        (0..w.div_ceil(8))
+            .map(|g| {
+                let mut t = [B128::ZERO; 256];
+                for v in 1..256usize {
+                    let low = v & v.wrapping_neg();
+                    let i = 8 * g + low.trailing_zeros() as usize;
+                    t[v] = t[v ^ low] + if i < w { pows[at + i] } else { B128::ZERO };
+                }
+                t
+            })
+            .collect()
+    };
+    let lookup = |t: &[[B128; 256]], x: u64| -> B128 {
+        t.iter()
+            .enumerate()
+            .map(|(g, t)| t[(x >> (8 * g)) as usize & 0xff])
+            .sum()
+    };
+    let mut prod = B128::ONE;
+    for r in runs {
+        let base = r
+            .value
+            .iter()
+            .zip(&pows)
+            .filter(|(b, _)| **b)
+            .fold(gamma, |acc, (_, &p)| acc + p);
+        let (ta, tt) = (table(r.addr.0, r.addr.1), table(r.ts.0, r.ts.1));
+        prod *= (r.start..r.start + r.count)
+            .into_par_iter()
+            .map(|a| base + lookup(&ta, a) + lookup(&tt, a + r.ts.2))
+            .reduce(|| B128::ONE, |x, y| x * y);
+    }
+    prod
+}
+
 impl Lookup {
     pub fn placement(&self, domains: &[Domain]) -> Placement {
-        let rows = |b: &Block| log_rows(&domains[self.sets[b.set].0]);
+        let rows = |b: &Block| b.log_rows(domains, &self.sets);
         let mut n = 1;
         let offsets = std::array::from_fn(|s| {
             let side = &self.sides[s];
@@ -106,6 +170,7 @@ impl Lookup {
             for blk in side {
                 n(&mut b, blk.set);
                 n(&mut b, blk.twist as usize);
+                n(&mut b, blk.rows_log.map_or(0, |a| a + 1));
                 match &blk.gate {
                     None => b.push(0),
                     Some(f) => {
@@ -114,6 +179,13 @@ impl Lookup {
                     }
                 }
             }
+        }
+        n(&mut b, self.public.len());
+        for r in &self.public {
+            for x in [r.start, r.count, r.addr.0 as u64, r.addr.1 as u64, r.ts.0 as u64, r.ts.1 as u64, r.ts.2] {
+                b.extend_from_slice(&x.to_le_bytes());
+            }
+            b.extend(r.value.iter().map(|&v| u8::from(v)));
         }
         b
     }
@@ -146,7 +218,60 @@ pub fn parse(
                 .map(|f| form(d, f))
                 .collect()
         };
-        for q in lk["queries"].as_array().context("queries")? {
+        let empty = Vec::new();
+        for (s, side) in lk["sides"].as_array().unwrap_or(&empty).iter().enumerate() {
+            ensure!(s < 2, "a lookup has two sides");
+            for b in side.as_array().context("side")? {
+                let d = index(&b["domain"])?;
+                sets.push((d, coords(d, &b["coords"])?));
+                let gate = if b["gate"].is_null() {
+                    None
+                } else {
+                    Some(form(d, &b["gate"])?)
+                };
+                let rows_log = match b["rows"].as_u64() {
+                    None => None,
+                    Some(r) => {
+                        ensure!(r.is_power_of_two() && r >= 128, "block rows {r}");
+                        let a = r.trailing_zeros() as usize;
+                        ensure!(a <= log_rows(&domains[d]), "block longer than its domain");
+                        let forms = sets.last().into_iter().flat_map(|(_, c)| c).chain(&gate);
+                        ensure!(
+                            forms.flat_map(|f| &f.0).all(|&(_, sh)| sh == 0),
+                            "a prefix block reads no shifted rows"
+                        );
+                        Some(a)
+                    }
+                };
+                sides[s].push(Block {
+                    set: sets.len() - 1,
+                    gate,
+                    twist: 0,
+                    rows_log,
+                });
+            }
+        }
+        let mut public = Vec::new();
+        for r in lk["public"].as_array().unwrap_or(&empty) {
+            let pair = |v: &Value, i: usize| v[i].as_u64().context("public run field");
+            public.push(PublicRun {
+                start: r["start"].as_u64().context("start")?,
+                count: r["count"].as_u64().context("count")?,
+                value: r["value"]
+                    .as_array()
+                    .context("value")?
+                    .iter()
+                    .map(|b| b.as_u64() == Some(1))
+                    .collect(),
+                addr: (pair(&r["addr"], 0)? as usize, pair(&r["addr"], 1)? as usize),
+                ts: (
+                    pair(&r["ts"], 0)? as usize,
+                    pair(&r["ts"], 1)? as usize,
+                    pair(&r["ts"], 2)?,
+                ),
+            });
+        }
+        for q in lk["queries"].as_array().unwrap_or(&empty) {
             let d = index(&q["domain"])?;
             sets.push((d, coords(d, &q["coords"])?));
             let gate = if q["gate"].is_null() {
@@ -158,9 +283,10 @@ pub fn parse(
                 set: sets.len() - 1,
                 gate,
                 twist: 0,
+                rows_log: None,
             });
         }
-        for t in lk["table"].as_array().context("table")? {
+        for t in lk["table"].as_array().unwrap_or(&empty) {
             let d = index(&t["domain"])?;
             sets.push((d, coords(d, &t["coords"])?));
             for (k, m) in t["mult"].as_array().context("mult")?.iter().enumerate() {
@@ -168,6 +294,7 @@ pub fn parse(
                     set: sets.len() - 1,
                     gate: Some(form(d, m)?),
                     twist: k as u32,
+                    rows_log: None,
                 });
             }
         }
@@ -180,10 +307,21 @@ pub fn parse(
             !sides[0].is_empty() && !sides[1].is_empty(),
             "empty lookup side"
         );
+        for r in &public {
+            ensure!(
+                r.value.len() == width
+                    && r.addr.0 + r.addr.1 <= width
+                    && r.ts.0 + r.ts.1 <= width
+                    && r.addr.1 <= 64
+                    && r.ts.1 <= 64,
+                "public run layout"
+            );
+        }
         out.push(Lookup {
             name: lk["name"].as_str().context("name")?.to_string(),
             sets,
             sides,
+            public,
         });
     }
     Ok(out)
@@ -277,7 +415,8 @@ pub fn bottom(
                 .as_ref()
                 .map(|g| (0..d.n_blocks()).map(|w| operand_word(d, g, w)).collect());
             let off = pl.offsets[s][i];
-            for (r, &fr) in f.iter().enumerate() {
+            let rows = 1usize << b.log_rows(domains, &lk.sets);
+            for (r, &fr) in f.iter().enumerate().take(rows) {
                 let at = s + 2 * (off + r);
                 out[at] = match &gate {
                     None => B128::ONE,
@@ -322,17 +461,28 @@ pub fn leaf_claim(
         .map(|(k, w)| Term::cell(cells.r[depth] + k, zn * w))
         .collect();
     let mut value = end.h_cw;
-    let mut acc: Vec<Option<Vec<[B128; 2]>>> = vec![None; domains.len()];
-    let add =
-        |acc: &mut Vec<Option<Vec<[B128; 2]>>>, value: &mut B128, di: usize, f: &Form, c: B128| {
-            let a = acc[di].get_or_insert_with(|| vec![[B128::ZERO; 2]; domains[di].cols.len()]);
-            for &(col, s) in &f.0 {
-                a[col][s as usize] += c;
-            }
-            if f.1 {
-                *value += c;
+    // one accumulator per (domain, block rows): the blocks of a domain share the row point
+    let mut acc: Vec<(usize, usize, Vec<[B128; 2]>)> = Vec::new();
+    let add = |acc: &mut Vec<(usize, usize, Vec<[B128; 2]>)>,
+               value: &mut B128,
+               di: usize,
+               a: usize,
+               f: &Form,
+               c: B128| {
+        let k = match acc.iter().position(|e| e.0 == di && e.1 == a) {
+            Some(k) => k,
+            None => {
+                acc.push((di, a, vec![[B128::ZERO; 2]; domains[di].cols.len()]));
+                acc.len() - 1
             }
         };
+        for &(col, s) in &f.0 {
+            acc[k].2[col][s as usize] += c;
+        }
+        if f.1 {
+            *value += c;
+        }
+    };
     let twisted: Vec<(B128, Vec<B128>)> = {
         let max_twist = lk
             .sides
@@ -359,19 +509,19 @@ pub fn leaf_claim(
         let sel = if s == 1 { p0 } else { B128::ONE + p0 };
         for (i, b) in lk.sides[s].iter().enumerate() {
             let (di, forms) = &lk.sets[b.set];
-            let a = log_rows(&domains[*di]);
+            let a = b.log_rows(domains, &lk.sets);
             let e = eq_index(&pz[a..], pl.offsets[s][i] >> a);
             let su = lead * sel * (B128::ONE + pc) * e;
             let sv = lead * sel * pc * e;
             match &b.gate {
                 // sum over the block of eq(p_lo, z) is 1
                 None => value += su,
-                Some(g) => add(&mut acc, &mut value, *di, g, su),
+                Some(g) => add(&mut acc, &mut value, *di, a, g, su),
             }
             let (g_t, pows) = &twisted[b.twist as usize];
             value += sv * (B128::ONE + *g_t);
             for (f, &w) in forms.iter().zip(pows) {
-                add(&mut acc, &mut value, *di, f, sv * w);
+                add(&mut acc, &mut value, *di, a, f, sv * w);
             }
         }
         let e_last: B128 = pz.iter().copied().product();
@@ -379,11 +529,14 @@ pub fn leaf_claim(
         value += su + lead * sel * pc * e_last;
         terms.push(Term::cell(cells.delta, su));
     }
-    for (di, a) in acc.iter().enumerate() {
-        let Some(a) = a else { continue };
-        let d = &domains[di];
-        let lag: [B128; 64] = eq_table(&pz[..6]).try_into().expect("64 weights");
-        let (t, tv) = linear_terms(d, &offsets[di], &lag, &pz[6..log_rows(d)], a)?;
+    let lag: [B128; 64] = eq_table(&pz[..6]).try_into().expect("64 weights");
+    for (di, a, coeffs) in &acc {
+        let d = &domains[*di];
+        let (t, tv) = if *a == log_rows(d) {
+            linear_terms(d, &offsets[*di], &lag, &pz[6..*a], coeffs)?
+        } else {
+            prefix_terms(d, &offsets[*di], &lag, &pz[6..*a], coeffs)?
+        };
         terms.extend(t);
         value += tv;
     }

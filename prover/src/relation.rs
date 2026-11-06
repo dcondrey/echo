@@ -380,6 +380,36 @@ fn wiring_claim(
     })
 }
 
+/// As [`linear_terms`] on the first `2^(6 + p.len())` rows of the domain only: one term per
+/// committed column, shift-0 forms only.
+pub(crate) fn prefix_terms(
+    d: &Domain,
+    offs: &[Option<usize>],
+    lag: &[B128; 64],
+    p: &[B128],
+    alpha: &[[B128; 2]],
+) -> Result<(Vec<Term>, B128)> {
+    let lbp = p.len();
+    ensure!(lbp >= 1 && lbp < d.lb, "{}: prefix length", d.name);
+    let eq_lo = eq_table(p);
+    let tables = lagrange_byte_tables(lag);
+    let mut value = B128::ZERO;
+    let mut terms = Vec::new();
+    for (c, a) in alpha.iter().enumerate() {
+        ensure!(a[1] == B128::ZERO, "{}: shifted read in a prefix block", d.name);
+        if a[0] == B128::ZERO {
+            continue;
+        }
+        if d.transparent[c] {
+            value += a[0] * column_eval(&d.cols[c][..1 << lbp], 0, &tables, &eq_lo);
+        } else {
+            let off = offs[c].context("committed column without an offset")?;
+            terms.push(x_term(off, lbp, lag, p, &[a[0]]));
+        }
+    }
+    Ok((terms, value))
+}
+
 /// `sum_(c, s) alpha[c][s] col_c^(s)(lag, p)` for the domain's columns at one row point (`lag` the
 /// 64 bit-axis weights, `p` the `lb` block coordinates): the committed part as terms on `T`, one run
 /// per shift class, and the transparent part as a value the verifier computes.
@@ -575,7 +605,9 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<()> {
             let gamma = IPVerifierChannel::sample(&mut channel);
             let alpha = IPVerifierChannel::sample(&mut channel);
             let pl = lk.placement(&public.domains);
-            let end = verify_tree(&mut channel, &cells, pl.n + 1, true)
+            let factor =
+                lookup::public_factor(&lk.public, lk.sets[0].1.len(), gamma, alpha);
+            let end = verify_tree(&mut channel, &cells, pl.n + 1, true, factor)
                 .with_context(|| format!("lookup {}", lk.name))?;
             let leaf =
                 lookup::leaf_claim(lk, &public.domains, &offsets, &pl, &cells, gamma, alpha, &end)?;

@@ -535,22 +535,24 @@ pub fn verify_gkr<C: IPVerifierChannel<B128, Elem = B128>>(
     gamma: B128,
     alpha: B128,
 ) -> Result<Vec<Claim>> {
-    let end = verify_tree(channel, cells, shape.n, false)?;
+    let end = verify_tree(channel, cells, shape.n, false, B128::ONE)?;
     let mut claims = end.claims;
     claims.push(leaf_claim(shape, cells, gamma, alpha, &end.point, end.cw, end.h_cw));
     Ok(claims)
 }
 
-/// Verifies [`prove_tree`] for a tree of depth `n`: equal, nonzero roots and every layer.
+/// Verifies [`prove_tree`] for a tree of depth `n`: nonzero roots with
+/// `root_0 = root_1 * side1_factor` (a public factor of side 1 kept out of the tree), and every layer.
 pub(crate) fn verify_tree<C: IPVerifierChannel<B128, Elem = B128>>(
     channel: &mut C,
     cells: &Cells,
     n: usize,
     plus_one_last: bool,
+    side1_factor: B128,
 ) -> Result<TreeEnd> {
     let err = |what: &'static str| move |e: binius_ip::channel::Error| anyhow!("gkr {what}: {e}");
     let roots = channel.recv_many(2).map_err(err("roots"))?;
-    ensure!(roots[0] == roots[1], "multisets differ: unequal roots");
+    ensure!(roots[0] == roots[1] * side1_factor, "multisets differ: unequal roots");
     ensure!(roots[0] != B128::ZERO, "zero root");
     let r0 = channel.sample();
     let mut claim = roots[0] + r0 * (roots[0] + roots[1]);

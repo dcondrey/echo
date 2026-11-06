@@ -58,12 +58,22 @@ fn main() -> Result<()> {
 		}
 		None => None,
 	};
+	// control: the honest proof against a statement whose public init rows differ in one bit
+	let public_rejected = rel.lookups.iter().position(|lk| !lk.public.is_empty()).map(|li| {
+		let mut altered = relation::Relation { domains: rel.domains.iter().map(|d| d.public()).collect(), lookups: rel.lookups.clone() };
+		let v = &mut altered.lookups[li].public[0].value;
+		let mid = v.len() / 2;
+		v[mid] ^= true;
+		relation::verify(&altered, proven.proof.clone()).is_err()
+	});
 	let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "wiring_terms": proven.n_terms,
 		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,
+		"control_public_init_rejected": public_rejected,
 		"lookups": proven.lookup_s.iter().map(|(n, d, t)| serde_json::json!({"name": n, "leaf_log": d, "prove_s": t})).collect::<Vec<_>>()});
 	println!("{out}");
 	ensure!(control_rejected, "a flipped committed bit was accepted");
 	ensure!(mult_rejected != Some(false), "a flipped multiplicity bit was accepted");
+	ensure!(public_rejected != Some(false), "an altered public init row was accepted");
 	Ok(())
 }

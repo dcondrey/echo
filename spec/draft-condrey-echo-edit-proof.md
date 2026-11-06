@@ -351,12 +351,12 @@ one byte pair.
 
 ## Event Records
 
-Each event has a record whose first byte gives its kind and its length:
+Each event has an 18-byte record:
 
-* observe: the single byte 0x00.
+* observe: 18 zero bytes.
 * replace: `0x01 || u32le(row) || u24le(k) || u24le(removed) ||
-  u32le(B) || u24le(L)`, 18 bytes, where `(row, k)` is the canonical start
-  position, with row = 0xFFFFFFFF for HEAD.
+  u32le(B) || u24le(L)`, where `(row, k)` is the canonical start position,
+  with row = 0xFFFFFFFF for HEAD.
 
 Timestamps and selections are not part of the record. {{binding}} explains why.
 
@@ -371,9 +371,10 @@ by zero bytes to a length of 168. Quoted strings are ASCII.
 The capture device chooses a secret 32-byte blind and a nondecreasing list of
 checkpoint counts `0 = n_0 <= n_1 <= ... <= n_m = E`. It maintains:
 
-* the record stream: the concatenation of event records, zero-padded to a
-  multiple of 168 bytes at each checkpoint count n, that is, before record n,
-  or at the end when n = E;
+* the record stream: a sequence of 168-byte blocks, each holding nine event
+  records in order followed by six zero bytes; at each checkpoint count n,
+  that is, before record n, or at the end when n = E, the current block is
+  completed with zero records;
 * the genesis block `G = Z("echo-bind-v2/genesis" || 0x00 || session ||
   blind || u32le(L0))`, where session is the 32-byte session identifier;
 * the content block `Q = Z("echo-bind-v2/content" || 0x00 || blind)`.
@@ -799,9 +800,9 @@ of the proven relation.
 The checkpoint counts are part of the witness, so the record-stream layout
 is private. The gadget adds three row domains:
 
-* RBLK: one row per 168-byte block of the record stream, at most
-  `ceil((18E + 167(m + 1)) / 168)` rows, with a committed active flag that
-  is 1 on a prefix of the rows;
+* RBLK: one row per block of the record stream, at most
+  `ceil(E / 9) + m + 1` rows, with a committed active flag that is 1 on a
+  prefix of the rows;
 * CBLK: one row per 168-byte block of the content array, `floor(C / 168)`
   rows at public offsets;
 * KECCAK: one row per permutation: the two first blocks G and Q, one row
@@ -823,14 +824,12 @@ coefficients follow from that wiring. Every round state stays virtual, and
 every revealed value is masked by a cell of T as in {{gkr}}, so a permutation
 costs its committed input and block plus twelve sumchecks over the rows.
 
-Each byte of an active RBLK row carries a stream cursor `(r, o)`: record r,
-offset o, or a padding marker. A transition rule advances the cursor through
-the bytes in order: an observe record ends at offset 0 and a replace record
-at offset 17, after which the cursor moves to `(r + 1, 0)`. It enters a
-zero-padding run only when record r + 1 is at a checkpoint count, and the
-run ends at the next multiple of 168. Record bytes are looked up in a table
-of the EVENT rows keyed by `(r, o)`. Padding runs are looked up against the
-private list of checkpoint counts.
+An active RBLK row carries the index c of its first record and a count m in
+0 .. 9. Its block holds nine 18-byte slots and six zero bytes: slot `j < m`
+is record `c + j`, looked up with its index in a table of the EVENT rows,
+and slot `j >= m` is zero. The next active row has first record `c + m`,
+and `m < 9` only when `c + m` is a checkpoint count, looked up in the
+private list of checkpoint counts; the last active row ends at E.
 
 The chain values reach the statement as follows:
 

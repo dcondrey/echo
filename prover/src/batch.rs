@@ -478,7 +478,7 @@ fn prove_batch_with(
 	check_specs(layout, specs)?;
 	ensure!(oracle.log_len() == layout.log_elems, "oracle length does not match the layout");
 	let compiler = layout.compiler();
-	let ntt = NeighborsLastSingleThread::new(GaoMateerOnTheFly::generate(compiler.max_log_domain_size()));
+	let ntt = prover_ntt(compiler.max_log_domain_size());
 	let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(&compiler, ntt);
 	let mut transcript = ProverTranscript::new(Challenger::default());
 	transcript.observe().write_bytes(&statement_bytes(layout, specs));

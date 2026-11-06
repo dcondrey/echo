@@ -504,6 +504,7 @@ dependencies = [
  "binius-math",
  "binius-prover",
  "binius-transcript",
+ "binius-utils",
  "binius-verifier",
  "rand",
  "serde_json",

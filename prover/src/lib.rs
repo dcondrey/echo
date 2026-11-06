@@ -35,7 +35,7 @@ use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
 use binius_math::{
 	FieldBuffer,
-	ntt::{NeighborsLastSingleThread, domain_context::GaoMateerOnTheFly},
+	ntt::{NeighborsLastMultiThread, NeighborsLastSingleThread, domain_context::{GaoMateerOnTheFly, GaoMateerPreExpanded}},
 };
 use binius_prover::{OptimalPackedB128, ring_switch};
 use binius_transcript::{ProverTranscript, VerifierTranscript, fiat_shamir::HasherChallenger};
@@ -222,7 +222,7 @@ pub fn build_oracle(layout: &Layout, witness: &[B128], rng: &mut impl CryptoRng)
 pub fn prove(layout: &Layout, oracle: &FieldBuffer<P>, rng: impl CryptoRng) -> Result<Vec<u8>> {
 	ensure!(oracle.log_len() == layout.log_elems, "oracle length does not match the layout");
 	let compiler = layout.compiler();
-	let ntt = NeighborsLastSingleThread::new(GaoMateerOnTheFly::generate(compiler.max_log_domain_size()));
+	let ntt = prover_ntt(compiler.max_log_domain_size());
 	let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(&compiler, ntt);
 
 	let mut transcript = ProverTranscript::new(Challenger::default());
@@ -324,3 +324,10 @@ pub mod sumcheck;
 
 #[cfg(test)]
 mod tests;
+
+/// Upstream's prover NTT (`binius_prover::Prover::setup`): pre-expanded Gao–Mateer twiddles,
+/// split across the rayon threads. The output is identical to the single-thread NTT.
+pub(crate) fn prover_ntt(log_domain: usize) -> NeighborsLastMultiThread<GaoMateerPreExpanded<B128>> {
+	let log_num_shares = binius_utils::rayon::current_num_threads().ilog2() as usize;
+	NeighborsLastMultiThread::new(GaoMateerPreExpanded::generate(log_domain), log_num_shares)
+}

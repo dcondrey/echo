@@ -485,8 +485,10 @@ polynomial
 g(x) = c * x_1 * ... * x_v + sum_{i=1}^{v} g_i(x_i) * prod_{j>i} x_j
 ~~~
 
-whose v*d + 1 coefficients (each `g_i` has degree d with zero constant term)
-are cells of T, in the spirit of {{LIBRA}}. The prover first sends
+whose 1 + v*(d+1) coefficients (c, and each `g_i` of degree d including its
+constant term) are cells of T, in the spirit of {{LIBRA}}. The constant terms
+are required: in characteristic 2 a mask without them sums to zero over every
+subcube of dimension at least one and leaves all rounds but the last unmasked. The prover first sends
 `G = sum_{x in {0,1}^v} g(x)`. The verifier then samples rho, and the sumcheck
 proves `S + rho*G` for the masked summand `f + rho*g`. G MUST be sent before
 rho is sampled. Each round message is the round polynomial's coefficients

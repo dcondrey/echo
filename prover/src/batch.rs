@@ -19,6 +19,7 @@ use std::ops::Range;
 use binius_field::{arithmetic_traits::InvertOrZero, BinaryField1b, ExtensionField};
 use binius_iop::channel::IOPVerifierChannel;
 use binius_iop_prover::channel::IOPProverChannel;
+use binius_utils::rayon::prelude::*;
 
 use super::*;
 use crate::sumcheck::{self, Mask, RoundProver};
@@ -282,10 +283,11 @@ fn fold_bits(oracle: &FieldBuffer<P>, r_bits: &[B128]) -> Vec<B128> {
             t
         })
         .collect();
-    oracle
-        .iter_scalars()
-        .map(|e| {
-            let u = u128::from(e);
+    (0..1usize << oracle.log_len())
+        .into_par_iter()
+        .with_min_len(1 << 12)
+        .map(|i| {
+            let u = u128::from(oracle.get(i));
             tables
                 .iter()
                 .enumerate()
@@ -351,7 +353,7 @@ struct BatchProver<'a> {
 impl<'a> BatchProver<'a> {
     fn new(layout: &'a Layout, oracle: &'a FieldBuffer<P>, terms: Vec<(&'a Term, B128)>) -> Self {
         let pairs = terms
-            .iter()
+            .par_iter()
             .map(|(t, w)| {
                 let a = t.bit.table().into_iter().map(|e| e * *w).collect();
                 let mut s = vec![B128::ZERO; 128];
@@ -503,7 +505,16 @@ pub fn prove_claims<C: IOPProverChannel<P, GlobalAllocator>>(
     oracle: &FieldBuffer<P>,
     claims: &[Claim],
 ) -> Result<Vec<B128>> {
-    prove_claims_with(channel, handle, layout, oracle, None, claims, Kind::Split, &mut Vec::new())
+    prove_claims_with(
+        channel,
+        handle,
+        layout,
+        oracle,
+        None,
+        claims,
+        Kind::Split,
+        &mut Vec::new(),
+    )
 }
 
 /// [`prove_claims`] with `committed`, the commitment-order `T` the caller already built for
@@ -517,7 +528,16 @@ pub fn prove_claims_timed<C: IOPProverChannel<P, GlobalAllocator>>(
     claims: &[Claim],
     phases: &mut Vec<(String, f64, f64)>,
 ) -> Result<Vec<B128>> {
-    prove_claims_with(channel, handle, layout, oracle, Some(committed), claims, Kind::Split, phases)
+    prove_claims_with(
+        channel,
+        handle,
+        layout,
+        oracle,
+        Some(committed),
+        claims,
+        Kind::Split,
+        phases,
+    )
 }
 
 fn prove_claims_with<'a, C: IOPProverChannel<P, GlobalAllocator>>(
@@ -766,7 +786,16 @@ fn prove_batch_with(
             value,
         });
     }
-    prove_claims_with(&mut channel, handle, layout, oracle, None, &claims, kind, &mut Vec::new())?;
+    prove_claims_with(
+        &mut channel,
+        handle,
+        layout,
+        oracle,
+        None,
+        &claims,
+        kind,
+        &mut Vec::new(),
+    )?;
     channel.finish();
     Ok(transcript.finalize())
 }

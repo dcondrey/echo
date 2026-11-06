@@ -493,6 +493,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "binius-compute",
+ "binius-core",
  "binius-field",
  "binius-hash",
  "binius-iop",

@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 anyhow = "=1.0.102"
+binius-core = { path = "../../build/upstream-binius64-ca91c46/crates/core" }
 binius-compute = { path = "../../build/upstream-binius64-ca91c46/crates/compute" }
 binius-field = { path = "../../build/upstream-binius64-ca91c46/crates/field" }
 binius-hash = { path = "../../build/upstream-binius64-ca91c46/crates/hash" }

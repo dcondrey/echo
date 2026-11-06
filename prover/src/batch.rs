@@ -371,12 +371,13 @@ fn prove_claims_with<'a, C: IOPProverChannel<P, GlobalAllocator>>(
 	};
 	let mask = batch_mask(layout, oracle);
 	let bound = sumcheck::prove(channel, &mut prover, &mask, layout.n_bit_vars());
+	let committed = commit_order(oracle);
 	channel.send_one(bound.mask_at_point);
 
 	let ring_switch::RingSwitchOutput { rs_eq_ind, sumcheck_claim } =
-		ring_switch::prove(&GlobalAllocator, oracle.as_view(), &bound.point, channel);
+		ring_switch::prove(&GlobalAllocator, committed.as_view(), &committed_point(&bound.point), channel);
 	channel.prove_oracle_relation(handle.clone(), rs_eq_ind, sumcheck_claim);
-	channel.prove_oracle_relation(handle, mask_transparent(layout, &bound.point), bound.mask_at_point);
+	channel.prove_oracle_relation(handle, commit_order(&mask_transparent(layout, &bound.point)), bound.mask_at_point);
 	Ok(bound.point)
 }
 
@@ -406,9 +407,10 @@ pub fn verify_claims<C: IOPVerifierChannel<B128, Elem = B128>>(
 	ensure!(w_at_point != B128::ZERO, "batched transparent vanishes at the point");
 	let t_at_point = (cur - rho * beta) * w_at_point.invert_or_zero();
 
+	let point_c = committed_point(&point);
 	let rs_verify::RingSwitchVerifyOutput { eq_r_double_prime, sumcheck_claim } =
-		rs_verify::verify(t_at_point, &point, channel).map_err(|e| anyhow!("ring switch: {e}"))?;
-	let point_high = point[LOG_PACKING..].to_vec();
+		rs_verify::verify(t_at_point, &point_c, channel).map_err(|e| anyhow!("ring switch: {e}"))?;
+	let point_high = point_c[LOG_PACKING..].to_vec();
 	channel
 		.verify_oracle_relation(
 			handle.clone(),
@@ -422,7 +424,8 @@ pub fn verify_claims<C: IOPVerifierChannel<B128, Elem = B128>>(
 	channel
 		.verify_oracle_relation(
 			handle,
-			Box::new(move |x: &[B128]| {
+			Box::new(move |z: &[B128]| {
+				let x = logical_coords(z);
 				let (lo, hi) = x.split_at(log_block);
 				let inner: B128 = weights.iter().enumerate().map(|(j, &w)| w * eq_index(lo, j)).sum();
 				inner * eq_index(hi, block)
@@ -484,7 +487,7 @@ fn prove_batch_with(
 		rng,
 		GlobalAllocator,
 	);
-	let handle = channel.send_oracle(oracle.as_view());
+	let handle = channel.send_oracle(commit_order(oracle).as_view());
 	let mut claims = Vec::with_capacity(specs.len());
 	for &spec in specs {
 		let bit_point = channel.sample_many(LOG_PACKING);

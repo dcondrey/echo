@@ -401,7 +401,7 @@ pub fn prove_zero(
             rng,
             GlobalAllocator,
         );
-    let handle = channel.send_oracle(oracle.as_view());
+    let handle = channel.send_oracle(commit_order(oracle).as_view());
     let claims = prove_zerocheck(&mut channel, oracle, shape, &cells);
     batch::prove_claims(&mut channel, handle, layout, oracle, &claims)?;
     channel.finish();

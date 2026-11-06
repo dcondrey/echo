@@ -126,7 +126,7 @@ pub fn prove(
             rng,
             GlobalAllocator,
         );
-    let handle = channel.send_oracle(oracle.as_view());
+    let handle = channel.send_oracle(commit_order(oracle).as_view());
     let mut claims = Vec::new();
     for (s, cells) in st.multisets.iter().zip(&regions.multisets) {
         let gamma = channel.sample();

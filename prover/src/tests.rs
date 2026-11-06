@@ -198,3 +198,75 @@ fn the_pad_weights_at_the_protocol_point_span_the_field() {
     let sub: Vec<B128> = (0..LOG_PAD).map(|i| B128::new(1 + i as u128)).collect();
     assert!(gf2_rank(eq_scalars(&sub).into_iter().map(u128::from)) < 128);
 }
+
+fn rank(mut m: Vec<Vec<B128>>) -> usize {
+    use binius_field::arithmetic_traits::InvertOrZero;
+    let cols = m.first().map_or(0, Vec::len);
+    let mut r = 0;
+    for c in 0..cols {
+        let Some(p) = (r..m.len()).find(|&i| m[i][c] != B128::ZERO) else { continue };
+        m.swap(r, p);
+        let inv = m[r][c].invert_or_zero();
+        let pivot: Vec<B128> = m[r].iter().map(|&x| x * inv).collect();
+        for (i, row) in m.iter_mut().enumerate() {
+            if i != r && row[c] != B128::ZERO {
+                let f = row[c];
+                row.iter_mut().zip(&pivot).for_each(|(a, &b)| *a += f * b);
+            }
+        }
+        m[r] = pivot;
+        r += 1;
+    }
+    r
+}
+
+/// The message half of each opened ZK leaf at `positions`, as linear functions of the logical
+/// cells `cells`, with `T` committed in commitment order or, for the control, as is.
+fn opened_rows(layout: &Layout, cells: &[usize], positions: &[usize], ordered: bool) -> Vec<Vec<B128>> {
+    let compiler = layout.compiler();
+    let ntt = NeighborsLastSingleThread::new(GaoMateerOnTheFly::generate(compiler.max_log_domain_size()));
+    let n = 1usize << layout.log_elems;
+    let cols: Vec<Vec<B128>> = cells
+        .iter()
+        .map(|&c| {
+            let mut t = FieldBuffer::<P>::zeros(layout.log_elems);
+            t.set(c, B128::ONE);
+            let m = if ordered { commit_order(&t) } else { t };
+            let mut v: Vec<B128> = m.iter_scalars().collect();
+            v.resize(2 * n, B128::ZERO);
+            let cw = binius_iop_prover::fri::encode_interleaved(
+                compiler.fri_params(),
+                0,
+                &ntt,
+                FieldBuffer::<P>::from_values(&v).as_view(),
+                &GlobalAllocator,
+            );
+            let vals: Vec<B128> = cw.iter_scalars().collect();
+            positions.iter().map(|&x| vals[2 * x]).collect()
+        })
+        .collect();
+    (0..positions.len()).map(|r| cols.iter().map(|c| c[r]).collect()).collect()
+}
+
+/// A query count of distinct opened positions reads 2^8 pad cells through a full-rank matrix in
+/// commitment order (the cells are novel-basis polynomials of degree below 2^8, so any 2^8
+/// distinct positions interpolate); committed as is, the same cells leave a kernel.
+#[test]
+fn opened_message_values_are_covered_by_the_pad() {
+    use rand::RngExt;
+    let layout = layout();
+    let total = 1usize << (layout.log_elems + layout.log_inv_rate);
+    let queries = calculate_n_test_queries(SECURITY_BITS, layout.log_inv_rate);
+    let cells: Vec<usize> = (0..256).map(|k| layout.pad_offset() + k).collect();
+    let mut rng = StdRng::seed_from_u64(3);
+    for _ in 0..3 {
+        let mut all: Vec<usize> = (0..total).collect();
+        for i in 0..queries {
+            let j = rng.random_range(i..total);
+            all.swap(i, j);
+        }
+        let xs = &all[..queries];
+        assert_eq!(rank(opened_rows(&layout, &cells, xs, true)), queries);
+        assert!(rank(opened_rows(&layout, &cells, xs, false)) < queries);
+    }
+}

@@ -588,7 +588,7 @@ fn prove_multiset_on(
             rng,
             GlobalAllocator,
         );
-    let handle = channel.send_oracle(oracle.as_view());
+    let handle = channel.send_oracle(commit_order(oracle).as_view());
     let gamma = channel.sample();
     let alpha = channel.sample();
     let honest = leaves(oracle, shape, &cells, gamma, alpha);

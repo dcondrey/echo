@@ -458,6 +458,20 @@ T is laid out in this order:
 Unused cells are zero. Every mask cell and pad element MUST be drawn from a
 cryptographically secure random number generator, freshly for each proof.
 
+The committed message is T in commitment order: with 2^l elements, element
+i of the message is element `bitrev_l(i) XOR H` of T, where bitrev_l
+reverses the l index bits and H sets index bits 12 through l - 1. An
+evaluation claim on T at element-index point e becomes a claim on the
+message at z, with `z[k] = e[l-1-k]` for `l-1-k < 12` and
+`z[k] = 1 + e[l-1-k]` otherwise; the 7 bit coordinates are unchanged.
+
+The order places the pad on the first 2^12 polynomials of the encoding's
+novel basis. A query opens the message codeword at one position, and up to
+2^12 distinct positions read those polynomials through an invertible
+interpolation matrix, so the opened message values are uniform. Committed in
+natural order, the same pad left a kernel of one to six dependent openings in
+39 of 40 sampled 232-query position sets at codeword lengths 2^15 and 2^17.
+
 ## Masked Sumcheck
 
 Every sumcheck over v variables with round degree d is masked by a staircase
@@ -845,7 +859,7 @@ The SHA-256 digests of the proofs are:
 
 ~~~
 valid
-  febeb29309fbfae78fac04264e8c028faf3baf65a357be73b7d20893e7efcc39
+  c0437c15294d93c3ba4d75678d3f9a71ffa4563e51e10b5bdc32076b4eff2353
 multiset fault
   2fab325b111b1a41afd7c08e724bb2c846997b60a92c160a7b025266833e03cb
 constraint fault

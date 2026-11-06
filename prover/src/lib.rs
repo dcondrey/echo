@@ -144,6 +144,48 @@ impl Layout {
 	}
 }
 
+/// Commitment order. A ZK leaf opens the committed message's codeword value at one position, and
+/// message index `i` is the coefficient of novel-basis polynomial `X_(bitrev(i))`. The commitment
+/// stores `M[i] = T[bitrev(i) ^ HIGH]`, where `HIGH` sets the element-index bits at and above
+/// `LOG_PAD`, so the pad block (those bits all 1) lands on `X_0 .. X_(2^LOG_PAD - 1)`, a basis of
+/// the polynomials of degree below `2^LOG_PAD`. Any `2^LOG_PAD` distinct opened positions then
+/// read the pad through an invertible interpolation matrix, so the opened message values are
+/// uniform whatever the rest of `T` holds. As multilinears, `T(e) = M(z)` with
+/// `z[k] = e[l - 1 - k] + HIGH_(l - 1 - k)`.
+pub(crate) const fn logical_index(log_elems: usize, i: usize) -> usize {
+	let high = ((1usize << log_elems) - 1) & !((1usize << LOG_PAD) - 1);
+	(i.reverse_bits() >> (usize::BITS as usize - log_elems)) ^ high
+}
+
+/// `T` in commitment order, the vector [`IOPProverChannel::send_oracle`] commits.
+pub fn commit_order(oracle: &FieldBuffer<P>) -> FieldBuffer<P> {
+	let log_elems = oracle.log_len();
+	let values: Vec<B128> = (0..1usize << log_elems).map(|i| oracle.get(logical_index(log_elems, i))).collect();
+	FieldBuffer::from_values_in(&GlobalAllocator, &values)
+}
+
+/// The commitment-order coordinates of an element-index point of `T`.
+pub(crate) fn committed_coords(elems: &[B128]) -> Vec<B128> {
+	let l = elems.len();
+	(0..l).map(|k| flip_high(elems[l - 1 - k], l - 1 - k)).collect()
+}
+
+/// The element-index point of `T` for commitment-order coordinates (the inverse map).
+pub(crate) fn logical_coords(z: &[B128]) -> Vec<B128> {
+	let l = z.len();
+	(0..l).map(|j| flip_high(z[l - 1 - j], j)).collect()
+}
+
+fn flip_high(x: B128, logical_bit: usize) -> B128 {
+	if logical_bit >= LOG_PAD { B128::ONE + x } else { x }
+}
+
+/// A bit-level point of `T` (7 bit coordinates, then the element index) in commitment order.
+pub(crate) fn committed_point(point: &[B128]) -> Vec<B128> {
+	let (bits, elems) = point.split_at(LOG_PACKING);
+	[bits.to_vec(), committed_coords(elems)].concat()
+}
+
 /// Builds `T`: the witness elements, zero slack, the batching mask's coefficients (uniform, zero
 /// past [`Layout::n_mask`]), then `2^LOG_PAD` uniform pad elements, all random values from `rng`.
 pub fn build_oracle(layout: &Layout, witness: &[B128], rng: &mut impl CryptoRng) -> Result<FieldBuffer<P>> {
@@ -178,12 +220,13 @@ pub fn prove(layout: &Layout, oracle: &FieldBuffer<P>, rng: impl CryptoRng) -> R
 		GlobalAllocator,
 	);
 
-	let handle = channel.send_oracle(oracle.as_view());
+	let committed = commit_order(oracle);
+	let handle = channel.send_oracle(committed.as_view());
 	let point = channel.sample_many(layout.n_bit_vars());
 	channel.send_one(evaluate_bits(oracle, &point));
 
 	let ring_switch::RingSwitchOutput { rs_eq_ind, sumcheck_claim } =
-		ring_switch::prove(&GlobalAllocator, oracle.as_view(), &point, &mut channel);
+		ring_switch::prove(&GlobalAllocator, committed.as_view(), &committed_point(&point), &mut channel);
 	channel.prove_oracle_relation(handle, rs_eq_ind, sumcheck_claim);
 	channel.finish();
 	Ok(transcript.finalize())
@@ -202,9 +245,10 @@ pub fn verify(layout: &Layout, proof: Vec<u8>) -> Result<(Vec<B128>, B128)> {
 		let point = channel.sample_many(layout.n_bit_vars());
 		let value = channel.recv_one().map_err(|e| anyhow!("claim: {e}"))?;
 
+		let point_c = committed_point(&point);
 		let rs_verify::RingSwitchVerifyOutput { eq_r_double_prime, sumcheck_claim } =
-			rs_verify::verify(value, &point, &mut channel).map_err(|e| anyhow!("ring switch: {e}"))?;
-		let point_high = point[LOG_PACKING..].to_vec();
+			rs_verify::verify(value, &point_c, &mut channel).map_err(|e| anyhow!("ring switch: {e}"))?;
+		let point_high = point_c[LOG_PACKING..].to_vec();
 		channel
 			.verify_oracle_relation(
 				handle,

@@ -25,6 +25,14 @@ fn main() -> Result<()> {
     let t1 = Instant::now();
     let proven = relation::prove(&rel, StdRng::seed_from_u64(1))?;
     let prove_s = t1.elapsed().as_secs_f64();
+    // `--proof-out PATH` writes the honest proof for an external verifier
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--proof-out") {
+        let out = args
+            .get(i + 1)
+            .ok_or_else(|| anyhow::anyhow!("--proof-out needs a path"))?;
+        std::fs::write(out, &proven.proof)?;
+    }
     let prove_phases: Vec<_> = proven
         .phases
         .iter()

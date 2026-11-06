@@ -1022,15 +1022,29 @@ The pad makes the revealed ring-switch values uniform. With the batching
 point's high coordinates nonzero, the GF(2)-span condition fails with
 probability below 2^-95.
 
+The honest-verifier argument is a simulator that samples every revealed
+value in transcript order: the mask of each sumcheck maps its 1 + mD sent
+coefficients onto 1 + mD of its 1 + m(D + 1) cells by a triangular affine
+map (the X^1 coefficients are derived, never sent), each AND-check's 64
+univariate values are covered by its 64 M cells and its three revealed
+operands by their three cells when the first challenge is not in {0, 1},
+each tree's roots by its delta cell and each layer's two values by its two
+mask cells when no bound coordinate is in {0, 1}, and the ring-switch
+values by the pad. The blocks use disjoint cells in a fixed order, so the
+joint distribution is uniform for every challenge sequence outside a bad
+set whose probability at the sizes of this document is below 2^-105 per
+term, dominated by the 2^-95 pad-span term. The non-interactive argument
+follows in the programmable random-oracle model.
+
 Three caveats apply:
 
-* the joint distribution of the revealed field values is checked by an
-  exact rank screen of one toy-size composite (two multiset instances, a
-  shifted column, a public column, the batch and the ring-switch values),
-  which finds them uniform for random challenges and finds a leak in each
-  of seven deliberately broken variants; this is evidence, not a proof,
-  and it does not cover the Merkle openings, the GF(2) span of the pad
-  (argued separately above) or Fiat-Shamir;
+* two steps of that argument are not proven: that the ring-switch values
+  stay uniform jointly with the opened message values (checked by an exact
+  rank screen at three oracle sizes), and that no unopened Merkle sibling
+  is determined by the view (proved for all but at most three siblings,
+  the rest open); exact rank screens of toy-size composites find the
+  revealed values uniform for random challenges and find a leak in each of
+  the deliberately broken variants, as the argument predicts;
 * the Merkle leaves are unsalted, and hiding of opened leaves relies on the
   BaseFold masking;
 * an implementation that reuses mask cells or randomness across

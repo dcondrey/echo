@@ -24,7 +24,9 @@ use rand::CryptoRng;
 use serde_json::Value;
 
 use crate::{
-    batch::{prove_claims, verify_claims, Claim},
+    batch::{prove_claims, verify_claims, Claim, Term},
+    gkr::{prove_tree, tree_layers, verify_tree, Cells},
+    lookup::{self, Lookup},
     build_oracle, commit_order, prover_ntt,
     wiring::{pack_words, x_term, y_terms},
     Challenger, Layout, StdHashSuite, B128, P,
@@ -66,7 +68,42 @@ impl Domain {
     }
 }
 
-pub fn load(path: &Path) -> Result<Vec<Domain>> {
+/// The domains and the lookups between them.
+pub struct Relation {
+    pub domains: Vec<Domain>,
+    pub lookups: Vec<Lookup>,
+}
+
+impl Relation {
+    /// The verifier's copy: forms, transparent columns and lookups only.
+    pub fn public(&self) -> Self {
+        Self {
+            domains: self.domains.iter().map(Domain::public).collect(),
+            lookups: self.lookups.clone(),
+        }
+    }
+}
+
+fn parse_form(f: &Value, n_cols: usize) -> Result<Form> {
+    let t = f["t"]
+        .as_array()
+        .context("terms")?
+        .iter()
+        .map(|t| {
+            Ok((
+                t[0].as_u64().context("col")? as usize,
+                t[1].as_u64().context("shift")? as u8,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        t.iter().all(|&(c, s)| c < n_cols && s <= 1),
+        "bad term"
+    );
+    Ok((t, f["k"].as_u64() == Some(1)))
+}
+
+pub fn load(path: &Path) -> Result<Relation> {
     let doc: Value = serde_json::from_slice(&std::fs::read(path)?)?;
     ensure!(
         doc["shift"] == "zero-fill" && doc["word_bits"] == 64,
@@ -107,24 +144,7 @@ pub fn load(path: &Path) -> Result<Vec<Domain>> {
             .iter()
             .map(|c| c["transparent"].as_bool() == Some(true))
             .collect();
-        let form = |f: &Value| -> Result<Form> {
-            let t = f["t"]
-                .as_array()
-                .context("terms")?
-                .iter()
-                .map(|t| {
-                    Ok((
-                        t[0].as_u64().context("col")? as usize,
-                        t[1].as_u64().context("shift")? as u8,
-                    ))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            ensure!(
-                t.iter().all(|&(c, s)| c < columns.len() && s <= 1),
-                "{name}: bad term"
-            );
-            Ok((t, f["k"].as_u64() == Some(1)))
-        };
+        let form = |f: &Value| parse_form(f, columns.len()).with_context(|| name.clone());
         let rels = d["relations"]
             .as_array()
             .context("relations")?
@@ -139,10 +159,14 @@ pub fn load(path: &Path) -> Result<Vec<Domain>> {
             rels,
         });
     }
-    Ok(out)
+    let lookups = lookup::parse(&doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
+    Ok(Relation {
+        domains: out,
+        lookups,
+    })
 }
 
-fn shifted(col: &[Word], b: usize, s: u8) -> u64 {
+pub(crate) fn shifted(col: &[Word], b: usize, s: u8) -> u64 {
     if s == 0 {
         col[b].0
     } else {
@@ -150,7 +174,7 @@ fn shifted(col: &[Word], b: usize, s: u8) -> u64 {
     }
 }
 
-fn operand_word(d: &Domain, form: &Form, b: usize) -> u64 {
+pub(crate) fn operand_word(d: &Domain, form: &Form, b: usize) -> u64 {
     form.0
         .iter()
         .fold(if form.1 { u64::MAX } else { 0 }, |v, &(c, s)| {
@@ -170,7 +194,7 @@ pub fn eq_table(p: &[B128]) -> Vec<B128> {
 
 /// A transparent column's bit multilinear at (z by Lagrange weights, block point by eq table).
 /// `sum_i lag[i] bit_i(w)` for every byte value at each of the 8 byte positions of a word.
-fn lagrange_byte_tables(lag: &[B128; 64]) -> [[B128; 256]; 8] {
+pub(crate) fn lagrange_byte_tables(lag: &[B128; 64]) -> [[B128; 256]; 8] {
     std::array::from_fn(|j| {
         let mut t = [B128::ZERO; 256];
         for v in 1..256usize {
@@ -181,7 +205,7 @@ fn lagrange_byte_tables(lag: &[B128; 64]) -> [[B128; 256]; 8] {
     })
 }
 
-fn column_eval(col: &[Word], s: u8, tables: &[[B128; 256]; 8], eq_lo: &[B128]) -> B128 {
+pub(crate) fn column_eval(col: &[Word], s: u8, tables: &[[B128; 256]; 8], eq_lo: &[B128]) -> B128 {
     (0..col.len())
         .filter_map(|b| {
             let w = shifted(col, b, s);
@@ -199,7 +223,8 @@ fn column_eval(col: &[Word], s: u8, tables: &[[B128; 256]; 8], eq_lo: &[B128]) -
 
 /// Element offsets of the committed columns and the layout, from the shapes alone. Largest domains
 /// come first, so every column is aligned; a domain's committed columns are back to back.
-fn placement(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
+fn placement(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
+    let domains = &rel.domains;
     let mut order: Vec<usize> = (0..domains.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(domains[i].lb));
     let mut offsets = vec![Vec::new(); domains.len()];
@@ -219,20 +244,29 @@ fn placement(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
             })
             .collect();
     }
+    let extra = rel
+        .lookups
+        .iter()
+        .map(|lk| lk.n_cells(domains))
+        .sum::<usize>();
     let mut log_elems = crate::LOG_PAD + 1;
     let layout = loop {
-        let l = Layout::new(log_elems, 1)?;
-        if l.witness_capacity() >= next {
-            break l;
+        // the mask cells must fit too, so a too-small layout is grown rather than an error
+        if let Ok(l) = Layout::with_extra_cells(log_elems, 1, extra) {
+            if l.witness_capacity() >= next {
+                break l;
+            }
         }
+        ensure!(log_elems < 40, "no layout fits the witness and mask cells");
         log_elems += 1;
     };
     Ok((layout, offsets))
 }
 
 /// The placement and the packed witness.
-fn place(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
-    let (layout, offsets) = placement(domains)?;
+fn place(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
+    let domains = &rel.domains;
+    let (layout, offsets) = placement(rel)?;
     let next = offsets
         .iter()
         .zip(domains)
@@ -252,7 +286,8 @@ fn place(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B12
     Ok((layout, offsets, witness))
 }
 
-fn statement_bytes(layout: &Layout, domains: &[Domain]) -> Vec<u8> {
+fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
+    let domains = &rel.domains;
     let mut b = layout.statement_bytes();
     b.extend_from_slice(DOMAIN_RELATION);
     let n = |b: &mut Vec<u8>, x: usize| b.extend_from_slice(&(x as u64).to_le_bytes());
@@ -282,12 +317,16 @@ fn statement_bytes(layout: &Layout, domains: &[Domain]) -> Vec<u8> {
             }
         }
     }
+    n(&mut b, rel.lookups.len());
+    for lk in &rel.lookups {
+        b.extend_from_slice(&lk.bytes());
+    }
     b
 }
 
 /// The placement, for controls that tamper with the witness before committing.
-pub fn place_for_test(domains: &[Domain]) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
-	place(domains)
+pub fn place_for_test(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
+	place(rel)
 }
 
 const fn log_constraints(d: &Domain) -> usize {
@@ -330,12 +369,32 @@ fn wiring_claim(
         }
     }
     // sum_(b < 2^lb) eq(p_lo, b) = 1, so a constant contributes its weight
-    let mut value = (0..3)
+    let value = (0..3)
         .map(|o| pows[o] * out.rerand.bitand_evals[o])
         .sum::<B128>()
         + konst;
-    let eq_lo = eq_table(&p[..lb]);
-    let tables = lagrange_byte_tables(&lag);
+    let (terms, transparent) = linear_terms(d, offs, &lag, &p[..lb], &alpha)?;
+    Ok(Claim {
+        terms,
+        value: value + transparent,
+    })
+}
+
+/// `sum_(c, s) alpha[c][s] col_c^(s)(lag, p)` for the domain's columns at one row point (`lag` the
+/// 64 bit-axis weights, `p` the `lb` block coordinates): the committed part as terms on `T`, one run
+/// per shift class, and the transparent part as a value the verifier computes.
+pub(crate) fn linear_terms(
+    d: &Domain,
+    offs: &[Option<usize>],
+    lag: &[B128; 64],
+    p: &[B128],
+    alpha: &[[B128; 2]],
+) -> Result<(Vec<Term>, B128)> {
+    let lb = d.lb;
+    ensure!(p.len() == lb, "{}: block point length", d.name);
+    let mut value = B128::ZERO;
+    let eq_lo = eq_table(p);
+    let tables = lagrange_byte_tables(lag);
     // committed columns are back to back from `first`, one coefficient each per shift
     let size = 1usize << (lb - 1);
     let first = offs.iter().flatten().copied().min();
@@ -360,13 +419,13 @@ fn wiring_claim(
     let mut terms = Vec::new();
     if let Some(first) = first {
         if coeffs[0].iter().any(|&k| k != B128::ZERO) {
-            terms.push(x_term(first, lb, &lag, &p[..lb], &coeffs[0]));
+            terms.push(x_term(first, lb, lag, p, &coeffs[0]));
         }
         if coeffs[1].iter().any(|&k| k != B128::ZERO) {
-            terms.extend(y_terms(first, lb, &lag, &p[..lb], &coeffs[1]));
+            terms.extend(y_terms(first, lb, lag, p, &coeffs[1]));
         }
     }
-    Ok(Claim { terms, value })
+    Ok((terms, value))
 }
 
 /// The A and B operand columns of a domain, constraint `(j << lb) + b`.
@@ -396,23 +455,40 @@ pub struct Proven {
     pub proof: Vec<u8>,
     pub log_elems: usize,
     pub n_terms: usize,
+    /// Per lookup: name, leaf-space dimension, prover seconds.
+    pub lookup_s: Vec<(String, usize, f64)>,
 }
 
-pub fn prove(domains: &[Domain], mut rng: impl CryptoRng) -> Result<Proven> {
-    let (layout, offsets, witness) = place(domains)?;
+pub fn prove(rel: &Relation, mut rng: impl CryptoRng) -> Result<Proven> {
+    let (layout, offsets, witness) = place(rel)?;
     let oracle = build_oracle(&layout, &witness, &mut rng)?;
     drop(witness);
-    prove_with_oracle(domains, &layout, &offsets, &oracle, rng)
+    prove_with_oracle(rel, &layout, &offsets, &oracle, rng)
+}
+
+/// The mask cells of each lookup's tree, in order after the layout's extra offset.
+fn lookup_cells(layout: &Layout, rel: &Relation) -> Vec<Cells> {
+    let mut base = layout.extra_offset();
+    rel.lookups
+        .iter()
+        .map(|lk| {
+            let n = lk.placement(&rel.domains).n;
+            let c = Cells::new(base, n + 1);
+            base += Cells::count(n + 1);
+            c
+        })
+        .collect()
 }
 
 /// Proves with a given `T` (tests substitute a tampered one).
 pub fn prove_with_oracle(
-    domains: &[Domain],
+    rel: &Relation,
     layout: &Layout,
     offsets: &[Vec<Option<usize>>],
     oracle: &FieldBuffer<P>,
     rng: impl CryptoRng,
 ) -> Result<Proven> {
+    let domains = &rel.domains;
     let compiler = layout.compiler();
     let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(
         &compiler,
@@ -421,7 +497,7 @@ pub fn prove_with_oracle(
     let mut transcript = ProverTranscript::new(Challenger::default());
     transcript
         .observe()
-        .write_bytes(&statement_bytes(layout, domains));
+        .write_bytes(&statement_bytes(layout, rel));
     let mut channel = prover_compiler
         .create_channel_from_transcript::<StdHashSuite, Challenger, _, _>(
             &mut transcript,
@@ -431,12 +507,32 @@ pub fn prove_with_oracle(
     let handle = channel.send_oracle(commit_order(oracle).as_view());
     let mut claims = Vec::new();
     for (d, offs) in domains.iter().zip(offsets) {
+        if d.rels.is_empty() {
+            continue;
+        }
         let cols = operand_columns(d)?;
         let out = bitand::prove::<_, B128, P, _, _>(cols, &[], &mut channel, &GlobalAllocator);
         let lambda = IPProverChannel::sample(&mut channel);
         claims.push(wiring_claim(d, offs, &out, lambda)?);
     }
     let n_terms = claims.iter().map(|c| c.terms.len()).sum();
+    let mut lookup_s = Vec::new();
+    for (lk, cells) in rel.lookups.iter().zip(lookup_cells(layout, rel)) {
+        let t = std::time::Instant::now();
+        let gamma = IPProverChannel::sample(&mut channel);
+        let alpha = IPProverChannel::sample(&mut channel);
+        let pl = lk.placement(domains);
+        let v = tree_layers(
+            lookup::bottom(lk, domains, &pl, oracle.get(cells.delta), gamma, alpha),
+            true,
+        );
+        let end = prove_tree(&mut channel, oracle, &cells, &v);
+        drop(v);
+        let leaf = lookup::leaf_claim(lk, domains, offsets, &pl, &cells, gamma, alpha, &end)?;
+        claims.extend(end.claims);
+        claims.push(leaf);
+        lookup_s.push((lk.name.clone(), pl.n, t.elapsed().as_secs_f64()));
+    }
     debug_assert!(claims.iter().all(|c| c.holds_on(oracle)));
     prove_claims(&mut channel, handle, layout, oracle, &claims)?;
     channel.finish();
@@ -444,12 +540,13 @@ pub fn prove_with_oracle(
         proof: transcript.finalize(),
         log_elems: layout.log_elems,
         n_terms,
+        lookup_s,
     })
 }
 
 /// Verifies with the public part of each domain only.
-pub fn verify(domains: &[Domain], proof: Vec<u8>) -> Result<()> {
-    let public: Vec<Domain> = domains.iter().map(Domain::public).collect();
+pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<()> {
+    let public = rel.public();
     // the placement depends only on shapes and the transparent flags
     let (layout, offsets) = placement(&public)?;
     let compiler = layout.compiler();
@@ -464,12 +561,26 @@ pub fn verify(domains: &[Domain], proof: Vec<u8>) -> Result<()> {
             .recv_oracle(1 << layout.log_elems, true)
             .map_err(|e| anyhow!("oracle: {e}"))?;
         let mut claims = Vec::new();
-        for (d, offs) in public.iter().zip(&offsets) {
+        for (d, offs) in public.domains.iter().zip(&offsets) {
+            if d.rels.is_empty() {
+                continue;
+            }
             let out =
                 verify_bitand_reduction(log_constraints(d), &skip_domain(), &[], &mut channel)
                     .map_err(|e| anyhow!("{}: AND-check: {e}", d.name))?;
             let lambda = IPVerifierChannel::sample(&mut channel);
             claims.push(wiring_claim(d, offs, &out, lambda)?);
+        }
+        for (lk, cells) in public.lookups.iter().zip(lookup_cells(&layout, &public)) {
+            let gamma = IPVerifierChannel::sample(&mut channel);
+            let alpha = IPVerifierChannel::sample(&mut channel);
+            let pl = lk.placement(&public.domains);
+            let end = verify_tree(&mut channel, &cells, pl.n + 1, true)
+                .with_context(|| format!("lookup {}", lk.name))?;
+            let leaf =
+                lookup::leaf_claim(lk, &public.domains, &offsets, &pl, &cells, gamma, alpha, &end)?;
+            claims.extend(end.claims);
+            claims.push(leaf);
         }
         verify_claims(&mut channel, handle, &layout, &claims)?;
         channel.finish().map_err(|e| anyhow!("opening: {e}"))?;

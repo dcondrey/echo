@@ -18,6 +18,7 @@
 
 use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
+use binius_utils::rayon::prelude::*;
 
 use super::*;
 use crate::{
@@ -174,7 +175,7 @@ fn r_mask(oracle: &FieldBuffer<P>, cells: &Cells, j: usize) -> [B128; 4] {
 }
 
 /// `Z` over coordinates: `prod t(1 + t)`.
-fn z_factor(coords: &[B128]) -> B128 {
+pub(crate) fn z_factor(coords: &[B128]) -> B128 {
     coords.iter().map(|&t| t * (B128::ONE + t)).product()
 }
 
@@ -203,16 +204,23 @@ fn leaves(
 
 /// `V_j` over `(s, z_1..z_j)`, index `s + 2 * z`, for `j = 0..=n`.
 fn layers(leaves: &[Vec<B128>; 2]) -> Vec<Vec<B128>> {
-    let n = leaves[0].len().trailing_zeros() as usize;
-    let mut v = vec![Vec::new(); n + 1];
-    v[n] = (0..leaves[0].len() << 1)
+    let bottom = (0..leaves[0].len() << 1)
         .map(|i| leaves[i & 1][i >> 1])
         .collect();
+    tree_layers(bottom, false)
+}
+
+/// The layers above `bottom` (over `(s, z_1..z_N)`, child bit `z_N` on top): each node is the
+/// product of its children, except that with `plus_one_last` the lowest combine is `1 + a * b`.
+pub(crate) fn tree_layers(bottom: Vec<B128>, plus_one_last: bool) -> Vec<Vec<B128>> {
+    let n = bottom.len().trailing_zeros() as usize - 1;
+    let mut v = vec![Vec::new(); n + 1];
+    v[n] = bottom;
     for j in (0..n).rev() {
         let half = v[j + 1].len() / 2;
-        v[j] = (0..half)
-            .map(|i| v[j + 1][i] * v[j + 1][i + half])
-            .collect();
+        let (lo, hi) = v[j + 1].split_at(half);
+        let one = if plus_one_last && j == n - 1 { B128::ONE } else { B128::ZERO };
+        v[j] = lo.par_iter().zip(hi).map(|(&a, &b)| one + a * b).collect();
     }
     v
 }
@@ -264,6 +272,8 @@ impl RoundProver for LayerProver {
                     B128::ZERO
                 };
                 let main: B128 = (0..self.e.len() / 2)
+                    .into_par_iter()
+                    .with_min_len(1 << 12)
                     .map(|i| {
                         lerp(&self.e, i)
                             * (lerp(&self.a, i) + zx * self.s0)
@@ -280,7 +290,8 @@ impl RoundProver for LayerProver {
         if self.k < self.m {
             for t in [&mut self.e, &mut self.a, &mut self.b] {
                 *t = t
-                    .chunks_exact(2)
+                    .par_chunks_exact(2)
+                    .with_min_len(1 << 12)
                     .map(|p| p[0] + r * (p[0] + p[1]))
                     .collect();
             }
@@ -418,8 +429,31 @@ fn prove_gkr_on<C: IPProverChannel<B128>>(
     alpha: B128,
     leaves: [Vec<B128>; 2],
 ) -> Vec<Claim> {
-    let n = shape.n;
-    let v = layers(&leaves);
+    let end = prove_tree(channel, oracle, cells, &layers(&leaves));
+    debug_assert_eq!(end.point.len(), shape.n + 1);
+    let mut claims = end.claims;
+    claims.push(leaf_claim(shape, cells, gamma, alpha, &end.point, end.cw, end.h_cw));
+    claims
+}
+
+/// The end of a tree's layer protocol: the layer claims, and the bottom layer's check
+/// `h(c_w) = (1 + c_w) V_N(point) + Z_N(point) R_N(point_N, c_w)`, which the caller turns into a
+/// claim on the leaves.
+pub struct TreeEnd {
+    pub claims: Vec<Claim>,
+    pub point: Vec<B128>,
+    pub cw: B128,
+    pub h_cw: B128,
+}
+
+/// Proves the masked layers of `v` (from [`tree_layers`]) down to `v[N]`; sends the two roots.
+pub(crate) fn prove_tree<C: IPProverChannel<B128>>(
+    channel: &mut C,
+    oracle: &FieldBuffer<P>,
+    cells: &Cells,
+    v: &[Vec<B128>],
+) -> TreeEnd {
+    let n = v.len() - 1;
     channel.send_many(&v[0]);
     let r0 = channel.sample();
     let mut claim = v[0][0] + r0 * (v[0][0] + v[0][1]);
@@ -485,16 +519,12 @@ fn prove_gkr_on<C: IPProverChannel<B128>>(
     channel.send_one(h1);
     let cw = channel.sample();
     let h0 = claim + h1;
-    claims.push(leaf_claim(
-        shape,
-        cells,
-        gamma,
-        alpha,
-        &point,
+    TreeEnd {
+        claims,
+        point,
         cw,
-        h0 + cw * (h0 + h1),
-    ));
-    claims
+        h_cw: h0 + cw * (h0 + h1),
+    }
 }
 
 /// Verifies [`prove_gkr`] and returns the claims the batch must prove.
@@ -505,8 +535,20 @@ pub fn verify_gkr<C: IPVerifierChannel<B128, Elem = B128>>(
     gamma: B128,
     alpha: B128,
 ) -> Result<Vec<Claim>> {
+    let end = verify_tree(channel, cells, shape.n, false)?;
+    let mut claims = end.claims;
+    claims.push(leaf_claim(shape, cells, gamma, alpha, &end.point, end.cw, end.h_cw));
+    Ok(claims)
+}
+
+/// Verifies [`prove_tree`] for a tree of depth `n`: equal, nonzero roots and every layer.
+pub(crate) fn verify_tree<C: IPVerifierChannel<B128, Elem = B128>>(
+    channel: &mut C,
+    cells: &Cells,
+    n: usize,
+    plus_one_last: bool,
+) -> Result<TreeEnd> {
     let err = |what: &'static str| move |e: binius_ip::channel::Error| anyhow!("gkr {what}: {e}");
-    let n = shape.n;
     let roots = channel.recv_many(2).map_err(err("roots"))?;
     ensure!(roots[0] == roots[1], "multisets differ: unequal roots");
     ensure!(roots[0] != B128::ZERO, "zero root");
@@ -516,6 +558,10 @@ pub fn verify_gkr<C: IPVerifierChannel<B128, Elem = B128>>(
     let mut claims = Vec::with_capacity(n + 1);
     for j in 0..n {
         let m = j + 1;
+        // a `1 + a * b` combine adds 1 to the sum over the cube
+        if plus_one_last && j == n - 1 {
+            claim += B128::ONE;
+        }
         let (bound, rho, final_value) =
             sumcheck::verify(channel, layer_vars(j), LAYER_DEGREE, claim)?;
         let e = channel.recv_many(2).map_err(err("layer values"))?;
@@ -537,16 +583,12 @@ pub fn verify_gkr<C: IPVerifierChannel<B128, Elem = B128>>(
     let h1 = channel.recv_one().map_err(err("leaf"))?;
     let cw = channel.sample();
     let h0 = claim + h1;
-    claims.push(leaf_claim(
-        shape,
-        cells,
-        gamma,
-        alpha,
-        &point,
+    Ok(TreeEnd {
+        claims,
+        point,
         cw,
-        h0 + cw * (h0 + h1),
-    ));
-    Ok(claims)
+        h_cw: h0 + cw * (h0 + h1),
+    })
 }
 
 const DOMAIN_GKR: &[u8] = b"ECHO-wave61-native-multiset";

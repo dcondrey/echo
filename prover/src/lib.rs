@@ -108,14 +108,15 @@ impl Layout {
 		self.mask_offset() + sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE)
 	}
 
-	/// Base-2 log of the mask block, the aligned block just below the pad.
+	/// Base-2 log of the mask block.
 	pub const fn log_mask_block(&self) -> usize {
 		(usize::BITS - (self.n_mask() - 1).leading_zeros()) as usize
 	}
 
-	/// First packed-element index of the mask block.
+	/// First packed-element index of the mask block: the highest aligned block below the pad (right
+	/// below it while the block is at most the pad's size; zero slack fills any gap).
 	pub const fn mask_offset(&self) -> usize {
-		self.pad_offset() - (1 << self.log_mask_block())
+		((self.pad_offset() >> self.log_mask_block()) - 1) << self.log_mask_block()
 	}
 
 	/// The most witness elements `T` can hold below the mask block.
@@ -321,6 +322,7 @@ pub mod composite;
 pub mod gkr;
 pub mod zerocheck;
 pub mod sumcheck;
+pub mod lookup;
 pub mod relation;
 pub mod wiring;
 

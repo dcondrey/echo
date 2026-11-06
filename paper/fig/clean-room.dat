@@ -1,0 +1,9 @@
+case accepted error
+w1 1 {}
+mixed 1 {}
+native-typing-100k-eqfree 1 {}
+w1-flip 0 {lookup~MEMORY:~unequal~roots}
+w1-flip-late 0 {opening:~BaseFold~verification~failed:~verification~error:~FRI:~Merkle~tree~error:~the~proof~is~invalid}
+w1-altered-public 0 {lookup~MEMORY:~unequal~roots}
+mixed-flip 0 {lookup~MEMORY:~unequal~roots}
+mixed-flip-late 0 {opening:~BaseFold~verification~failed:~verification~error:~FRI:~Merkle~tree~error:~the~proof~is~invalid}

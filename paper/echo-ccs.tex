@@ -1,0 +1,608 @@
+\documentclass[sigconf,anonymous]{acmart}
+\settopmatter{printacmref=false}
+\setcopyright{none}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+\pagestyle{plain}
+\acmConference[CCS '27]{ACM SIGSAC Conference on Computer and Communications Security}{2027}{}
+\acmYear{2027}
+
+\usepackage{booktabs}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,patterns}
+\usepackage{microtype}
+\usepackage{float}
+% Column and page breaks fall between paragraphs only.
+\interlinepenalty=10000
+\raggedbottom
+\input{fig/numbers.tex}
+
+\renewcommand{\L}{\mathbb{L}}
+\newcommand{\eq}{\mathrm{eq}}
+\newcommand{\Tr}{\mathrm{Tr}}
+\newcommand{\shat}{\hat{s}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+
+\title{ECHO: Zero-Knowledge Proofs of Plain-Text Editing Histories over a Single Masked Binary-Field Oracle}
+
+\author{Anonymous Author(s)}
+\affiliation{\institution{Anonymous Institution}\city{}\country{}}
+
+\begin{abstract}
+A capture device records how a text was written and signs hash-chain checkpoints as it goes. ECHO lets the writer later prove that a public final text, with its final selection, is the result of a private history of a public number of edits bound to those checkpoints, without revealing a single draft, deletion or timestamp. The relation is a piece-table replay of 100{,}000 edits with offline memory checking and UTF-8 validity, proven by a sumcheck-based argument over $\mathrm{GF}(2^{128})$ in which every bit of witness, every mask and a random pad live in one zero-knowledge BaseFold oracle. We show that the usual Libra-style sumcheck mask leaks in characteristic two unless it carries constant terms, and that a staircase mask with constant terms maps the sent coefficients onto its cells by a triangular affine map (Lemma~\ref{lem:staircase}). The same accounting covers the univariate skip of the AND-check, the masked product trees of the lookups, the batching sumcheck, and the ring-switch values, which are hidden by a 4096-element pad placed, through the commitment order, on the first polynomials of the code's novel basis. We give an honest-verifier simulator whose statistical distance is below $2^{-95}$ at the 100{,}000-event layout, conditional on two named opening-phase steps that we reduce to exact rank conditions and screen but do not prove. A clean-room verifier written from the specification accepts the prover's proofs and rejects tampered ones. At 100{,}000 events the prover takes \ntypingProve~s on ten laptop cores, the proof is \ntypingProofKiB~KiB, and verification takes \ntypingVerify~ms.
+\end{abstract}
+
+\begin{CCSXML}
+<ccs2012>
+<concept><concept_id>10002978.10002979.10002981</concept_id><concept_desc>Security and privacy~Public key (asymmetric) techniques</concept_desc><concept_significance>300</concept_significance></concept>
+<concept><concept_id>10002978.10003022</concept_id><concept_desc>Security and privacy~Software and application security</concept_desc><concept_significance>300</concept_significance></concept>
+</ccs2012>
+\end{CCSXML}
+\ccsdesc[300]{Security and privacy~Public key (asymmetric) techniques}
+\keywords{zero knowledge, sumcheck, binary fields, provenance, editing history, memory checking}
+
+\maketitle
+
+\section{Introduction}
+
+Writing tools now record how a document came to be. A reader who doubts that a text was produced by the process its author claims can ask for the recording, but the recording discloses drafts, deletions and the pace of work. Statistical detectors built on keystroke logs~\cite{crossley2024,mehta2025} separate authentic writing from transcription with high accuracy, yet they require the log and they fail under adaptive adversaries. Content-provenance manifests~\cite{c2pa2025} record editing actions but rest entirely on the signer's identity. What is missing is a way to convince a verifier that a signed process produced a given text while keeping the process private.
+
+ECHO is a protocol and proof system for that gap. A capture device observes the editing session, maintains a canonical piece table, and signs the values of two SHA-256 chains at checkpoints: one over the event records, one over the inserted content. Later the author proves, to anyone holding the final text and the signed checkpoints, that some history of exactly $E$ valid plain-text edits transforms some initial document into the final text and that this history is the one the checkpoints commit to (Figure~\ref{fig:overview}). The proof says nothing about the drafts, the deletions, the selections or the timing, and nothing about whether a human typed; that trust stays with the device's attestation~\cite{rfc9334}.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\small, >=Latex,
+  box/.style={draw, rounded corners=2pt, align=center, inner sep=4pt, minimum height=8mm},
+  pub/.style={box, fill=black!6},
+  priv/.style={box, fill=white, densely dashed},
+  lbl/.style={font=\scriptsize, align=center}]
+\node[priv, text width=24mm] (dev) {Capture device\\piece table, chains $h, g$};
+\node[pub, right=14mm of dev, text width=22mm] (cp) {Signed checkpoints\\$(h_a, g_b)$ at counts $n_k$};
+\node[priv, below=9mm of dev, text width=24mm] (prover) {Prover\\history, content, blind};
+\node[pub, right=14mm of prover, text width=22mm] (ver) {Verifier\\\ntypingVerify~ms, no history};
+\draw[->] (dev) -- node[lbl, above] {signs} (cp);
+\draw[->] (dev) -- node[lbl, left] {history} (prover);
+\draw[->] (cp) -- node[lbl, right] {statement} (ver);
+\draw[->] (prover) -- node[lbl, above] {proof, \ntypingProofKiB~KiB} node[lbl, below] {$F$, selection, $E$, $C$} (ver);
+\node[below=7mm of prover.south west, anchor=north west, xshift=-1mm] (t0) {};
+\begin{scope}[shift={(t0)}, font=\scriptsize]
+\node[box, fill=black!12, minimum width=16mm, minimum height=6mm] (c1) at (0,0) {commit $T$};
+\node[box, right=1.5mm of c1, minimum width=14mm, minimum height=6mm] (c2) {AND-checks};
+\node[box, right=1.5mm of c2, minimum width=14mm, minimum height=6mm] (c3) {lookup trees};
+\node[box, right=1.5mm of c3, minimum width=10mm, minimum height=6mm] (c4) {batch};
+\node[box, right=1.5mm of c4, minimum width=16mm, minimum height=6mm] (c5) {ring switch, open};
+\node[lbl, above=0.6mm of c1] {$\ntypingCommit$ s};
+\node[lbl, above=0.6mm of c2] {$\ntypingAndcheck$ s};
+\node[lbl, above=0.6mm of c3] {$\ntypingLookups$ s};
+\node[lbl, above=0.6mm of c4] {$\ntypingBatch$ s};
+\node[lbl, above=0.6mm of c5] {$\ntypingOpening$ s};
+\node[lbl, below=0.6mm of c1] {witness, masks, pad};
+\node[lbl, below=0.6mm of c2] {$A \wedge B = C$ per row};
+\node[lbl, below=0.6mm of c3] {memory, tables};
+\node[lbl, below=0.6mm of c4] {\ncrtypingClaims{} claims};
+\node[lbl, below=0.6mm of c5] {ZK BaseFold};
+\end{scope}
+\end{tikzpicture}
+\caption{ECHO. Dashed boxes hold private data. The device signs chain values during the session; the prover later commits every witness bit, every mask and a random pad in one oracle $T$ and runs the five phases below, timed at 100{,}000 events (Section~\ref{sec:eval}).}
+\label{fig:overview}
+\end{figure}
+
+The relation is large: a 100{,}000-event history unrolls into about $2^{20}$ machine steps, each constrained by about 2{,}100 bit-level AND relations, plus six lookup and memory arguments. We prove it with a sumcheck-based argument over $\L = \mathrm{GF}(2^{128})$ built on the Binius64 binary-field stack~\cite{diamondposen2023,diamondposen2024,binius64code}: the witness is bit-packed, the per-row constraints are checked by an AND-check with the univariate skip, memory and tables by product trees, and all resulting claims are batched into one evaluation of one oracle, which a zero-knowledge BaseFold commitment~\cite{diamond2025zk} opens. Our interest is in making that stack hide. Three facts drive the design.
+
+\begin{enumerate}
+\item In characteristic two, a sumcheck mask without constant terms leaves every round but the last unmasked. The Binius64 Blueprint reaches the same conclusion for Libra masking of the bare sumcheck~\cite[\S6.3]{binius64blueprint}. Our staircase mask keeps the constant terms, and Lemma~\ref{lem:staircase} shows that its sent coefficients are a triangular affine image of its cells, for any number of variables and any degree.
+\item Ring switching~\cite{diamondposen2024} reveals 128 field elements that are $\mathrm{GF}(2)$-linear but not $\L$-linear in the committed elements, so no committed $\L$-valued pad can be removed inside the oracle relation. We hide these values with a 4096-element pad whose 128-dimensional $\mathrm{GF}(2)$ span fails with probability below $2^{-95}$, and we place the pad, through the commitment order, on the first 4096 polynomials of the code's novel basis, so that the opened codeword positions interpolate it rather than leak it.
+\item Every mask and the pad are cells of the same oracle, committed before the first challenge. Hiding then becomes a bookkeeping statement: each block of revealed values is an affine surjection of cells that no other block uses, in a fixed order. We prove this composition and bound the bad challenges.
+\end{enumerate}
+
+\paragraph{Contributions}
+(i) A relation for plain-text editing histories with a canonical piece table, a blind-salted checkpoint binding and explicit limits, and its arithmetization into five bit-packed row domains with offline memory checking (Section~\ref{sec:relation}). (ii) A single-oracle masked protocol: staircase-masked sumchecks, a masked AND-check with univariate skip, masked lookup trees with $1 + uv$ leaves, claim batching, and a pad-protected ring switch and opening (Section~\ref{sec:protocol}). (iii) A hiding analysis: Lemma~\ref{lem:staircase}, the coverage of every revealed block, a composition theorem with an explicit bad-challenge table, and four opening-phase lemmas of which two are proved, one is reduced to a rank criterion and screened at three oracle sizes, and one is reduced to a generic-position statement (Section~\ref{sec:hiding}). (iv) A byte-level specification from which a second implementation, sharing no prover code, accepts the prover's proofs and rejects tampered ones, with measurements at 1, 1{,}820 and 100{,}000 events (Section~\ref{sec:eval}).
+
+We state what is not done. Two opening-phase steps are screened, not proved. The SHA-256 checkpoint gadget is specified and checked at the relation level but not yet in the prover's constraints. The prover's memory at 100{,}000 events is \ntypingRss~MiB, far above our 256~MiB target, and we size what a streamed prover would need.
+
+\section{Background}
+\label{sec:background}
+
+\paragraph{Multilinears over a binary field}
+$\L = \mathrm{GF}(2^{128})$ is defined by the GHASH polynomial $x^{128} + x^7 + x^2 + x + 1$. A column of $2^n$ bits is read as a multilinear polynomial on $\{0,1\}^n$; for a point $r \in \L^n$, $\eq(r, x) = \prod_i (r_i x_i + (1 + r_i)(1 + x_i))$ and $\tilde{f}(r) = \sum_x \eq(r, x) f(x)$. A sumcheck over $v$ variables of degree $d$ reduces $\sum_x f(x) = S$ to a claim $f(p)$ at a random $p$ with error $vd/|\L|$, binding one variable per round and sending the round polynomial's coefficients; the verifier derives one coefficient from the running claim.
+
+\paragraph{Bit packing and ring switching}
+Committing bits as elements of $\L$ costs 128 times too much, so the prover commits a packed oracle $T$ of $2^\ell$ elements whose $2^{\ell+7}$ bits form the witness multilinear in $\ell + 7$ variables, the 7 low ones indexing bits within an element. An evaluation claim on the bits at a point $z \in \L^{\ell+7}$ is turned into a claim on the packed oracle by ring switching~\cite{diamondposen2024}: the prover sends $\shat \in \L^{128}$, $\shat_b = \sum_k \eq(z_{\mathrm{hi}}, k)\, \mathrm{bit}_b(T_k)$, the verifier samples seven challenges and obtains an evaluation claim on $T$. The values $\shat_b$ are $\mathrm{GF}(2)$-linear in the elements $T_k$ through the bit projections, not $\L$-linear.
+
+\paragraph{ZK BaseFold}
+The BaseFold-style commitment of Binius64 encodes the message with a rate-$1/2$ Reed--Solomon code in the novel polynomial basis and opens it by FRI folding with $q = 232$ queries at the unique-decoding radius for a 96-bit target. Its zero-knowledge channel at the revision we use interleaves the $2^\ell$-element message $M$ with an equal-length uniformly random mask $\omega$, commits both, sends $\sigma = \langle \omega, A \rangle$ for the queried linear functional $A$, and proves $\langle (1-\gamma) M + \gamma \omega, A \rangle = (1 - \gamma) S + \gamma \sigma$ for a verifier challenge $\gamma$ with a sumcheck (Phase~A) and an FRI multilinear check (Phase~B). Each query opens an aligned coset of $2^\theta$ positions of both codewords, $\theta$ the first fold arity, so at most $q 2^\theta = 3712$ message positions are opened for $\theta = 4$. The construction differs from Diamond's~\cite{diamond2025zk}, which pads the message on a doubled domain; our hiding terms are derived for the implemented construction.
+
+\paragraph{Why masking is harder in characteristic two}
+Libra~\cite{libra2019} masks a sumcheck by adding $\rho\, g(x)$ for a committed random polynomial $g$ and proving the sum of $f + \rho g$. Over a prime field, a $g$ that is a sum of univariate pieces suffices. Over $\L$ the round-$i$ message's dependence on the fresh piece $g_i$ carries a factor $2^{v-i-1}$ from the sum over the unbound variables, which vanishes for every $i < v - 1$; the Blueprint's Lemma~D.1 records this and repairs it with an eq-weighted check~\cite{binius64blueprint,gruen2024}. We instead keep the constant terms of every piece and use a staircase of products (Section~\ref{sec:staircase}); our exact rank screens found the same leak independently.
+
+\section{The Relation}
+\label{sec:relation}
+
+\paragraph{Histories}
+A document is a valid UTF-8 byte string~\cite{rfc3629}, not normalized. A position is a scalar boundary. The state is a document $D$ with (\textit{anchor}, \textit{focus}, \textit{focused}). A replacement event (\textit{start}, \textit{removed}, \textit{inserted}) must change the document; an observation event (\textit{anchor}, \textit{focus}, \textit{focused}) must change the selection. Each carries a nondecreasing microsecond timestamp. Limits: $E \le 100{,}000$ events, documents up to $2^{20}$ bytes, $2^{24}$ inserted bytes in total.
+
+\paragraph{Piece table}
+The device and the prover maintain the same encoding. A content array starts with the initial document and appends each distinct inserted string, zero-padded to a multiple of 64 bytes before the first event and at every checkpoint count, then to a power of two $C \ge 64$, the content class. Rows $(\mathit{base}, \mathit{len}, \mathit{next}, \mathit{alive})$ name slices of the array; the document is the concatenation of the live rows reached from \code{HEAD}. A replacement at canonical position $(r, k)$ cuts row $r$ at $k$, deletes $m$ bytes across following rows (shrinking the last, which must leave a scalar boundary), inserts a new row for $(B, L)$ and relinks. A no-op replacement is excluded by a witnessed first differing byte index. Each event has an 18-byte record; timestamps and selections are outside the record because no proven output depends on them.
+
+\paragraph{Checkpoint binding}
+Let $H(\mathit{tag}, x_1, \dots)$ be SHA-256~\cite{fips180} of a fixed prefix, the tag, a zero byte and the arguments. The device keeps two chains over 64-byte blocks: $h$ over the record stream, seeded by $H(\text{genesis}, \mathit{session}, \mathit{blind}, L_0)$, and $g$ over the content array, seeded by $H(\text{content}, \mathit{blind})$. The checkpoint value at count $n$ is $(h_a, g_b)$ with $a$ the full record blocks before record $n$ and $b = \lceil \mathit{end}_n / 64 \rceil$ covering every content byte the first $n$ events reference. The 32-byte blind keeps low-entropy content from being brute-forced from chain values. Signing is the capture system's concern.
+
+\paragraph{Statement and witness}
+The statement is the profile identifier, the session identifier, $E$, $C$, the final text $F$, the final selection and the checkpoint list. The witness is the content array, $L_0$, the initial selection, the session start, the blind, the checkpoint counts and per event its time delta and either the observed selection or the replacement's $(\mathit{start}, \mathit{removed}, B, L, j, \mathit{selection})$. The relation holds when the content array has length $C$ and is valid UTF-8 with $L_0$ at a scalar boundary, the piece-table replay satisfies every rule, the live rows spell $F$ with the selection resolving to the public one, and the recomputed chain values equal the statement's list. 
+
+A reference machine implements this relation and agrees with an independent replay of the semantics on every fixture and mutant tested, including 100{,}000-event histories.
+
+\paragraph{Arithmetization}
+The relation is a step machine over row domains (Table~\ref{tab:domains}). STEP has $9E + 3$ steps, each a phase of one event's replay (cut, delete, insert, link, selection checks); EVENT has $E + 2$ rows of decoded event fields; CONTENT has $C$ rows with a 9-state UTF-8 DFA checked by lookup against a 4096-row public table; FINAL has $2E + 4$ memory cells for the final walk; FBYTE has one row per byte of $F$. Memory consistency is offline memory checking~\cite{blum1994}: every write and read of a piece-table cell is a $(\mathit{address}, \mathit{value}, \mathit{timestamp})$ tuple, and the read set plus final reads must equal the write set plus initial state as multisets, with each read's timestamp below the reader's row. 
+
+Read-only lookups (STEP reads EVENT fields, FBYTE reads CONTENT and the final rows, CONTENT reads the DFA table) use the same technique with multiplicity counters. A constraint inventory of 20 check classes (Appendix~\ref{app:inventory}) is restated over bit columns by a reference checker that agrees with the machine on every mutant of its control and fuzz suites.
+
+\begin{table}[t]
+\caption{Row domains of the packed relation at 100{,}000 events. Columns are committed, with the public columns the verifier evaluates itself in parentheses; a column is $2^{lb}$ 64-bit words; each AND-check runs over $2^{\log n}$ constraint words.}
+\label{tab:domains}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Domain & Rows & $lb$ & Columns (public) & Relations & $\log n$ \\
+\midrule
+STEP & $2^{20}$ & 14 & 1{,}406 (24) & 2{,}122 & 26 \\
+EVENT & $2^{17}$ & 11 & 1{,}104 (23) & 1{,}048 & 22 \\
+FINAL & $2^{18}$ & 12 & 294 (24) & 406 & 21 \\
+FBYTE & $2^{18}$ & 12 & 129 (37) & 178 & 20 \\
+CONTENT & $2^{18}$ & 12 & 36 (28) & 9 & 16 \\
+DFA & $4096$ & 6 & 19 (17) & 0 & -- \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The checkpoint gadget adds three domains, RBLK, CBLK and HASH, with two SHA-256 compressions per 64-byte chain block (a 115-byte message), a stream cursor that advances through record bytes and enters zero padding only at checkpoint counts, and lookups of the reached chain states against the public $(h, g)$ list. It is specified and enforced by the reference checker at the relation level but not yet part of the prover's constraints; its cost is dominated by about $2 \cdot (18E/64)$ compressions.
+
+\section{The Protocol}
+\label{sec:protocol}
+
+\subsection{One Oracle}
+\label{sec:oracle}
+
+The prover commits a single ZK BaseFold oracle $T$ of $2^\ell$ elements (Figure~\ref{fig:layout}). Committed columns are placed largest domain first, each column of $2^{lb}$ words in $2^{lb-1}$ elements. Above the columns sits the mask block: the batching sumcheck's $1 + 3(\ell + 7)$ cells, then every sub-protocol's cells in statement order, in an aligned block directly below the pad. The pad is the top aligned $2^{12}$ elements, uniformly random. $\ell$ is not a parameter: it is the least integer above 12 for which the columns end below the mask block, the block takes at most a quarter of $T$, and $q 2^\theta + 128 \le 2^{12}$. Prover and verifier derive it from the statement.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, >=Latex]
+\def\W{7.1}
+\draw (0,0) rectangle (\W,0.9);
+\fill[black!10] (0,0) rectangle (5.2,0.9);
+\fill[black!25] (5.9,0) rectangle (6.9,0.9);
+\fill[pattern=north east lines, pattern color=black!50] (6.9,0) rectangle (\W,0.9);
+\draw (5.2,0) -- (5.2,0.9); \draw (5.9,0) -- (5.9,0.9); \draw (6.9,0) -- (6.9,0.9);
+\node at (2.55,0.45) {witness columns, largest $lb$ first (217 MiB at 100k)};
+\node at (5.55,0.45) {zero};
+\node[align=center] at (6.4,0.45) {mask\\block};
+\node[align=center] at (7.25,0.45) {pad\\$2^{12}$};
+\node[anchor=north] at (0,-0.05) {element $0$};
+\node[anchor=north] at (\W,-0.05) {$2^{\ell}$};
+\node[anchor=north, align=center] at (6.4,-0.05) {staircases, $M$, $r$,\\ $\delta$, $R$ cells};
+\draw[->, thick] (7.25,0.95) .. controls (7.0,1.6) and (1.2,1.6) .. (0.6,1.25);
+\draw (0,1.3) rectangle (\W,1.9);
+\fill[pattern=north east lines, pattern color=black!50] (0,1.3) rectangle (1.2,1.9);
+\draw (1.2,1.3) -- (1.2,1.9);
+\node at (0.6,1.6) {$X_0 .. X_{4095}$};
+\node at (4.4,1.6) {message $M[i] = T[\mathrm{bitrev}_\ell(i) \oplus H]$, encoded in the novel basis};
+\node[anchor=south] at (0,1.92) {commitment order};
+\end{tikzpicture}
+\caption{Layout of $T$ (bottom) and its commitment order (top). The bit-reversal with the high-bit mask $H$ sends the pad to the first $2^{12}$ novel-basis polynomials, so any $\le 4096$ opened codeword positions see an invertible image of the pad.}
+\label{fig:layout}
+\end{figure}
+
+The message is $T$ in commitment order, $M[i] = T[\mathrm{bitrev}_\ell(i) \oplus H]$ with $H$ setting index bits $12 .. \ell-1$. This places the pad on the novel-basis polynomials $X_0, \dots, X_{4095}$, the basis of polynomials of degree below $4096$. Committed in natural order instead, the same pad leaves a kernel of one to six dependent openings in 39 of 40 sampled query sets at codeword lengths $2^{15}$ and $2^{17}$ (Section~\ref{sec:opening}).
+
+\subsection{Staircase-Masked Sumcheck}
+\label{sec:staircase}
+
+Every sumcheck over $m$ variables with round degree $D$ is masked by
+\begin{equation}
+g(x) = c \prod_{j} x_j + \sum_{i=0}^{m-1} g_i(x_i) \prod_{j > i} x_j,
+\label{eq:staircase}
+\end{equation}
+with $g_i$ of degree $D$ including its constant term, so $1 + m(D+1)$ cells of $T$. The prover sends $G = \sum_x g(x)$, the verifier samples $\rho$, and the sumcheck proves $S + \rho G$ for $f + \rho g$, sending in round $i$ the coefficients $c_0, c_2, \dots, c_D$ of the round polynomial; the verifier derives $c_1$. The final value $g(p)$ enters only the final check as a linear claim on the cells and is never sent. In characteristic two $G = c + \sum_{d \ge 1} g_{0,d}$, since every piece with $i \ge 1$ sums to zero over an even number of assignments of $x_{<i}$.
+
+\subsection{Masked AND-check}
+\label{sec:andcheck}
+
+One AND-check per constrained domain proves $A \wedge B = C$ on every row, for relations $(A, B, C)$ whose forms are XORs of column reads at shift 0 or 1 plus a constant bit. With $D \cup E$ the 128-point image of a 7-dimensional subspace, $\mathrm{Op}(X, w) = \sum_i L_i(X)\, \mathrm{bit}_i(\mathrm{Op}_w)$ over constraint words $w$ and $r \in \L^{\log n}$, the polynomial $R(X) = \sum_w \eq(r, w)(AB + C)(X, w)$ vanishes on $D$ for an honest witness. The cells of one AND-check are $M$ (64 cells), $r_A, r_B, r_C$ and a staircase of $\log n$ variables and degree 5.
+\begin{enumerate}
+\item The first three coordinates of $r$ are fixed small-field constants (the univariate skip of Binius64's \code{bitand}); the rest are sampled.
+\item The prover sends $R(x) + M_x$ for the 64 points $x \in E$.
+\item The verifier samples $z$ and extrapolates the 128 values (zeros on $D$) to $R(z) + \mu$, $\mu = \sum_{x \in E} L^{128}_x(z) M_x$.
+\item A masked sumcheck of degree 5 over $\log n$ variables proves $\sum_w f(w) = R(z) + \mu$ for $f(w) = \eq(r, w)(A^* B^* + C^*)(z, w) + \mu \prod_i w_i$, where $\mathrm{Op}^* = \mathrm{Op} + w_0 (1 + w_0)\, r_{\mathrm{Op}}$.
+\item The prover sends $A^*(z,p), B^*(z,p), C^*(z,p)$ at the bound point $p$.
+\item The verifier samples $\lambda$; the wiring claim
+\begin{align}
+\sum_{j,o} \eq(p_{\mathrm{hi}}, j)\, \lambda^o \Big(k_{j,o} + \!\!\sum_{(c,s) \in \mathrm{form}} \!\! \mathrm{col}^{(s)}_c(z, p_{\mathrm{lo}})\Big) \notag \\
+= \sum_o \lambda^o \big(\mathrm{Op}^*_o(z, p) + p_0(1+p_0)\, r_o\big)
+\end{align}
+binds the revealed operands to the columns; public reads are evaluated by the verifier from the statement.
+\end{enumerate}
+The prover's cost is one pass for the 64 univariate values, the first round over $2^{\log n}$ words, and the remaining rounds on an interleaved $(A^*, B^*, C^*)$ table; the five AND-checks take \ntypingAndcheck~s in all, STEP's $2^{26}$ constraint words most of it (Figure~\ref{fig:phases}).
+
+\subsection{Masked Lookup Tree}
+\label{sec:lookup}
+
+A lookup proves $\prod_q F(q) = \prod_t F(t)^{m_t}$ for the fingerprint $F(x) = \gamma + \sum_i \alpha^i x_i$ over coordinate bits, by one masked product tree whose leaves are $1 + uv$: a query row has $u$ its gate bit and $v = 1 + F(q)$; a table block of twist $k$ has $u = m_{t,k}$, a committed multiplicity bit, and $v = 1 + F(t)^{2^k}$, which is $F$ under $(\gamma, \alpha)^{2^k}$ because the coordinates are bits; padding leaves have $u = v = 0$; the last leaf of each side has $u = 1 + \delta$, $v = 1$ for the lookup's first mask cell $\delta$. Public table runs stay out of the tree: the verifier computes their product $F_{\mathrm{pub}}$ itself. The memory check is the same tree over $(\mathit{addr}, \mathit{value}, \mathit{ts})$ tuples with both sides committed.
+
+The tree of depth $N = n + 1$ is reduced layer by layer~\cite{gkr2008} with the two sides batched under a selector variable. Layer $j$'s values are masked by $W_j = V_j + Z_j S_j$ with $Z_j = \prod_{i < j} r_i (1 + r_i)$ vanishing on the cube and $S_j$ a bilinear form in four committed cells; each layer is a masked sumcheck of degree 5 over the child coordinates plus a mask variable. The prover sends the two roots; the verifier rejects unless $\mathrm{root}_0 = \mathrm{root}_1 F_{\mathrm{pub}}$ and $\mathrm{root}_0 \ne 0$. Since $\mathrm{root}_1 = \delta \Pi_1$, a nonzero root forces $\delta \ne 0$ and the multiset equality; this replaces a nonlinear $\delta \delta^{-1} = 1$ constraint, and a shared $\delta$ across instances would reveal the ratio of their products.
+
+\subsection{Batching, Ring Switch and Opening}
+\label{sec:batch}
+
+Every claim produced so far is linear in the bits of $T$: a cell term weights the bits of one element by $k\, \mathrm{basis}(b)$; a committed read weights the bit holding row $z$ by $\eq(p_{\mathrm{lo}}, \lfloor z/64 \rfloor) L_{z \bmod 64}(z_{\mathrm{axis}})$, the shifted read one row up. The verifier samples $\mu$ and batches the claims with weights $\mu^i$; one masked sumcheck of degree 2 over $\ell + 7$ variables, bit variables first, reduces the batch to a point $P$. The prover sends $\beta = g_{\mathrm{batch}}(P)$, the verifier derives $T_{\mathrm{bits}}(P) = (\mathit{final} - \rho \beta)/W(P)$ and rejects $W(P) = 0$. Ring switching turns $T_{\mathrm{bits}}(P)$ into an evaluation of the packed oracle; $\beta$ is a second linear relation on the mask block. Both are opened by the ZK BaseFold channel's combined opening. Table~\ref{tab:transcript} lists every message; the proof is the Fiat--Shamir transcript over a SHA-256 duplex, and a verifier must consume it exactly.
+
+\begin{table}[t]
+\caption{Transcript of the packed relation protocol. Values are 16 bytes, roots 32; $\log n$ is a domain's constraint log, $v_j$ a layer's variable count, $N$ a lookup's depth.}
+\label{tab:transcript}
+\small
+\begin{tabular}{@{}p{13mm}p{33mm}p{26mm}@{}}
+\toprule
+Step & Prover sends & Verifier samples \\
+\midrule
+statement & (observed) & -- \\
+commit & root of $T$ & -- \\
+per domain & 64 values; $G$; $\log n$ rounds of $(c_0, c_2 .. c_5)$; $A^*, B^*, C^*$ & $\max(\log n - 3, 0)$ coords; $z$; $\rho$; $\log n$ challenges; $\lambda$ \\
+per lookup & 2 roots; per layer $j<N$: $G$, $v_j$ rounds of 5, $e_0, e_1$; $h_1$ & $\gamma, \alpha$; $r_0$; per layer $\rho$, $v_j$ challenges, $r$; $c_w$ \\
+batch & $G$; $\ell + 7$ rounds of $(c_0, c_2)$; $\beta$ & $\mu$; $\rho$; $\ell + 7$ challenges \\
+ring switch & 128 values $\shat$ & 7 \\
+opening & $\sigma$, Phase A, Phase B, fold roots, final message, queries & $\gamma$, sumcheck and fold challenges \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Hiding}
+\label{sec:hiding}
+
+We show honest-verifier zero knowledge for every fixed challenge sequence outside a small bad set and lift it to the non-interactive argument in the programmable random-oracle model. A \emph{block} is a set of revealed values; it is \emph{covered} by a set of cells if, with every earlier message and every witness-dependent quantity fixed, the map from those cells to the block is affine and surjective. A covered block is uniform and independent of the witness given the earlier transcript.
+
+\subsection{The Staircase Lemma}
+
+\begin{lemma}[staircase]
+\label{lem:staircase}
+Let $\rho \ne 0$. The $1 + mD$ values sent by the masked sumcheck, namely $G$ and, for each of the $m$ rounds, $c_0, c_2, \dots, c_D$, are covered by the $1 + mD$ cells $c$ and $g_{i,d}$ with $i < m$ and $d \ne 1$. The map is triangular with diagonal entries 1 and $\rho$, and the $m$ cells $g_{i,1}$ are used by no sent value.
+\end{lemma}
+
+\begin{proof}
+With $\mathrm{acc}_0 = c$ and $\mathrm{acc}_{i+1} = \mathrm{acc}_i r_i + g_i(r_i)$, the masked round polynomial of round $i$ is $s_i(X) + \rho\, m_i(X)$, $m_i(X) = X \mathrm{acc}_i + g_i(X) + g_{i+1}(0) + g_{i+1}(1)$. The sent coefficient of $X^d$ for $d \ge 2$ is $s_{i,d} + \rho g_{i,d}$, and $g_{i,d}$ appears in no other sent value; the sent constant is $s_{i,0} + \rho(g_{i,0} + \sum_{d \ge 1} g_{i+1,d})$, and $g_{i,0}$ appears in no other sent value; $c$ appears only in $G = c + \sum_{d \ge 1} g_{0,d}$. Order the cells $c$, then for $i = m-1$ down to $0$ the cells $g_{i,0}, g_{i,2}, \dots, g_{i,D}$: each sent value introduces exactly one new cell with coefficient 1 or $\rho$ (Figure~\ref{fig:triangular}). The derived $c_1$ is a function of the transcript; the cells $g_{i,1}$ occur only in $c_1$ and in $\mathrm{acc}$, hence only in the unsent final claim.
+\end{proof}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, x=4.6mm, y=3.6mm]
+\foreach \j in {0,...,9} { \foreach \i in {0,...,6} { \draw[black!30] (\j,-\i) rectangle ++(1,-1); } }
+\foreach \j/\t in {0/$c$, 1/$g_{1,0}$, 2/$g_{1,2}$, 3/$g_{1,3}$, 4/$g_{0,0}$, 5/$g_{0,2}$, 6/$g_{0,3}$, 7/$g_{0,1}$, 8/$g_{1,1}$} { \node[rotate=60, anchor=west, inner sep=1pt] at (\j+0.5,0.1) {\t}; }
+\node[rotate=60, anchor=west, inner sep=1pt] at (9.5,0.1) {$g(p)$};
+\foreach \i/\t in {0/$G$, 1/round 1 $c_0$, 2/round 1 $c_2$, 3/round 1 $c_3$, 4/round 0 $c_0$, 5/round 0 $c_2$, 6/round 0 $c_3$} { \node[anchor=east] at (-0.1,-\i-0.5) {\t}; }
+\foreach \j/\i/\t in {0/0/1, 1/1/$\rho$, 2/2/$\rho$, 3/3/$\rho$, 4/4/$\rho$, 5/5/$\rho$, 6/6/$\rho$} { \fill[black!15] (\j,-\i) rectangle ++(1,-1); \node at (\j+0.5,-\i-0.5) {\t}; }
+\foreach \j/\i in {5/0, 6/0, 7/0, 2/4, 3/4, 8/4} { \node at (\j+0.5,-\i-0.5) {$\ast$}; }
+\draw[thick] (0,0) -- (7,0) -- (7,-7) -- (0,-7) -- cycle;
+\draw[densely dashed] (7,0) -- (9,0) -- (9,-7) -- (7,-7);
+\node[anchor=north, align=center] at (3.5,-7.2) {$1 + mD$ cells, one new per row};
+\node[anchor=north, align=center] at (8,-7.2) {unused};
+\end{tikzpicture}
+\caption{Lemma~\ref{lem:staircase} at $m = 2$, $D = 3$. Rows are sent values, columns are cells; shaded entries are the diagonal, $\ast$ marks other nonzero entries, which all lie to the right of the diagonal. The $g_{i,1}$ cells enter only the unsent final claim $g(p)$.}
+\label{fig:triangular}
+\end{figure}
+
+For any summand, the transcript of a masked sumcheck is therefore uniform on $\L^{1+mD}$ given $\rho \ne 0$, and the verifier's final value is a function of the transcript. Dropping the constant terms removes the fresh cell from every round's constant coefficient, which is the characteristic-two failure of Section~\ref{sec:background}; our exact rank screens found kernels of 3 to 5 in that variant and 17 to 28 for a plain separable mask (Table~\ref{tab:screens}).
+
+\subsection{Coverage of the Revealed Blocks}
+
+\paragraph{AND-check}
+The 64 values $R(x) + M_x$ are covered by the 64 $M$ cells (identity). The rounds are Lemma~\ref{lem:staircase} with $m = \log n$, $D = 5$. The three values $\mathrm{Op}^*(z, p) = \mathrm{Op}(z, p) + p_0(1 + p_0) r_{\mathrm{Op}}$ are covered by $(r_A, r_B, r_C)$ when $p_0 \notin \{0, 1\}$; the shared multiplier is harmless, three cells for three values. The wiring and final claims are linear in cells and columns, consistent by construction, and are proved inside the batch without being revealed.
+
+\paragraph{Lookup tree}
+The bottom layer includes the leaf $(1 + \delta, 1)$, so $\mathrm{root}_1 = \delta \Pi_1$ with $\Pi_1 \ne 0$ except with probability (leaves)$/|\L|$ over $(\gamma, \alpha)$; $\mathrm{root}_1$ is uniform on $\L^*$ and $\mathrm{root}_0$ is determined. Layer $j$'s two values $e_0 = a(\bar{x}) + z_p c$ and $e_1 = b(\bar{x}) + z_p (c + d)$, with $z_p = \prod x(1+x)$ over the bound cube coordinates and $(c, d)$ two of the layer's cells, are covered when $z_p \ne 0$; $h_1 = z_n (a + bu + c + du)$ is covered by the four bottom cells when $z_n \ne 0$.
+
+\paragraph{Batch}
+Lemma~\ref{lem:staircase} with $m = \ell + 7$, $D = 2$. The batch reveals nothing about the claims it proves beyond its uniform coefficients, and $\beta$ is a claim on cells, proved as the second oracle relation.
+
+\paragraph{Ring switch}
+$\shat_b = \sum_k w_k\, \mathrm{bit}_b(T_k)$ includes the pad's contribution $\sum_{k \in \mathrm{pad}} w_k\, \mathrm{bit}_b(p_k)$ with $w_k = \eq(z_{\mathrm{hi}}, k)$. If the $\mathrm{GF}(2)$-span of $\{w_k\}$ over the pad's 12 free coordinates is all of $\L$, then $\shat$ is uniform on $\L^{128}$ given everything before it. The span is $\mathrm{span}\{\prod_{i \in I} \zeta_i\}$ for $\zeta_i = z_i/(1+z_i)$ and grows by doubling, $U_j = U_{j-1} + \zeta_j U_{j-1}$; a step fails to double with probability at most $2^{2 \dim U_{j-1} - 128}$, and once $U_5$ has dimension 32 the union over nonzero functionals gives at most $2^{97 - 32(k-5)}$, so a pad of $2^{12}$ elements fails with probability below $2^{-95}$. A pad of exactly 128 elements spans only \npadSevenRate\% of the time, matching a uniformly random $128 \times 128$ binary matrix (Section~\ref{sec:eval}).
+
+\subsection{Composition}
+
+The blocks use disjoint cells in a fixed order: $\mathsf{D}$ (each lookup's $\delta$), $\mathsf{U}$ (each AND-check's 64 $M$ cells), $\mathsf{R}$ (the $r$ cells, the layer $(c, d)$ pairs, the bottom cells), $\mathsf{G}$ (every staircase's $c$, $g_{i,0}$ and $g_{i,2..D}$) and the opening (the pad and $\omega$). A block's affine map may depend on earlier blocks and on challenges but never on a later block's cells, and the $g_{i,1}$ cells are used by none.
+
+\begin{theorem}[honest-verifier simulation]
+\label{thm:hvzk}
+Fix the witness and a challenge sequence outside the bad set $\mathcal{B}$ of Table~\ref{tab:bad}. The real transcript, as a function of the uniform mask cells, $\omega$ and the pad, is distributed as: every value of $\mathsf{D}, \mathsf{U}, \mathsf{R}, \mathsf{G}$ sampled uniformly (roots on $\L^*$), the derived claims computed as the verifier does, and the opening drawn from the simulator of Lemma~\ref{lem:o3} with the opened message values and $\shat$ jointly uniform.
+\end{theorem}
+
+\begin{proof}
+Process the blocks in order. Given the earlier blocks, the current one is an affine surjection of its own fresh cells, so it is uniform and independent of the witness and of earlier cells. The cells left after all four blocks (the $g_{i,1}$ and the unused degrees of freedom of the $\mathsf{R}$ cells) are uniform and make the final claims consistent; they are never revealed. The opening then sees a message whose non-pad, non-mask cells are the witness and whose pad is uniform given the four blocks, since no block reads the pad, and Section~\ref{sec:opening} applies.
+\end{proof}
+
+\begin{table}[t]
+\caption{Bad challenges. $k_s$ masked sumchecks, $k_{\mathrm{and}}$ AND-checks, $\sum v_j$ layer variables, $n_t$ batch terms, $Q$ oracle queries; at 100{,}000 events $k_s \approx 150$, $\sum v_j \approx 1800$, $n_t = 11{,}368$, $\ell = 24$, so every challenge term is below $2^{-105}$.}
+\label{tab:bad}
+\small
+\begin{tabular}{@{}p{30mm}p{25mm}p{21mm}@{}}
+\toprule
+Event & Where & Probability \\
+\midrule
+$\rho = 0$ & each masked sumcheck & $k_s / |\L|$ \\
+$p_0 \in \{0,1\}$ & each AND-check & $2 k_{\mathrm{and}} / |\L|$ \\
+bound coordinate in $\{0,1\}$ & each tree layer & $2 \sum v_j / |\L|$ \\
+$W(P) = 0$ & the batch & $n_t (\ell + 7) / |\L|$ \\
+$\Pi_1 = 0$ & each lookup & (leaves)$/|\L|$ \\
+pad span fails & the batching point & $< 2^{-95}$ \\
+O2 fails & opened positions with $\shat$ & screened (Section~\ref{sec:opening}) \\
+O4 preimage & unsalted sibling leaves & $Q\, 2^{-128(2^\theta - 1 - d)}$ per leaf \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Fiat--Shamir}
+The transcript is compiled with a SHA-256 duplex over the statement bytes and the messages in order. In the programmable random-oracle model the simulator samples the messages as in Theorem~\ref{thm:hvzk} and programs the oracle at each prefix to return the challenge it used; real and simulated prefixes are identically distributed, so the programmed points are fresh except with probability (challenges)$\cdot Q / 2^{128}$. Merkle paths are programmed with uniform sibling digests; a query on the true content of an unopened leaf is the only distinguishing event, which is Lemma~\ref{lem:o4}'s concern. A per-leaf salt would remove that concern at the cost of the upstream leaf format.
+
+\subsection{The Opening}
+\label{sec:opening}
+
+Let $M \in \L^{2^\ell}$ be the message, $p$ the pad at message indices $0 .. 4095$, $m \le q 2^\theta$ the distinct opened layer-0 positions $x_j$, $C_{jk} = X_k(x_j)$, and $\Omega_{bk} = \mathrm{bit}_b(w_k)$. The distinguisher may know the witness, so every statement conditions on all non-pad cells.
+
+\begin{lemma}[O1, opened values alone]
+For $m \le 4096$ the matrix $C$ has rank $m$, so $y = Cp$ is uniform on $\L^m$.
+\end{lemma}
+\begin{proof}
+$X_0, \dots, X_{4095}$ span the polynomials of degree below 4096, so $C$ is a Vandermonde matrix in another basis.
+\end{proof}
+
+\begin{lemma}[O2 criterion]
+$(Cp, \shat(p))$ is uniform on $\L^m \times \L^{128}$ iff $\mathrm{rank}_\L [C; \Omega] = m + 128$.
+\end{lemma}
+\begin{proof}
+The map is $\mathrm{GF}(2)$-linear, so it is onto iff no nonzero $\mathrm{GF}(2)$-functional vanishes on its image. Such a functional is $(y, s) \mapsto \sum_j \Tr(\alpha_j y_j) + \sum_b \Tr(\beta_b s_b)$; writing $\mathrm{bit}_b(x) = \Tr(\theta_b x)$ for the dual basis $\theta$, it equals $\sum_k \Tr((u_k + \mathcal{D}(w_k)) p_k)$ with $u = C^\top \alpha$ and $\mathcal{D}(w) = \sum_b \Tr(\beta_b w) \theta_b$. $\mathcal{D}$ ranges over all $\mathrm{GF}(2)$-linear maps $\L \to \L$, and $(\mathcal{D}(w_k))_k$ ranges over the $\L$-row space of $\Omega$. A leak is therefore a nonzero element of $\mathrm{rowspace}_\L(C) \cap \mathrm{rowspace}_\L(\Omega)$ or a dependence inside either block, and O1 excludes the latter for $C$.
+\end{proof}
+
+Geometrically, $\mathrm{rowspace}_\L(\Omega) = \mathrm{span}\{\eq(z^{2^t}, \cdot) : t < 128\}$ by the invertibility of the Moore matrix, so O2 says that evaluation at the $m$ opened points and at the 128 Frobenius conjugates of $\zeta$ are independent functionals on 12-variable multilinears. Adding the opened positions one at a time to the span of the $\Omega$ rows, a position drops the rank only if every polynomial in the annihilator vanishes there, and a $d$-dimensional space of polynomials of degree below 4096 has at most $4096 - d$ common zeros: at most 128 positions are bad at each step, whatever $z$ is. For independent uniform positions this bounds the failure by $128 m / 2^{\ell+1}$, which is not negligible, and the conjugates are not independent points, so Schwartz--Zippel in $z$ does not apply (their degree in $z$ reaches $2^{127}$). 
+
+Three exact reformulations did not close the gap: a tensor form in $\L \otimes_{\mathrm{GF}(2)} \L$, a coefficient-conjugate form, and a determinant polynomial whose degree in each coordinate reaches $2^{128} - 1$. O2 is therefore \emph{screened}: an exact program eliminates the opened functionals through an invertible minor and computes the $\mathrm{GF}(2)$ rank of the $\shat$ map on 256 free pad cells, target 16{,}384, on real coset query sets. It is full at $\ell = 13$ (4 sets, 1{,}736--1{,}800 opened), $\ell = 16$ (3 sets, 3{,}664--3{,}696 opened) and $\ell = 23$ ($\theta = 4$, 3{,}712 opened, 57 minutes), and a Boolean $z$ control collapses the rank to 128.
+
+\begin{lemma}[O3, mask row and folded oracles]
+\label{lem:o3}
+Given $M$ and $\gamma \ne 0$, the values $\sigma$, Phase A, Phase B and the folded oracles are exactly simulatable.
+\end{lemma}
+\begin{proof}
+$\sigma = \langle \omega, A \rangle$ is uniform because $A \ne 0$; given $\sigma$, $\omega$ is uniform on the hyperplane $\langle \omega, A \rangle = \sigma$, so $t'' = (1-\gamma) M + \gamma \omega$ is uniform on $\langle t'', A \rangle = (1-\gamma) S + \gamma \sigma$, independent of $M$. The simulator samples $\sigma$, takes $\gamma$, samples $t''$ on that hyperplane, runs Phases A and B honestly on $t''$, whose folds are the later oracles, and at layer 0 samples the opened message values jointly with $\shat$ (O2) and sets $\hat{\omega}(x) = (\hat{t}''(x) - (1-\gamma)\hat{M}(x))/\gamma$.
+\end{proof}
+
+\begin{lemma}[O4, unsalted leaves]
+\label{lem:o4}
+Let $k = 2n + 2\theta + 2$ be the number of global scalars ($\sigma$, the Phase A coefficients, $\alpha$, the Phase B coefficients before the first fold). If $|Y_O| + \lfloor k/(2^\theta - 1) \rfloor \le 2^{\ell - \theta}$, at most $\lfloor k/(2^\theta - 1) \rfloor$ unopened round-1 positions have their whole sibling coset determined by the view; every other sibling keeps min-entropy at least $128 (2^\theta - 1 - d_y)$ bits with $\sum_y d_y \le k$.
+\end{lemma}
+\begin{proof}
+Decompose $\omega$ by the $\theta$ low coefficient bits into components $\omega_s$; for a fixed $s^*$ with $\eq(r, s^*) \ne 0$, $\omega \leftrightarrow (\omega^{(1)}, \omega_s : s \ne s^*)$ is a bijection of uniform vectors, and revealing the first fold $\omega^{(1)}$ entirely covers every later round. On the remaining components the view consists of their evaluations at the opened round-1 positions $Y_O$ and the $k$ global scalars. Evaluations of polynomials of degree below $2^{\ell-\theta}$ at distinct points are independent (MDS), and a determined position contributes $2^\theta - 1$ dimensions to the quotient of the view's span by $\mathrm{span}(\mathrm{ev}_{Y_O})$, which has dimension at most $k$.
+\end{proof}
+
+If the only global scalar were $\sigma$, at most one sibling could be bad, and it is revealed only if a minor of $[\mathrm{ev}_{Y_O \cup \{y\}}; A_s]$ vanishes, a degree-$\le 7$ event in the ring-switch challenges and a degree-$\le n$ event in $z$, so with probability at most $q(n + 7)/2^{128}$. At $k = 58$ ($\ell = 23$, $\theta = 4$) the count allows up to three determined siblings and we have no generic-position proof for the Phase A functionals, polynomials of degree up to $n^2/2$ in the sumcheck challenges. 
+
+A Merkle screen at $\ell = 15$ ($\theta = 3$) found all 221 unopened siblings fresh. The closest published analogue is a tensor-code commitment in which 287 support cells against 287 queries let a verifier confirm a guessed witness~\cite{kochergin2026hekate}; the construction differs, the principle (closed leaves are visible, so the masking support must exceed what the view determines) is the one O4 makes exact.
+
+\begin{theorem}[main]
+The protocol is honest-verifier zero knowledge with statistical distance at most the sum in Table~\ref{tab:bad}, and a non-interactive zero-knowledge argument in the programmable random-oracle model, conditional on O2 and on O4's generic-position step. At the 100{,}000-event layout every proved challenge term is below $2^{-105}$ and the proved total is dominated by the $2^{-95}$ pad-span term. Two ways to remove the conditions are a per-leaf salt (O4) and an independently padded $\shat$ with an in-circuit correction of about 127 multiplications~\cite{kochergin2026} (O2); we keep the present design and its screens as evidence while either is pursued.
+\end{theorem}
+
+\section{Soundness}
+\label{sec:soundness}
+
+Soundness is that of the unmasked protocol, because every mask is committed before any challenge and each mask enters the verifier's checks as a committed linear term, with one exception: $\delta$. With $\delta = 0$ both roots vanish and unequal multisets pass; the verifier's rejection of a zero root forces $\delta \ne 0$ and hence $\Pi_0 F_{\mathrm{pub}} = \Pi_1$. Table~\ref{tab:soundness} sums the interactive error at the 100{,}000-event layout ($\ell = 24$, $n = 2^{25}$ at rate $1/2$). The algebraic terms sum to about $2^{-101}$ and the 232-query phase to $2^{-96}$, so the total is about $2^{-95.98}$ against a 96-bit target, and the algebraic terms cap what more queries could buy at about 101 bits. Each prover message precedes the challenge that depends on it, so the non-interactive bound against $Q$ hash queries is about $Q$ times the largest per-round error~\cite{bcs2016}.
+
+\begin{table}[t]
+\caption{Interactive soundness error, $|\L| = 2^{128}$, $n$ the code's block length, $R$ the log inverse rate.}
+\label{tab:soundness}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}ll@{}}
+\toprule
+Component & Error \\
+\midrule
+masked sumcheck, $v$ variables, degree $d$ & $vd/|\L| + 1/|\L|$ \\
+claim batching, $k$ claims & $(k-1)/|\L|$ \\
+AND-check zerocheck point and $\lambda$ batching & $(\log n + 2)/|\L|$ \\
+product tree layer $j$ & $(5j + 2)/|\L|$ \\
+fingerprint over $N$ leaves of arity $a$ & $Na/|\L|$ \\
+ring switch and its sumcheck & $(7 + 2\ell)/|\L|$ \\
+BaseFold folding~\cite{diamondposen2024} & $2^{\ell + R}/|\L|$ \\
+mask line (proximity gap for lines) & $n/|\L| + 1/|\L|$ \\
+query phase, 232 queries at rate $1/2$ & $2^{-96}$ \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\section{Evaluation}
+\label{sec:eval}
+
+\paragraph{Setup}
+All measurements are on an Apple M4 laptop (10 cores, 4 performance and 6 efficiency, 32~GiB) with Rust 1.99.0 and the unmodified Binius64 crates at commit \code{ca91c46}. Three fixtures: a worst-case single event ($E = 1$), a mixed session of 1{,}820 events, and a 100{,}000-event typing session with 186{,}705 inserted bytes and $C = 2^{18}$. The 100{,}000-event prove time is the minimum of three runs with the one-minute load average below 5, which spanned \ntypingProve--\ntypingProveMax~s; the two small fixtures are single honest runs. RSS is the peak resident set of the honest run.
+
+\paragraph{Budgets}
+Table~\ref{tab:budgets} gives the results against the targets we set for a desktop capture tool: prove within 3~s, verify within 10~ms, proof within 1~MiB, memory within 256~MiB. Three are met at every size. 
+
+Memory is met at 1{,}820 events and missed by 36$\times$ at 100{,}000: the committed witness alone is 217~MiB, the two rate-$1/2$ codewords and the Merkle tree of a $2^{24}$-element masked oracle take 1.5~GiB, STEP's AND-check holds an interleaved $(A^*, B^*, C^*)$ table of 1.5~GiB, and the CONTENT tree's bottom layer is 512~MiB. A 256~MiB prover needs $T$ committed as 16 oracles of $2^{20}$ elements encoded in turn and re-encoded at the opening, the AND-check split into instances of at most $2^{22}$ words, trees of at most $2^{20}$ leaves, and the batch run per oracle: a wire change (16 roots) we estimate at several weeks and $+0.3$ to $+0.6$~s of prove time.
+
+\begin{table}[t]
+\caption{Budgets. Verify is the native verifier's minimum of three; the clean-room verifier (unoptimized, word-by-word public columns) takes \ncrwOneMs, \ncrmixedMs{} and \ncrtypingMs~ms. The composite toy vectors of the specification are 161{,}392 bytes.}
+\label{tab:budgets}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Fixture & $\ell$ & Prove (s) & Verify (ms) & Proof (B) & RSS (MiB) \\
+\midrule
+$E = 1$ & \nwOneLogElems & \nwOneProve & \nwOneVerify & \nwOneProof & \nwOneRss \\
+$E = 1{,}820$ & \nmixedLogElems & \nmixedProve & \nmixedVerify & \nmixedProof & \nmixedRss \\
+$E = 100{,}000$ & \ntypingLogElems & \ntypingProve & \ntypingVerify & \ntypingProof & \ntypingRss \\
+\midrule
+target & & $\le 3$ & $\le 10$ & $\le 2^{20}$ & $\le 256$ \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\paragraph{Where the time goes}
+Figure~\ref{fig:phases} splits prove and verify time by phase. At 100{,}000 events the commitment (NTT, SHA-256 Merkle tree and the masked message) is the largest prover phase at \ntypingCommit~s, upstream code we did not change. The AND-check over $2^{26}$ constraint words takes \ntypingAndcheck~s after three changes: the operand tables are built in parallel over relations, the univariate skip reuses upstream's extension-domain kernel, and the equality weights of every round are read from two half tables instead of a materialized $2^{25}$-element table (which also removed 900~MiB of peak memory). 
+
+The six lookup trees take \ntypingLookups~s, dominated by the CONTENT tree with $2^{23}$ leaves, after fusing the six round-coefficient accumulations of each layer into one parallel pass. The batch takes \ntypingBatch~s; its tables fold 11{,}368 terms over 25{,}687 column blocks (68~M block elements, four times the oracle, because a shifted read contributes $1 + lb$ terms) with subset-sum tables over 128-element chunks. 
+
+Verification is \ntypingVerify~ms, with the BaseFold opening (\ntypingVOpening~ms) and the six trees (\ntypingVTrees~ms, one hash absorb per round) the largest parts; the public columns are evaluated in closed form from 171~KB of statement, almost all of it the final text.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  xbar stacked, width=0.9\columnwidth, height=34mm,
+  xmin=0, xmax=1, xtick={0,0.25,0.5,0.75,1}, xticklabels={0,25\%,50\%,75\%,100\%},
+  ytick=data, symbolic y coords={w1,mixed,typing},
+  yticklabels={$E{=}1$ (\nwOneProve~s), $E{=}1820$ (\nmixedProve~s), $E{=}10^5$ (\ntypingProve~s)},
+  y tick label style={font=\scriptsize}, x tick label style={font=\scriptsize},
+  legend style={at={(0.5,1.02)}, anchor=south, legend columns=6, font=\scriptsize, draw=none, /tikz/every even column/.append style={column sep=3pt}},
+  bar width=5.5mm, enlarge y limits=0.35, cycle list={{fill=black!85},{fill=black!65},{fill=black!45},{fill=black!30},{fill=black!15},{fill=white}},
+  every axis plot/.append style={draw=black, line width=0.3pt}]
+\foreach \g in {setup,commit,and-check,lookups,batch,opening} {
+  \addplot table[x expr=\thisrow{\g}/\thisrow{total}, y=fixture] {fig/prove-phases.dat};
+  \addlegendentryexpanded{\g}
+}
+\end{axis}
+\end{tikzpicture}
+
+\begin{tikzpicture}
+\begin{axis}[
+  xbar stacked, width=0.9\columnwidth, height=34mm,
+  xmin=0, xmax=1, xtick={0,0.25,0.5,0.75,1}, xticklabels={0,25\%,50\%,75\%,100\%},
+  ytick=data, symbolic y coords={w1,mixed,typing},
+  yticklabels={$E{=}1$ (\nwOneVerify~ms), $E{=}1820$ (\nmixedVerify~ms), $E{=}10^5$ (\ntypingVerify~ms)},
+  y tick label style={font=\scriptsize}, x tick label style={font=\scriptsize},
+  legend style={at={(0.5,1.02)}, anchor=south, legend columns=6, font=\scriptsize, draw=none, /tikz/every even column/.append style={column sep=3pt}},
+  bar width=5.5mm, enlarge y limits=0.35, cycle list={{fill=black!85},{fill=black!65},{fill=black!45},{fill=black!30},{fill=black!15},{fill=white}},
+  every axis plot/.append style={draw=black, line width=0.3pt}]
+\foreach \g in {statement,and-check,trees,public,batch,opening} {
+  \addplot table[x expr=\thisrow{\g}/\thisrow{total}, y=fixture] {fig/verify-phases.dat};
+  \addlegendentryexpanded{\g}
+}
+\end{axis}
+\end{tikzpicture}
+\caption{Share of prover time (top) and verifier time (bottom) by phase, from the measured runs of Table~\ref{tab:budgets}. The batch dominates small statements; the commitment and the lookup trees dominate at 100{,}000 events.}
+\label{fig:phases}
+\end{figure}
+
+\paragraph{Clean-room verification}
+From the byte-level specification alone, a second verifier was written that shares no code with the prover and depends only on the upstream verifier-side crates. It derives every public column from its descriptor word by word rather than from the prover's closed forms, and it accepts the three honest proofs (\ncrwOneClaims, \ncrmixedClaims{} and \ncrtypingClaims{} batched claims) while rejecting a flipped byte early in the proof (``unequal roots''), a flipped byte near the end (a Merkle error in the opening), and an altered public memory value. Where the specification proved insufficient to write it, the specification was corrected: the byte order of domain names, the lookup set numbering, the mask-block offset and the least-$\ell$ rule were all added this way.
+
+\paragraph{Hiding screens}
+Theorem~\ref{thm:hvzk} is a rank statement, so we check it exactly at toy shapes (Table~\ref{tab:screens}): a program computes the $\L$-rank of each revealed block as an affine function of its cells, reports the kernel, and repeats on deliberately broken variants. Every honest configuration has kernel zero in every block and reads no later block's cells; every variant that removes a mask the proof needs leaks, and by the amount the proof predicts. 
+
+The pad-span screen shows that the small pad the span bound permits is loose in the right direction: a 128-element pad spans in \npadSevenFull{} of \npadSevenTrials{} trials (Figure~\ref{fig:padspan}), 256 and 512 elements in all, and a subfield control never exceeds rank \npadControlMaxRank. The opening screens of Section~\ref{sec:opening} are exact instances of O1 and O2 at $\ell = 13, 16, 23$.
+
+\begin{table}[t]
+\caption{Exact rank screens. Each row gives the ranks of the honest blocks (values/cells) and the kernel found in each control; a kernel of $k$ means $k$ witness-dependent functionals leak. Shapes are toys with the implementation's degrees and cell layout.}
+\label{tab:screens}
+\small
+\begin{tabular}{@{}p{37mm}p{39mm}@{}}
+\toprule
+Screen and honest ranks & Controls (kernel) \\
+\midrule
+Composite: two trees, one zerocheck, batch, $\shat$. $\mathsf{D}$ 2/2, $\mathsf{R}$ 13/13, $\mathsf{G}$ 80/80 & shared $\delta$ (1); one mask pair for a column and its shift (1); staircase without constants (5); separable mask (28); no zerocheck mask (15); no batch mask (7); no pad (4) \\
+\addlinespace
+AND-check: one domain, one tree, batch, $\shat$. $\mathsf{D}$ 1/1, $\mathsf{U}$ 4/4, $\mathsf{R}$ 8/8, $\mathsf{G}$ 54/54 & no $M$ (4); shared $r$ (2); no $r$ (3); $R(z)$ revealed as a claim (1); no AND staircase (11); no batch staircase (11); no constants (3); separable (17); no pad (4) \\
+\addlinespace
+Opening: coset query sets, $\ell = 13, 16, 23$; joint rank 16{,}384/16{,}384 & Boolean $z$ (rank 128); natural-order pad at $2^{15}, 2^{17}$ (kernel 1--6 in 39/40 sets) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, width=0.9\columnwidth, height=36mm, bar width=9mm,
+  symbolic x coords={125,126,127,128}, xtick=data,
+  ymin=0, ymax=1300, ylabel={trials of \npadSevenTrials}, xlabel={$\mathrm{GF}(2)$ rank of $\{\eq(\zeta, x) : x \in \{0,1\}^7\}$},
+  x tick label style={font=\scriptsize}, y tick label style={font=\scriptsize}, label style={font=\scriptsize},
+  nodes near coords, nodes near coords style={font=\scriptsize}, every axis plot/.append style={fill=black!40, draw=black}]
+\addplot table[x=rank, y=count] {fig/pad-span-k7.dat};
+\end{axis}
+\end{tikzpicture}
+\caption{Pad span at $k = 7$ (128 pad elements, uniformly random point): the rank distribution of a uniformly random $128 \times 128$ binary matrix. At $k = 8$ and $k = 9$ every trial is full; the specification uses $k = 12$.}
+\label{fig:padspan}
+\end{figure}
+
+\paragraph{Artifact}
+The repository~\cite{echoartifact} holds the reference machine, the constraint checker, the Rust prover and native verifier (47 tests, including tamper, truncation and statement-binding controls), the clean-room verifier (13 tests), the exact rank screens with their JSON results, the measurement scripts with every run's phase timings and load averages, and the script that produced every number and figure in this paper from those files. The specification~\cite{echodraft} gives the byte-level statement, transcript and verification steps.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Zero-knowledge sumcheck}
+Chiesa, Forbes and Spooner gave the first zero-knowledge sumcheck and masked GKR by low-degree masking in the IPCP model~\cite{cfs2017}; Libra made the mask cheap by committing a sum of univariates~\cite{libra2019}; VEIL wraps only the algebraic parts of a hash-based multilinear system at about 3\% prover overhead over a 31-bit field~\cite{veil2026}; Chiesa, Fenzi and Weissenberg give a composable zero-knowledge definition for interactive oracle reductions with a ZK sumcheck~\cite{cfw2026}. None of these addresses characteristic two, where the Blueprint's Lemma D.1 shows Libra's bare-sum mask fails~\cite{binius64blueprint}. Our staircase keeps Libra's committed-mask shape and repairs the failure with constant terms, proving the triangular structure directly; the Blueprint's eq-weighted repair~\cite{gruen2024} is an alternative we did not need.
+
+\paragraph{Binary-field proof systems}
+Binius~\cite{diamondposen2023,diamondposen2024} introduced tower-field commitments and ring switching; Diamond's zero-knowledge commitment~\cite{diamond2025zk} is the ancestor of the channel we use; Haböck extends BaseFold soundness to the list-decoding regime~\cite{habock2024basefold}, which would roughly halve our query count. BinarySpartan~\cite{binaryspartan2026}, Flock~\cite{flock2026} and bit-packing sumchecks~\cite{daothaler2024,frigoshelat2026} target prover speed on Boolean circuits without zero knowledge. Kochergin's note makes ring switching zero-knowledge by publishing $\shat$ under independent one-time pads and certifying the correction in an outer argument, at about 127 multiplications for $n = 128$~\cite{kochergin2026}; it is the only other treatment of the ring-switch leak we know, and the fallback for O2. Haböck and Kindi catalogue quotient-splitting mistakes in FRI-based ZK~\cite{habock2024zk}; our analogue is the natural-order pad placement that the commitment order fixes.
+
+\paragraph{Memory checking}
+Offline memory checking is Blum et al.'s~\cite{blum1994}; Spice applied it to zero-knowledge state machines~\cite{spice2018} and Lasso to lookups~\cite{lasso2023}. Twist and Shout avoid grand products by one-hot addressing~\cite{twistshout2025}; our product trees cost one hash absorb per round at verification and are the second-largest verifier phase, so that is the comparison a port would make.
+
+\paragraph{Provenance}
+Longfellow~\cite{longfellow2026} specifies Ligero~\cite{ligero2017} plus sumcheck over fixed layered circuits for credential presentation and has no second witness round or memory check, so it cannot carry this relation without extension. C2PA records editing actions as signed assertions~\cite{c2pa2025}; keystroke-log classifiers~\cite{crossley2024,mehta2025,leijten2013} motivate process evidence and its adversarial limits. We know of no prior zero-knowledge argument about an editing process.
+
+\section{Limitations}
+\label{sec:limits}
+
+The proof shows that some valid history bound to the checkpoints produced the text; the device's honesty and the human origin of the events remain attestation claims. Two hiding steps are conditional. The checkpoint gadget is not yet in the prover. Memory at 100{,}000 events is 36$\times$ over target. The statement reveals $E$, $C$ to within a factor of two, and the final text; deployments that need to hide $E$ or $C$ must pad them. The transcript is specified by reference to a pinned upstream revision for the opening; a self-contained duplex transcript~\cite{fiatshamir2026} is planned. SHA-256 in the binding will be replaced by a hash with a cheaper arithmetization, changing the profile identifier.
+
+\begin{acks}
+Withheld for review.
+\end{acks}
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{refs}
+
+\appendix
+
+\section{Constraint Inventory}
+\label{app:inventory}
+
+\begin{table}[H]
+\caption{Checks of the relation by class. Provisional rows belong to the checkpoint gadget.}
+\small
+\begin{tabular}{@{}p{38mm}p{22mm}p{16mm}@{}}
+\toprule
+Check & Class & Domain \\
+\midrule
+content, trace, final table and byte count shapes & structural & all \\
+content is UTF-8 (9-state DFA) & transition, per-row & CONTENT \\
+initial length, scalar boundary, row 0 and HEAD & per-row, lookup, memory & EVENT 0 \\
+time accumulates within the limit & transition & EVENT \\
+event kind, focus flags, nonempty replacement, first difference & per-row & EVENT \\
+insertion slice inside $C$ with boundary ends & per-row, lookup & EVENT \\
+document and insertion limits; removed $\le$ length & transition & EVENT \\
+each step reads its event's fields & lookup & STEP--EVENT \\
+phase sequencing and register updates & transition & STEP \\
+position checks for selections and cuts & per-row, lookup & STEP \\
+split, allocation, deletion, insertion, link writes & per-row, transition & STEP \\
+first-difference byte and no-op replacement & per-row, lookup & STEP \\
+read timestamp below reader; read and write sets & per-row, memory & STEP \\
+final reads; read set equals write set & memory & FINAL \\
+rank chain, live-row eligibility, length total & lookup, per-row, transition & FINAL \\
+final bytes: flags, address steps, content lookup & per-row, transition, lookup & FBYTE \\
+final byte runs match live rows & lookup, count & FBYTE, FINAL \\
+final selection resolves to the public one & lookup & FINAL \\
+record cursor, padding at checkpoints, record bytes & transition, lookup (prov.) & RBLK--EVENT \\
+chain steps, two compressions per block; seeds & per-row, transition (prov.) & HASH, RBLK, CBLK \\
+checkpoint states equal the public list & lookup (prov.) & RBLK, CBLK, EVENT \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Mask Cell Accounting}
+\label{app:cells}
+
+An AND-check over $2^{\log n}$ words uses $64 + 3 + 1 + 6 \log n$ cells, of which $64 + 3 + 1 + 5 \log n$ cover its reveals and the $\log n$ cells $g_{i,1}$ stay free. A lookup tree of depth $N$ uses $1 + \sum_{j < N} (1 + 6 v_j) + 4N$ cells with $v_0 = 1$ and $v_j = j + 2$. The batch uses $1 + 3(\ell + 7)$. At 100{,}000 events the five AND-checks use 970 cells and the CONTENT, EVENT and MEMORY trees 2{,}059, 1{,}904 and 1{,}755; all mask cells, the pad and the ZK mask $\omega$ are drawn fresh per proof from a cryptographic generator, and an implementation that reuses cells across sub-protocols or proofs loses hiding.
+
+\end{document}

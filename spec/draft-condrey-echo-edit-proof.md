@@ -163,6 +163,11 @@ interoperable implementation:
 The test vectors in {{vectors}} exercise the composite proof system on a small
 statement. Vectors for the packed relation will follow the binding gadget.
 
+A later version is expected to add the binding gadget to the proven
+constraints and to commit T as several oracles so that prover memory stays
+bounded at large E. Both change the statement bytes and the transcript, so
+the wire format of this version should not be assumed stable.
+
 # Conventions and Definitions
 
 {::boilerplate bcp14-tagged}
@@ -958,8 +963,9 @@ controls. The clean-room verifier accepts the prover's proofs for three
 fixtures and rejects a flipped byte early in the proof, a flipped byte in
 the opening, and an altered public input.
 
-Measured on an Apple M4 (10 cores) at rate 1/2, as the minimum of three
-runs with the load average below 5 for the largest fixture:
+Measured on an Apple M4 (10 cores) at rate 1/2, as wall-clock times with
+all cores, the minimum of three runs with the load average below 5 for the
+largest fixture (single-threaded, the largest proof took 22 s):
 
 | Events | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
 |---|---|---|---|---|---|

@@ -422,10 +422,10 @@ query phase, 232 queries at rate $1/2$ & $2^{-96}$ \\
 \label{sec:eval}
 
 \paragraph{Setup}
-All measurements are on an Apple M4 laptop (10 cores, 4 performance and 6 efficiency, 32~GiB) with Rust 1.99.0 and the unmodified Binius64 crates at commit \code{ca91c46}. Three fixtures: a worst-case single event ($E = 1$), a mixed session of 1{,}820 events, and a 100{,}000-event typing session with 186{,}705 inserted bytes and $C = 2^{18}$. The 100{,}000-event prove time is the minimum of three runs with the one-minute load average below 5, which spanned \ntypingProve--\ntypingProveMax~s; the two small fixtures are single honest runs. RSS is the peak resident set of the honest run.
+All measurements are on an Apple M4 laptop (10 cores, 4 performance and 6 efficiency, 32~GiB) with Rust 1.99.0 and the unmodified Binius64 crates at commit \code{ca91c46}. Three fixtures: a worst-case single event ($E = 1$), a mixed session of 1{,}820 events, and a 100{,}000-event typing session with 186{,}705 inserted bytes and $C = 2^{18}$. Times are wall-clock; the prover uses all ten cores. The 100{,}000-event prove time is the minimum of three runs with the one-minute load average below 5, which spanned \ntypingProve--\ntypingProveMax~s; single-threaded, the same proof took 22~s. The two small fixtures are single honest runs. RSS is the peak resident set of the honest run.
 
 \paragraph{Budgets}
-Table~\ref{tab:budgets} gives the results against the targets we set for a desktop capture tool: prove within 3~s, verify within 10~ms, proof within 1~MiB, memory within 256~MiB. Three are met at every size. 
+Table~\ref{tab:budgets} gives the results against the targets we set for a desktop capture tool: prove within 3~s of wall-clock time on the capture machine, verify within 10~ms, proof within 1~MiB, memory within 256~MiB. Three are met at every size. 
 
 Memory is met at 1{,}820 events and missed by 36$\times$ at 100{,}000: the committed witness alone is 217~MiB, the two rate-$1/2$ codewords and the Merkle tree of a $2^{24}$-element masked oracle take 1.5~GiB, STEP's AND-check holds an interleaved $(A^*, B^*, C^*)$ table of 1.5~GiB, and the CONTENT tree's bottom layer is 512~MiB. A 256~MiB prover needs $T$ committed as 16 oracles of $2^{20}$ elements encoded in turn and re-encoded at the opening, the AND-check split into instances of at most $2^{22}$ words, trees of at most $2^{20}$ leaves, and the batch run per oracle: a wire change (16 roots) we estimate at several weeks and $+0.3$ to $+0.6$~s of prove time.
 

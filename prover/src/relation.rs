@@ -694,20 +694,30 @@ pub fn prove_with_oracle(
         let gamma = IPProverChannel::sample(&mut channel);
         let alpha = IPProverChannel::sample(&mut channel);
         let pl = lk.placement(domains);
-        let v = tree_layers(
-            lookup::bottom(lk, domains, &pl, oracle.get(cells.delta), gamma, alpha),
-            true,
-        );
+        let bottom = lookup::bottom(lk, domains, &pl, oracle.get(cells.delta), gamma, alpha);
+        lap(&mut phases, &mut clock, &format!("{}: bottom", lk.name));
+        let v = tree_layers(bottom, true);
+        lap(&mut phases, &mut clock, &format!("{}: layers", lk.name));
         let end = prove_tree(&mut channel, oracle, &cells, &v);
         drop(v);
+        lap(&mut phases, &mut clock, &format!("{}: tree", lk.name));
         let leaf = lookup::leaf_claim(lk, domains, offsets, &pl, &cells, gamma, alpha, &end)?;
+        lap(&mut phases, &mut clock, &format!("{}: leaf", lk.name));
         claims.extend(end.claims);
         claims.push(leaf);
         lookup_s.push((lk.name.clone(), pl.n, t.elapsed().as_secs_f64()));
     }
     lap(&mut phases, &mut clock, "lookups");
     debug_assert!(claims.iter().all(|c| c.holds_on(oracle)));
-    prove_claims_timed(&mut channel, handle, layout, oracle, &committed, &claims, &mut phases)?;
+    prove_claims_timed(
+        &mut channel,
+        handle,
+        layout,
+        oracle,
+        &committed,
+        &claims,
+        &mut phases,
+    )?;
     lap(&mut phases, &mut clock, "batch (total)");
     channel.finish();
     lap(&mut phases, &mut clock, "opening");

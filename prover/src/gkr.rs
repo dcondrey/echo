@@ -219,7 +219,11 @@ pub(crate) fn tree_layers(bottom: Vec<B128>, plus_one_last: bool) -> Vec<Vec<B12
     for j in (0..n).rev() {
         let half = v[j + 1].len() / 2;
         let (lo, hi) = v[j + 1].split_at(half);
-        let one = if plus_one_last && j == n - 1 { B128::ONE } else { B128::ZERO };
+        let one = if plus_one_last && j == n - 1 {
+            B128::ONE
+        } else {
+            B128::ZERO
+        };
         v[j] = lo.par_iter().zip(hi).map(|(&a, &b)| one + a * b).collect();
     }
     v
@@ -243,7 +247,6 @@ struct LayerProver {
     eq0: B128,
     zp: B128,
     k: usize,
-    xs: Vec<B128>,
 }
 
 impl RoundProver for LayerProver {
@@ -256,34 +259,46 @@ impl RoundProver for LayerProver {
             return vec![main + mask * self.r_lo, main + mask * self.r_hi];
         }
         let last = self.k == self.m - 1;
-        let k_term = if self.has_w {
-            self.z_r * self.r_hi
+        // Per pair i the summand is E(X) A(X) B(X) with E linear and, on the last cube round,
+        // A(X) = a_0 + (da + z s_0) X + z s_0 X^2 for z = Z(r) (X (1 + X) = X + X^2); one pass
+        // accumulates the six coefficients instead of six passes evaluating at the points.
+        let (zs0, zs1) = if last {
+            (self.zp * self.s0, self.zp * self.s1)
         } else {
-            B128::ZERO
+            (B128::ZERO, B128::ZERO)
         };
-        let ys: Vec<B128> = self
-            .xs
-            .iter()
-            .map(|&x| {
-                let lerp = |t: &[B128], i: usize| t[2 * i] + x * (t[2 * i] + t[2 * i + 1]);
-                let zx = if last {
-                    self.zp * x * (B128::ONE + x)
-                } else {
-                    B128::ZERO
-                };
-                let main: B128 = (0..self.e.len() / 2)
-                    .into_par_iter()
-                    .with_min_len(1 << 12)
-                    .map(|i| {
-                        lerp(&self.e, i)
-                            * (lerp(&self.a, i) + zx * self.s0)
-                            * (lerp(&self.b, i) + zx * self.s1)
-                    })
-                    .sum();
-                main + k_term * self.eq0 * (B128::ONE + x)
-            })
-            .collect();
-        sumcheck::interpolate(&self.xs, &ys)
+        let (e, a, b) = (&self.e, &self.a, &self.b);
+        let zero = [B128::ZERO; 6];
+        let mut coeffs = (0..e.len() / 2)
+            .into_par_iter()
+            .with_min_len(1 << 12)
+            .fold(
+                || zero,
+                |mut acc, i| {
+                    let (e0, e1) = (e[2 * i], e[2 * i] + e[2 * i + 1]);
+                    let (a0, a1) = (a[2 * i], a[2 * i] + a[2 * i + 1] + zs0);
+                    let (b0, b1) = (b[2 * i], b[2 * i] + b[2 * i + 1] + zs1);
+                    let p0 = e0 * a0;
+                    let p1 = e0 * a1 + e1 * a0;
+                    let p2 = e0 * zs0 + e1 * a1;
+                    let p3 = e1 * zs0;
+                    acc[0] += p0 * b0;
+                    acc[1] += p0 * b1 + p1 * b0;
+                    acc[2] += p0 * zs1 + p1 * b1 + p2 * b0;
+                    acc[3] += p1 * zs1 + p2 * b1 + p3 * b0;
+                    acc[4] += p2 * zs1 + p3 * b1;
+                    acc[5] += p3 * zs1;
+                    acc
+                },
+            )
+            .reduce(|| zero, |x, y| std::array::from_fn(|k| x[k] + y[k]));
+        if self.has_w {
+            // the mask part that depends on X: eq_0 Z_j(r) r_hi (1 + X)
+            let k = self.z_r * self.r_hi * self.eq0;
+            coeffs[0] += k;
+            coeffs[1] += k;
+        }
+        coeffs.to_vec()
     }
 
     fn bind(&mut self, r: B128) {
@@ -432,7 +447,9 @@ fn prove_gkr_on<C: IPProverChannel<B128>>(
     let end = prove_tree(channel, oracle, cells, &layers(&leaves));
     debug_assert_eq!(end.point.len(), shape.n + 1);
     let mut claims = end.claims;
-    claims.push(leaf_claim(shape, cells, gamma, alpha, &end.point, end.cw, end.h_cw));
+    claims.push(leaf_claim(
+        shape, cells, gamma, alpha, &end.point, end.cw, end.h_cw,
+    ));
     claims
 }
 
@@ -486,7 +503,6 @@ pub(crate) fn prove_tree<C: IPProverChannel<B128>>(
             eq0: B128::ONE,
             zp: B128::ONE,
             k: 0,
-            xs: sumcheck::eval_points(LAYER_DEGREE),
         };
         let nv = layer_vars(j);
         let cells_g: Vec<B128> = (0..Mask::n_cells(nv, LAYER_DEGREE))
@@ -537,7 +553,9 @@ pub fn verify_gkr<C: IPVerifierChannel<B128, Elem = B128>>(
 ) -> Result<Vec<Claim>> {
     let end = verify_tree(channel, cells, shape.n, false, B128::ONE)?;
     let mut claims = end.claims;
-    claims.push(leaf_claim(shape, cells, gamma, alpha, &end.point, end.cw, end.h_cw));
+    claims.push(leaf_claim(
+        shape, cells, gamma, alpha, &end.point, end.cw, end.h_cw,
+    ));
     Ok(claims)
 }
 
@@ -552,7 +570,10 @@ pub(crate) fn verify_tree<C: IPVerifierChannel<B128, Elem = B128>>(
 ) -> Result<TreeEnd> {
     let err = |what: &'static str| move |e: binius_ip::channel::Error| anyhow!("gkr {what}: {e}");
     let roots = channel.recv_many(2).map_err(err("roots"))?;
-    ensure!(roots[0] == roots[1] * side1_factor, "multisets differ: unequal roots");
+    ensure!(
+        roots[0] == roots[1] * side1_factor,
+        "multisets differ: unequal roots"
+    );
     ensure!(roots[0] != B128::ZERO, "zero root");
     let r0 = channel.sample();
     let mut claim = roots[0] + r0 * (roots[0] + roots[1]);

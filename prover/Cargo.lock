@@ -496,6 +496,7 @@ dependencies = [
  "binius-core",
  "binius-field",
  "binius-hash",
+ "binius-hash-prover",
  "binius-iop",
  "binius-iop-prover",
  "binius-ip",

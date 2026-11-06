@@ -16,6 +16,7 @@ binius-core = { path = "../../build/upstream-binius64-ca91c46/crates/core" }
 binius-compute = { path = "../../build/upstream-binius64-ca91c46/crates/compute" }
 binius-field = { path = "../../build/upstream-binius64-ca91c46/crates/field" }
 binius-hash = { path = "../../build/upstream-binius64-ca91c46/crates/hash" }
+binius-hash-prover = { path = "../../build/upstream-binius64-ca91c46/crates/hash-prover" }
 binius-iop = { path = "../../build/upstream-binius64-ca91c46/crates/iop" }
 binius-iop-prover = { path = "../../build/upstream-binius64-ca91c46/crates/iop-prover" }
 binius-ip = { path = "../../build/upstream-binius64-ca91c46/crates/ip" }

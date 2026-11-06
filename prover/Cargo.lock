@@ -508,6 +508,7 @@ dependencies = [
  "binius-verifier",
  "rand",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

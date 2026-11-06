@@ -17,7 +17,7 @@
 //! mask, with one run of terms per domain.
 
 use anyhow::{ensure, Context, Result};
-use binius_field::{Field, arithmetic_traits::Square};
+use binius_field::{arithmetic_traits::Square, Field};
 use binius_utils::rayon::prelude::*;
 use serde_json::Value;
 
@@ -72,7 +72,8 @@ fn log_rows(d: &Domain) -> usize {
 
 impl Block {
     fn log_rows(&self, domains: &[Domain], sets: &[(usize, Vec<Form>)]) -> usize {
-        self.rows_log.unwrap_or_else(|| log_rows(&domains[sets[self.set].0]))
+        self.rows_log
+            .unwrap_or_else(|| log_rows(&domains[sets[self.set].0]))
     }
 }
 
@@ -146,7 +147,9 @@ impl Lookup {
         Cells::count(self.placement(domains).n + 1)
     }
 
-    pub fn bytes(&self) -> Vec<u8> {
+    /// The structure: name, coordinate forms, blocks (set, twist, gate) and the number of public
+    /// runs. Part of the relation description.
+    pub fn description_bytes(&self) -> Vec<u8> {
         let mut b = Vec::new();
         let n = |b: &mut Vec<u8>, x: usize| b.extend_from_slice(&(x as u64).to_le_bytes());
         let form = |b: &mut Vec<u8>, f: &Form| {
@@ -170,7 +173,6 @@ impl Lookup {
             for blk in side {
                 n(&mut b, blk.set);
                 n(&mut b, blk.twist as usize);
-                n(&mut b, blk.rows_log.map_or(0, |a| a + 1));
                 match &blk.gate {
                     None => b.push(0),
                     Some(f) => {
@@ -181,8 +183,25 @@ impl Lookup {
             }
         }
         n(&mut b, self.public.len());
+        b
+    }
+
+    /// The instance data: each block's row count and the public runs. Part of the statement.
+    pub fn instance_bytes(&self) -> Vec<u8> {
+        let mut b = Vec::new();
+        for blk in self.sides.iter().flatten() {
+            b.extend_from_slice(&(blk.rows_log.map_or(0, |a| a as u64 + 1)).to_le_bytes());
+        }
         for r in &self.public {
-            for x in [r.start, r.count, r.addr.0 as u64, r.addr.1 as u64, r.ts.0 as u64, r.ts.1 as u64, r.ts.2] {
+            for x in [
+                r.start,
+                r.count,
+                r.addr.0 as u64,
+                r.addr.1 as u64,
+                r.ts.0 as u64,
+                r.ts.1 as u64,
+                r.ts.2,
+            ] {
                 b.extend_from_slice(&x.to_le_bytes());
             }
             b.extend(r.value.iter().map(|&v| u8::from(v)));

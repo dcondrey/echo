@@ -16,7 +16,7 @@
 
 use std::ops::Range;
 
-use binius_field::{BinaryField1b, ExtensionField, arithmetic_traits::InvertOrZero};
+use binius_field::{arithmetic_traits::InvertOrZero, BinaryField1b, ExtensionField};
 use binius_iop::channel::IOPVerifierChannel;
 use binius_iop_prover::channel::IOPProverChannel;
 
@@ -30,560 +30,802 @@ const DOMAIN_BATCH: &[u8] = b"ECHO-wave61-native-batch";
 /// An aligned block of elements `[index * 2^log_len, (index + 1) * 2^log_len)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClaimSpec {
-	pub log_len: usize,
-	pub index: usize,
+    pub log_len: usize,
+    pub index: usize,
 }
 
 impl ClaimSpec {
-	pub const fn range(&self) -> Range<usize> {
-		self.index << self.log_len..(self.index + 1) << self.log_len
-	}
+    pub const fn range(&self) -> Range<usize> {
+        self.index << self.log_len..(self.index + 1) << self.log_len
+    }
 
-	/// The single element `cell`.
-	pub const fn cell(cell: usize) -> Self {
-		Self { log_len: 0, index: cell }
-	}
+    /// The single element `cell`.
+    pub const fn cell(cell: usize) -> Self {
+        Self {
+            log_len: 0,
+            index: cell,
+        }
+    }
 }
 
 /// The bit part `a(x_bits)` of a term, over the 128 bit positions of an element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BitPart {
-	/// `eq(point, x_bits)`, a bit-level evaluation.
-	Eq(Vec<B128>),
-	/// `scale * basis(x_bits)`: `scale` times the element itself, `e = sum_b bit_b(e) basis(b)`.
-	Basis(B128),
-	/// Any weights.
-	Table(Vec<B128>),
+    /// `eq(point, x_bits)`, a bit-level evaluation.
+    Eq(Vec<B128>),
+    /// `scale * basis(x_bits)`: `scale` times the element itself, `e = sum_b bit_b(e) basis(b)`.
+    Basis(B128),
+    /// Any weights.
+    Table(Vec<B128>),
 }
 
 impl BitPart {
-	fn table(&self) -> Vec<B128> {
-		match self {
-			Self::Eq(p) => eq_scalars(p),
-			Self::Basis(s) => basis_table().iter().map(|&b| *s * b).collect(),
-			Self::Table(t) => t.clone(),
-		}
-	}
+    fn table(&self) -> Vec<B128> {
+        match self {
+            Self::Eq(p) => eq_scalars(p),
+            Self::Basis(s) => basis_table().iter().map(|&b| *s * b).collect(),
+            Self::Table(t) => t.clone(),
+        }
+    }
 
-	/// The multilinear extension at `r_bits`, given `eq_bits = eq(r_bits, ·)` and
-	/// `xi = sum_b basis(b) eq(r_bits, b)`.
-	fn evaluate(&self, r_bits: &[B128], eq_bits: &[B128], xi: B128) -> B128 {
-		match self {
-			Self::Eq(p) => eq(p, r_bits),
-			Self::Basis(s) => *s * xi,
-			Self::Table(t) => t.iter().zip(eq_bits).map(|(&a, &e)| a * e).sum(),
-		}
-	}
+    /// The multilinear extension at `r_bits`, given `eq_bits = eq(r_bits, ·)` and
+    /// `xi = sum_b basis(b) eq(r_bits, b)`.
+    fn evaluate(&self, r_bits: &[B128], eq_bits: &[B128], xi: B128) -> B128 {
+        match self {
+            Self::Eq(p) => eq(p, r_bits),
+            Self::Basis(s) => *s * xi,
+            Self::Table(t) => t.iter().zip(eq_bits).map(|(&a, &e)| a * e).sum(),
+        }
+    }
 }
 
 /// `basis(b)` of GF(2^128) over GF(2), in the bit order of the packing.
 pub fn basis_table() -> [B128; 128] {
-	std::array::from_fn(<B128 as ExtensionField<BinaryField1b>>::basis)
+    std::array::from_fn(<B128 as ExtensionField<BinaryField1b>>::basis)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Term {
-	pub block: ClaimSpec,
-	pub bit: BitPart,
-	/// `block.log_len` coordinates, low first.
-	pub elem_point: Vec<B128>,
-	/// One coefficient per consecutive block from `block`: the term is
-	/// `sum_c coeffs[c] * a(x_bits) * eq(elem_point, x_elem - (block.index + c) * 2^log_len)`.
-	pub coeffs: Vec<B128>,
+    pub block: ClaimSpec,
+    pub bit: BitPart,
+    /// `block.log_len` coordinates, low first.
+    pub elem_point: Vec<B128>,
+    /// One coefficient per consecutive block from `block`: the term is
+    /// `sum_c coeffs[c] * a(x_bits) * eq(elem_point, x_elem - (block.index + c) * 2^log_len)`.
+    pub coeffs: Vec<B128>,
 }
 
 impl Term {
-	pub fn cell(cell: usize, scale: B128) -> Self {
-		Self { block: ClaimSpec::cell(cell), bit: BitPart::Basis(scale), elem_point: Vec::new(), coeffs: vec![B128::ONE] }
-	}
+    pub fn cell(cell: usize, scale: B128) -> Self {
+        Self {
+            block: ClaimSpec::cell(cell),
+            bit: BitPart::Basis(scale),
+            elem_point: Vec::new(),
+            coeffs: vec![B128::ONE],
+        }
+    }
 
-	/// A term on the single block `block`.
-	pub fn single(block: ClaimSpec, bit: BitPart, elem_point: Vec<B128>) -> Self {
-		Self { block, bit, elem_point, coeffs: vec![B128::ONE] }
-	}
+    /// A term on the single block `block`.
+    pub fn single(block: ClaimSpec, bit: BitPart, elem_point: Vec<B128>) -> Self {
+        Self {
+            block,
+            bit,
+            elem_point,
+            coeffs: vec![B128::ONE],
+        }
+    }
 
-	/// The blocks with nonzero coefficients.
-	pub fn blocks(&self) -> impl Iterator<Item = (ClaimSpec, B128)> + '_ {
-		self.coeffs
-			.iter()
-			.enumerate()
-			.filter(|(_, k)| **k != B128::ZERO)
-			.map(|(c, &k)| (ClaimSpec { log_len: self.block.log_len, index: self.block.index + c }, k))
-	}
+    /// The blocks with nonzero coefficients.
+    pub fn blocks(&self) -> impl Iterator<Item = (ClaimSpec, B128)> + '_ {
+        self.coeffs
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| **k != B128::ZERO)
+            .map(|(c, &k)| {
+                (
+                    ClaimSpec {
+                        log_len: self.block.log_len,
+                        index: self.block.index + c,
+                    },
+                    k,
+                )
+            })
+    }
 
-	/// The elements spanned by all of the term's blocks.
-	pub fn span(&self) -> Range<usize> {
-		self.block.range().start..(self.block.index + self.coeffs.len()) << self.block.log_len
-	}
+    /// The elements spanned by all of the term's blocks.
+    pub fn span(&self) -> Range<usize> {
+        self.block.range().start..(self.block.index + self.coeffs.len()) << self.block.log_len
+    }
 
-	/// `sum_x T_bits(x) * term(x)`, by definition.
-	pub fn evaluate(&self, oracle: &FieldBuffer<P>) -> B128 {
-		let a = self.bit.table();
-		let eqs = eq_scalars(&self.elem_point);
-		self.blocks()
-			.map(|(block, k)| {
-				k * block
-					.range()
-					.zip(&eqs)
-					.map(|(i, e)| {
-						let bits = u128::from(oracle.get(i));
-						*e * (0..128).filter(|b| bits >> b & 1 == 1).map(|b| a[b]).sum::<B128>()
-					})
-					.sum::<B128>()
-			})
-			.sum()
-	}
+    /// `sum_x T_bits(x) * term(x)`, by definition.
+    pub fn evaluate(&self, oracle: &FieldBuffer<P>) -> B128 {
+        let a = self.bit.table();
+        let eqs = eq_scalars(&self.elem_point);
+        self.blocks()
+            .map(|(block, k)| {
+                k * block
+                    .range()
+                    .zip(&eqs)
+                    .map(|(i, e)| {
+                        let bits = u128::from(oracle.get(i));
+                        *e * (0..128)
+                            .filter(|b| bits >> b & 1 == 1)
+                            .map(|b| a[b])
+                            .sum::<B128>()
+                    })
+                    .sum::<B128>()
+            })
+            .sum()
+    }
 }
 
 /// `sum_terms <T_bits, term> = value`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
-	pub terms: Vec<Term>,
-	pub value: B128,
+    pub terms: Vec<Term>,
+    pub value: B128,
 }
 
 impl Claim {
-	pub fn holds_on(&self, oracle: &FieldBuffer<P>) -> bool {
-		self.terms.iter().map(|t| t.evaluate(oracle)).sum::<B128>() == self.value
-	}
+    pub fn holds_on(&self, oracle: &FieldBuffer<P>) -> bool {
+        self.terms.iter().map(|t| t.evaluate(oracle)).sum::<B128>() == self.value
+    }
 }
 
 /// Every term is well formed and its block lies below the batching mask.
 pub fn check_terms(layout: &Layout, claims: &[Claim]) -> Result<()> {
-	ensure!(!claims.is_empty(), "no claims to batch");
-	for term in claims.iter().flat_map(|c| &c.terms) {
-		let b = term.block;
-		ensure!(b.log_len <= layout.log_elems, "claim block 2^{} too large", b.log_len);
-		ensure!(term.elem_point.len() == b.log_len, "element point does not match its block");
-		ensure!(!term.coeffs.is_empty(), "term without blocks");
-		let extra = layout.extra_offset()..layout.extra_offset() + layout.extra_cells;
-		let r = term.span();
-		ensure!(
-			r.end <= layout.mask_offset() || (extra.start <= r.start && r.end <= extra.end),
-			"claim block {r:?} reaches the batching mask or pad"
-		);
-		match &term.bit {
-			BitPart::Eq(p) => ensure!(p.len() == LOG_PACKING, "bit point length"),
-			BitPart::Table(t) => ensure!(t.len() == 128, "bit table length"),
-			BitPart::Basis(_) => {}
-		}
-	}
-	Ok(())
+    ensure!(!claims.is_empty(), "no claims to batch");
+    for term in claims.iter().flat_map(|c| &c.terms) {
+        let b = term.block;
+        ensure!(
+            b.log_len <= layout.log_elems,
+            "claim block 2^{} too large",
+            b.log_len
+        );
+        ensure!(
+            term.elem_point.len() == b.log_len,
+            "element point does not match its block"
+        );
+        ensure!(!term.coeffs.is_empty(), "term without blocks");
+        let extra = layout.extra_offset()..layout.extra_offset() + layout.extra_cells;
+        let r = term.span();
+        ensure!(
+            r.end <= layout.mask_offset() || (extra.start <= r.start && r.end <= extra.end),
+            "claim block {r:?} reaches the batching mask or pad"
+        );
+        match &term.bit {
+            BitPart::Eq(p) => ensure!(p.len() == LOG_PACKING, "bit point length"),
+            BitPart::Table(t) => ensure!(t.len() == 128, "bit table length"),
+            BitPart::Basis(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// The batching mask over `n_bit_vars` variables, in the first cells of the mask block.
 pub fn batch_mask(layout: &Layout, oracle: &FieldBuffer<P>) -> Mask {
-	let n = Mask::n_cells(layout.n_bit_vars(), MASK_DEGREE);
-	let cells: Vec<B128> = (0..n).map(|j| oracle.get(layout.mask_offset() + j)).collect();
-	Mask::from_cells(&cells, layout.n_bit_vars(), MASK_DEGREE)
+    let n = Mask::n_cells(layout.n_bit_vars(), MASK_DEGREE);
+    let cells: Vec<B128> = (0..n)
+        .map(|j| oracle.get(layout.mask_offset() + j))
+        .collect();
+    Mask::from_cells(&cells, layout.n_bit_vars(), MASK_DEGREE)
 }
 
 /// `eq(a, b) = prod_j (a_j b_j + (1 - a_j)(1 - b_j))`.
 pub fn eq(a: &[B128], b: &[B128]) -> B128 {
-	a.iter().zip(b).map(|(&x, &y)| x * y + (B128::ONE - x) * (B128::ONE - y)).product()
+    a.iter()
+        .zip(b)
+        .map(|(&x, &y)| x * y + (B128::ONE - x) * (B128::ONE - y))
+        .product()
+}
+
+/// `eq(point, bits(index))` for many indices: two half-tables, so each index costs one product
+/// after `2 * 2^(len / 2)` products of setup.
+pub struct EqIndex {
+    lo: Vec<B128>,
+    hi: Vec<B128>,
+    half: usize,
+}
+
+impl EqIndex {
+    pub fn new(point: &[B128]) -> Self {
+        let half = point.len() / 2;
+        Self {
+            lo: eq_scalars(&point[..half]),
+            hi: eq_scalars(&point[half..]),
+            half,
+        }
+    }
+
+    pub fn at(&self, index: usize) -> B128 {
+        self.lo[index & ((1 << self.half) - 1)] * self.hi[index >> self.half]
+    }
 }
 
 /// `eq(point, bits(index))`, bit `j` of `index` against `point[j]`.
 pub fn eq_index(point: &[B128], index: usize) -> B128 {
-	point
-		.iter()
-		.enumerate()
-		.map(|(j, &r)| if index >> j & 1 == 1 { r } else { B128::ONE - r })
-		.product()
+    point
+        .iter()
+        .enumerate()
+        .map(|(j, &r)| {
+            if index >> j & 1 == 1 {
+                r
+            } else {
+                B128::ONE - r
+            }
+        })
+        .product()
 }
 
 /// `s[b] = sum_r eq(elem_point, r) * bit_b(block_r)` for each of the 128 bit positions.
 fn row_fold(block: &FieldBuffer<P>, elem_point: &[B128]) -> Vec<B128> {
-	let (lo, hi) = elem_point.split_at(elem_point.len().min(LOG_PACKING));
-	ring_switch::fold_1b_rows_for_b128_split(
-		block,
-		&FieldBuffer::from_values(&eq_scalars(lo)),
-		&FieldBuffer::from_values(&eq_scalars(hi)),
-	)
-	.iter_scalars()
-	.collect()
+    let (lo, hi) = elem_point.split_at(elem_point.len().min(LOG_PACKING));
+    ring_switch::fold_1b_rows_for_b128_split(
+        block,
+        &FieldBuffer::from_values(&eq_scalars(lo)),
+        &FieldBuffer::from_values(&eq_scalars(hi)),
+    )
+    .iter_scalars()
+    .collect()
 }
 
 /// `T'(r) = sum_b eq(r_bits, b) * bit_b(T_r)` for every element, by 16 byte-indexed tables.
 fn fold_bits(oracle: &FieldBuffer<P>, r_bits: &[B128]) -> Vec<B128> {
-	let weights = eq_scalars(r_bits);
-	let tables: Vec<[B128; 256]> = (0..16)
-		.map(|j| {
-			let mut t = [B128::ZERO; 256];
-			for v in 1..256usize {
-				let low = v & v.wrapping_neg();
-				t[v] = t[v ^ low] + weights[8 * j + low.trailing_zeros() as usize];
-			}
-			t
-		})
-		.collect();
-	oracle
-		.iter_scalars()
-		.map(|e| {
-			let u = u128::from(e);
-			tables.iter().enumerate().map(|(j, t)| t[(u >> (8 * j)) as usize & 0xff]).sum()
-		})
-		.collect()
+    let weights = eq_scalars(r_bits);
+    let tables: Vec<[B128; 256]> = (0..16)
+        .map(|j| {
+            let mut t = [B128::ZERO; 256];
+            for v in 1..256usize {
+                let low = v & v.wrapping_neg();
+                t[v] = t[v ^ low] + weights[8 * j + low.trailing_zeros() as usize];
+            }
+            t
+        })
+        .collect();
+    oracle
+        .iter_scalars()
+        .map(|e| {
+            let u = u128::from(e);
+            tables
+                .iter()
+                .enumerate()
+                .map(|(j, t)| t[(u >> (8 * j)) as usize & 0xff])
+                .sum()
+        })
+        .collect()
 }
 
 pub(crate) fn block_buffer(oracle: &FieldBuffer<P>, spec: &ClaimSpec) -> FieldBuffer<P> {
-	let values = spec.range().map(|i| oracle.get(i)).collect::<Vec<_>>();
-	FieldBuffer::from_values(&values)
+    let values = spec.range().map(|i| oracle.get(i)).collect::<Vec<_>>();
+    FieldBuffer::from_values(&values)
 }
 
 /// `[c0, c1, c2]` of `sum_pairs (a0 + X(a0 + a1)) * (b0 + X(b0 + b1))`, binding the lowest variable.
 fn product_round(a: &[B128], b: &[B128]) -> [B128; 3] {
-	let (mut c0, mut c2, mut p1) = (B128::ZERO, B128::ZERO, B128::ZERO);
-	for (pa, pb) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
-		c0 += pa[0] * pb[0];
-		p1 += pa[1] * pb[1];
-		c2 += (pa[0] + pa[1]) * (pb[0] + pb[1]);
-	}
-	[c0, c0 + c2 + p1, c2]
+    let (mut c0, mut c2, mut p1) = (B128::ZERO, B128::ZERO, B128::ZERO);
+    for (pa, pb) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+        c0 += pa[0] * pb[0];
+        p1 += pa[1] * pb[1];
+        c2 += (pa[0] + pa[1]) * (pb[0] + pb[1]);
+    }
+    [c0, c0 + c2 + p1, c2]
 }
 
 fn fold_low(t: &mut Vec<B128>, r: B128) {
-	*t = t.chunks_exact(2).map(|p| p[0] + r * (p[0] + p[1])).collect();
+    *t = t
+        .chunks_exact(2)
+        .map(|p| p[0] + r * (p[0] + p[1]))
+        .collect();
 }
 
 /// The summand's tables, by phase.
 enum Tables {
-	/// Bit rounds: per term, `weight * a` and the row fold `s`.
-	Bits { pairs: Vec<(Vec<B128>, Vec<B128>)>, bound: Vec<B128> },
-	/// Element rounds: `T'` and the element part of `W`.
-	Elems { t: Vec<B128>, w: Vec<B128> },
-	/// Test reference: `T_bits` and `W` over the whole bit cube.
-	#[cfg(test)]
-	Cube { t: Vec<B128>, w: Vec<B128> },
+    /// Bit rounds: per term, `weight * a` and the row fold `s`.
+    Bits {
+        pairs: Vec<(Vec<B128>, Vec<B128>)>,
+        bound: Vec<B128>,
+    },
+    /// Element rounds: `T'` and the element part of `W`.
+    Elems { t: Vec<B128>, w: Vec<B128> },
+    /// Test reference: `T_bits` and `W` over the whole bit cube.
+    #[cfg(test)]
+    Cube { t: Vec<B128>, w: Vec<B128> },
 }
 
 /// Which batch prover runs: the split one, or the whole-cube test reference.
 #[derive(Clone, Copy)]
 enum Kind {
-	Split,
-	#[cfg(test)]
-	Cube,
+    Split,
+    #[cfg(test)]
+    Cube,
 }
 
 struct BatchProver<'a> {
-	layout: &'a Layout,
-	oracle: &'a FieldBuffer<P>,
-	/// Each term with its claim's `mu^i`.
-	terms: Vec<(&'a Term, B128)>,
-	tables: Tables,
+    layout: &'a Layout,
+    oracle: &'a FieldBuffer<P>,
+    /// Each term with its claim's `mu^i`.
+    terms: Vec<(&'a Term, B128)>,
+    tables: Tables,
 }
 
 impl<'a> BatchProver<'a> {
-	fn new(layout: &'a Layout, oracle: &'a FieldBuffer<P>, terms: Vec<(&'a Term, B128)>) -> Self {
-		let pairs = terms
-			.iter()
-			.map(|(t, w)| {
-				let a = t.bit.table().into_iter().map(|e| e * *w).collect();
-				let mut s = vec![B128::ZERO; 128];
-				for (block, k) in t.blocks() {
-					for (x, y) in s.iter_mut().zip(row_fold(&block_buffer(oracle, &block), &t.elem_point)) {
-						*x += k * y;
-					}
-				}
-				(a, s)
-			})
-			.collect();
-		Self { layout, oracle, terms, tables: Tables::Bits { pairs, bound: Vec::new() } }
-	}
+    fn new(layout: &'a Layout, oracle: &'a FieldBuffer<P>, terms: Vec<(&'a Term, B128)>) -> Self {
+        let pairs = terms
+            .iter()
+            .map(|(t, w)| {
+                let a = t.bit.table().into_iter().map(|e| e * *w).collect();
+                let mut s = vec![B128::ZERO; 128];
+                for (block, k) in t.blocks() {
+                    for (x, y) in s
+                        .iter_mut()
+                        .zip(row_fold(&block_buffer(oracle, &block), &t.elem_point))
+                    {
+                        *x += k * y;
+                    }
+                }
+                (a, s)
+            })
+            .collect();
+        Self {
+            layout,
+            oracle,
+            terms,
+            tables: Tables::Bits {
+                pairs,
+                bound: Vec::new(),
+            },
+        }
+    }
 
-	#[cfg(test)]
-	fn cube(layout: &'a Layout, oracle: &'a FieldBuffer<P>, terms: Vec<(&'a Term, B128)>) -> Self {
-		let n = layout.n_bit_vars();
-		let t = (0..1usize << n)
-			.map(|x| if u128::from(oracle.get(x >> LOG_PACKING)) >> (x & 127) & 1 == 1 { B128::ONE } else { B128::ZERO })
-			.collect();
-		let mut w = vec![B128::ZERO; 1 << n];
-		for (term, weight) in &terms {
-			let a = term.bit.table();
-			let eqs = eq_scalars(&term.elem_point);
-			for (block, k) in term.blocks() {
-				for (r, e) in block.range().zip(&eqs) {
-					for (b, &ab) in a.iter().enumerate() {
-						w[r << LOG_PACKING | b] += *weight * k * ab * *e;
-					}
-				}
-			}
-		}
-		Self { layout, oracle, terms, tables: Tables::Cube { t, w } }
-	}
+    #[cfg(test)]
+    fn cube(layout: &'a Layout, oracle: &'a FieldBuffer<P>, terms: Vec<(&'a Term, B128)>) -> Self {
+        let n = layout.n_bit_vars();
+        let t = (0..1usize << n)
+            .map(|x| {
+                if u128::from(oracle.get(x >> LOG_PACKING)) >> (x & 127) & 1 == 1 {
+                    B128::ONE
+                } else {
+                    B128::ZERO
+                }
+            })
+            .collect();
+        let mut w = vec![B128::ZERO; 1 << n];
+        for (term, weight) in &terms {
+            let a = term.bit.table();
+            let eqs = eq_scalars(&term.elem_point);
+            for (block, k) in term.blocks() {
+                for (r, e) in block.range().zip(&eqs) {
+                    for (b, &ab) in a.iter().enumerate() {
+                        w[r << LOG_PACKING | b] += *weight * k * ab * *e;
+                    }
+                }
+            }
+        }
+        Self {
+            layout,
+            oracle,
+            terms,
+            tables: Tables::Cube { t, w },
+        }
+    }
 }
 
 impl RoundProver for BatchProver<'_> {
-	fn round(&mut self) -> Vec<B128> {
-		let add = |a: [B128; 3], b: [B128; 3]| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-		match &self.tables {
-			Tables::Bits { pairs, .. } => {
-				pairs.iter().map(|(a, s)| product_round(a, s)).fold([B128::ZERO; 3], add).to_vec()
-			}
-			Tables::Elems { t, w } => product_round(t, w).to_vec(),
-			#[cfg(test)]
-			Tables::Cube { t, w } => product_round(t, w).to_vec(),
-		}
-	}
+    fn round(&mut self) -> Vec<B128> {
+        let add = |a: [B128; 3], b: [B128; 3]| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+        match &self.tables {
+            Tables::Bits { pairs, .. } => pairs
+                .iter()
+                .map(|(a, s)| product_round(a, s))
+                .fold([B128::ZERO; 3], add)
+                .to_vec(),
+            Tables::Elems { t, w } => product_round(t, w).to_vec(),
+            #[cfg(test)]
+            Tables::Cube { t, w } => product_round(t, w).to_vec(),
+        }
+    }
 
-	fn bind(&mut self, r: B128) {
-		match &mut self.tables {
-			Tables::Bits { pairs, bound } => {
-				for (a, s) in pairs.iter_mut() {
-					fold_low(a, r);
-					fold_low(s, r);
-				}
-				bound.push(r);
-				if bound.len() == LOG_PACKING {
-					let mut w = vec![B128::ZERO; 1 << self.layout.log_elems];
-					for ((term, _), (a, _)) in self.terms.iter().zip(pairs.iter()) {
-						let eqs = eq_scalars(&term.elem_point);
-						for (block, k) in term.blocks() {
-							let ak = a[0] * k;
-							for (i, e) in block.range().zip(&eqs) {
-								w[i] += ak * *e;
-							}
-						}
-					}
-					self.tables = Tables::Elems { t: fold_bits(self.oracle, bound), w };
-				}
-			}
-			Tables::Elems { t, w } => {
-				fold_low(t, r);
-				fold_low(w, r);
-			}
-			#[cfg(test)]
-			Tables::Cube { t, w } => {
-				fold_low(t, r);
-				fold_low(w, r);
-			}
-		}
-	}
+    fn bind(&mut self, r: B128) {
+        match &mut self.tables {
+            Tables::Bits { pairs, bound } => {
+                for (a, s) in pairs.iter_mut() {
+                    fold_low(a, r);
+                    fold_low(s, r);
+                }
+                bound.push(r);
+                if bound.len() == LOG_PACKING {
+                    let mut w = vec![B128::ZERO; 1 << self.layout.log_elems];
+                    for ((term, _), (a, _)) in self.terms.iter().zip(pairs.iter()) {
+                        let eqs = eq_scalars(&term.elem_point);
+                        for (block, k) in term.blocks() {
+                            let ak = a[0] * k;
+                            for (i, e) in block.range().zip(&eqs) {
+                                w[i] += ak * *e;
+                            }
+                        }
+                    }
+                    self.tables = Tables::Elems {
+                        t: fold_bits(self.oracle, bound),
+                        w,
+                    };
+                }
+            }
+            Tables::Elems { t, w } => {
+                fold_low(t, r);
+                fold_low(w, r);
+            }
+            #[cfg(test)]
+            Tables::Cube { t, w } => {
+                fold_low(t, r);
+                fold_low(w, r);
+            }
+        }
+    }
 }
 
 fn weighted_terms(claims: &[Claim], mu: B128) -> (Vec<(&Term, B128)>, B128) {
-	let mut weight = B128::ONE;
-	let mut batched = B128::ZERO;
-	let mut terms = Vec::new();
-	for c in claims {
-		terms.extend(c.terms.iter().map(|t| (t, weight)));
-		batched += weight * c.value;
-		weight *= mu;
-	}
-	(terms, batched)
+    let mut weight = B128::ONE;
+    let mut batched = B128::ZERO;
+    let mut terms = Vec::new();
+    for c in claims {
+        terms.extend(c.terms.iter().map(|t| (t, weight)));
+        batched += weight * c.value;
+        weight *= mu;
+    }
+    (terms, batched)
 }
 
 /// The mask relation's transparent: the weights of `g(point)` on the batching mask, zero elsewhere.
+#[cfg(test)]
 pub(crate) fn mask_transparent(layout: &Layout, point: &[B128]) -> FieldBuffer<P> {
-	let mut values = vec![B128::ZERO; 1 << layout.log_elems];
-	for (j, w) in Mask::weights(point, MASK_DEGREE).into_iter().enumerate() {
-		values[layout.mask_offset() + j] = w;
-	}
-	FieldBuffer::from_values_in(&GlobalAllocator, &values)
+    let mut values = vec![B128::ZERO; 1 << layout.log_elems];
+    for (j, w) in Mask::weights(point, MASK_DEGREE).into_iter().enumerate() {
+        values[layout.mask_offset() + j] = w;
+    }
+    FieldBuffer::from_values_in(&GlobalAllocator, &values)
+}
+
+/// [`mask_transparent`] in commitment order, written sparsely (no full permutation pass).
+pub(crate) fn mask_transparent_committed(layout: &Layout, point: &[B128]) -> FieldBuffer<P> {
+    let mut values = vec![B128::ZERO; 1 << layout.log_elems];
+    for (j, w) in Mask::weights(point, MASK_DEGREE).into_iter().enumerate() {
+        values[commit_index(layout.log_elems, layout.mask_offset() + j)] = w;
+    }
+    FieldBuffer::from_values_in(&GlobalAllocator, &values)
 }
 
 /// Proves `claims` on the committed `T`: the batching sumcheck, one ring-switch, and the two
 /// relations queued on `handle`. The caller runs the BaseFold opening (`finish`).
 pub fn prove_claims<C: IOPProverChannel<P, GlobalAllocator>>(
-	channel: &mut C,
-	handle: C::Oracle,
-	layout: &Layout,
-	oracle: &FieldBuffer<P>,
-	claims: &[Claim],
+    channel: &mut C,
+    handle: C::Oracle,
+    layout: &Layout,
+    oracle: &FieldBuffer<P>,
+    claims: &[Claim],
 ) -> Result<Vec<B128>> {
-	prove_claims_with(channel, handle, layout, oracle, claims, Kind::Split)
+    prove_claims_with(channel, handle, layout, oracle, None, claims, Kind::Split, &mut Vec::new())
+}
+
+/// [`prove_claims`] with `committed`, the commitment-order `T` the caller already built for
+/// `send_oracle`, appending each step's wall seconds and the peak RSS (MiB) at its end.
+pub fn prove_claims_timed<C: IOPProverChannel<P, GlobalAllocator>>(
+    channel: &mut C,
+    handle: C::Oracle,
+    layout: &Layout,
+    oracle: &FieldBuffer<P>,
+    committed: &FieldBuffer<P>,
+    claims: &[Claim],
+    phases: &mut Vec<(String, f64, f64)>,
+) -> Result<Vec<B128>> {
+    prove_claims_with(channel, handle, layout, oracle, Some(committed), claims, Kind::Split, phases)
 }
 
 fn prove_claims_with<'a, C: IOPProverChannel<P, GlobalAllocator>>(
-	channel: &mut C,
-	handle: C::Oracle,
-	layout: &'a Layout,
-	oracle: &'a FieldBuffer<P>,
-	claims: &'a [Claim],
-	kind: Kind,
+    channel: &mut C,
+    handle: C::Oracle,
+    layout: &'a Layout,
+    oracle: &'a FieldBuffer<P>,
+    committed: Option<&FieldBuffer<P>>,
+    claims: &'a [Claim],
+    kind: Kind,
+    phases: &mut Vec<(String, f64, f64)>,
 ) -> Result<Vec<B128>> {
-	check_terms(layout, claims)?;
-	let mu = channel.sample();
-	let (terms, _) = weighted_terms(claims, mu);
-	let mut prover = match kind {
-		Kind::Split => BatchProver::new(layout, oracle, terms),
-		#[cfg(test)]
-		Kind::Cube => BatchProver::cube(layout, oracle, terms),
-	};
-	let mask = batch_mask(layout, oracle);
-	let bound = sumcheck::prove(channel, &mut prover, &mask, layout.n_bit_vars());
-	let committed = commit_order(oracle);
-	channel.send_one(bound.mask_at_point);
+    let mut clock = std::time::Instant::now();
+    let mut lap = |phases: &mut Vec<(String, f64, f64)>, name: &str| {
+        phases.push((
+            name.to_string(),
+            clock.elapsed().as_secs_f64(),
+            crate::rusage().1,
+        ));
+        clock = std::time::Instant::now();
+    };
+    check_terms(layout, claims)?;
+    let mu = channel.sample();
+    let (terms, _) = weighted_terms(claims, mu);
+    let mut prover = match kind {
+        Kind::Split => BatchProver::new(layout, oracle, terms),
+        #[cfg(test)]
+        Kind::Cube => BatchProver::cube(layout, oracle, terms),
+    };
+    let mask = batch_mask(layout, oracle);
+    lap(phases, "batch: tables");
+    let bound = sumcheck::prove(channel, &mut prover, &mask, layout.n_bit_vars());
+    drop(prover);
+    lap(phases, "batch: sumcheck");
+    let own;
+    let committed = match committed {
+        Some(c) => c,
+        None => {
+            own = commit_order(oracle);
+            &own
+        }
+    };
+    lap(phases, "batch: commit order");
+    channel.send_one(bound.mask_at_point);
 
-	let ring_switch::RingSwitchOutput { rs_eq_ind, sumcheck_claim } =
-		ring_switch::prove(&GlobalAllocator, committed.as_view(), &committed_point(&bound.point), channel);
-	channel.prove_oracle_relation(handle.clone(), rs_eq_ind, sumcheck_claim);
-	channel.prove_oracle_relation(handle, commit_order(&mask_transparent(layout, &bound.point)), bound.mask_at_point);
-	Ok(bound.point)
+    let ring_switch::RingSwitchOutput {
+        rs_eq_ind,
+        sumcheck_claim,
+    } = ring_switch::prove(
+        &GlobalAllocator,
+        committed.as_view(),
+        &committed_point(&bound.point),
+        channel,
+    );
+    lap(phases, "batch: ring switch");
+    channel.prove_oracle_relation(handle.clone(), rs_eq_ind, sumcheck_claim);
+    channel.prove_oracle_relation(
+        handle,
+        mask_transparent_committed(layout, &bound.point),
+        bound.mask_at_point,
+    );
+    lap(phases, "batch: relations");
+    Ok(bound.point)
 }
 
 /// Verifies [`prove_claims`]. Returns the batched point and `T_bits` there.
 pub fn verify_claims<C: IOPVerifierChannel<B128, Elem = B128>>(
-	channel: &mut C,
-	handle: C::Oracle,
-	layout: &Layout,
-	claims: &[Claim],
+    channel: &mut C,
+    handle: C::Oracle,
+    layout: &Layout,
+    claims: &[Claim],
 ) -> Result<(Vec<B128>, B128)> {
-	check_terms(layout, claims)?;
-	let mu = channel.sample();
-	let (terms, batched) = weighted_terms(claims, mu);
-	let (point, rho, cur) = sumcheck::verify(channel, layout.n_bit_vars(), MASK_DEGREE, batched)?;
-	let beta = channel.recv_one().map_err(|e| anyhow!("mask evaluation: {e}"))?;
+    verify_claims_timed(channel, handle, layout, claims, &mut Vec::new())
+}
 
-	let (bits, elems) = point.split_at(LOG_PACKING);
-	let eq_bits = eq_scalars(bits);
-	let xi: B128 = basis_table().iter().zip(&eq_bits).map(|(&b, &e)| b * e).sum();
-	let w_at_point: B128 = terms
-		.iter()
-		.map(|(t, weight)| {
-			let (lo, hi) = elems.split_at(t.block.log_len);
-			let blocks: B128 = t.blocks().map(|(b, k)| k * eq_index(hi, b.index)).sum();
-			*weight * t.bit.evaluate(bits, &eq_bits, xi) * eq(&t.elem_point, lo) * blocks
-		})
-		.sum();
-	ensure!(w_at_point != B128::ZERO, "batched transparent vanishes at the point");
-	let t_at_point = (cur - rho * beta) * w_at_point.invert_or_zero();
+/// [`verify_claims`], appending the seconds spent in each of its steps to `phases`.
+pub fn verify_claims_timed<C: IOPVerifierChannel<B128, Elem = B128>>(
+    channel: &mut C,
+    handle: C::Oracle,
+    layout: &Layout,
+    claims: &[Claim],
+    phases: &mut Vec<(String, f64)>,
+) -> Result<(Vec<B128>, B128)> {
+    let mut clock = std::time::Instant::now();
+    let mut lap = |phases: &mut Vec<(String, f64)>, name: &str| {
+        phases.push((name.to_string(), clock.elapsed().as_secs_f64()));
+        clock = std::time::Instant::now();
+    };
+    check_terms(layout, claims)?;
+    let mu = channel.sample();
+    let (terms, batched) = weighted_terms(claims, mu);
+    let (point, rho, cur) = sumcheck::verify(channel, layout.n_bit_vars(), MASK_DEGREE, batched)?;
+    lap(phases, "batch: sumcheck");
+    let beta = channel
+        .recv_one()
+        .map_err(|e| anyhow!("mask evaluation: {e}"))?;
 
-	let point_c = committed_point(&point);
-	let rs_verify::RingSwitchVerifyOutput { eq_r_double_prime, sumcheck_claim } =
-		rs_verify::verify(t_at_point, &point_c, channel).map_err(|e| anyhow!("ring switch: {e}"))?;
-	let point_high = point_c[LOG_PACKING..].to_vec();
-	channel
-		.verify_oracle_relation(
-			handle.clone(),
-			Box::new(move |x: &[B128]| rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())),
-			sumcheck_claim,
-		)
-		.map_err(|e| anyhow!("ring-switch relation: {e}"))?;
+    let (bits, elems) = point.split_at(LOG_PACKING);
+    let eq_bits = eq_scalars(bits);
+    let xi: B128 = basis_table()
+        .iter()
+        .zip(&eq_bits)
+        .map(|(&b, &e)| b * e)
+        .sum();
+    // the block indices of all terms with one block length share the eq tables of its high coordinates
+    let mut eq_high: Vec<Option<EqIndex>> = (0..=elems.len()).map(|_| None).collect();
+    let w_at_point: B128 = terms
+        .iter()
+        .map(|(t, weight)| {
+            let (lo, hi) = elems.split_at(t.block.log_len);
+            let at = eq_high[t.block.log_len].get_or_insert_with(|| EqIndex::new(hi));
+            let blocks: B128 = t.blocks().map(|(b, k)| k * at.at(b.index)).sum();
+            *weight * t.bit.evaluate(bits, &eq_bits, xi) * eq(&t.elem_point, lo) * blocks
+        })
+        .sum();
+    ensure!(
+        w_at_point != B128::ZERO,
+        "batched transparent vanishes at the point"
+    );
+    let t_at_point = (cur - rho * beta) * w_at_point.invert_or_zero();
+    lap(phases, "batch: terms");
 
-	let (log_block, block) = (layout.log_mask_block(), layout.mask_offset() >> layout.log_mask_block());
-	let weights = Mask::weights(&point, MASK_DEGREE);
-	channel
-		.verify_oracle_relation(
-			handle,
-			Box::new(move |z: &[B128]| {
-				let x = logical_coords(z);
-				let (lo, hi) = x.split_at(log_block);
-				let inner: B128 = weights.iter().enumerate().map(|(j, &w)| w * eq_index(lo, j)).sum();
-				inner * eq_index(hi, block)
-			}),
-			beta,
-		)
-		.map_err(|e| anyhow!("mask relation: {e}"))?;
-	Ok((point, t_at_point))
+    let point_c = committed_point(&point);
+    let rs_verify::RingSwitchVerifyOutput {
+        eq_r_double_prime,
+        sumcheck_claim,
+    } = rs_verify::verify(t_at_point, &point_c, channel)
+        .map_err(|e| anyhow!("ring switch: {e}"))?;
+    lap(phases, "batch: ring switch");
+    let point_high = point_c[LOG_PACKING..].to_vec();
+    channel
+        .verify_oracle_relation(
+            handle.clone(),
+            Box::new(move |x: &[B128]| {
+                rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())
+            }),
+            sumcheck_claim,
+        )
+        .map_err(|e| anyhow!("ring-switch relation: {e}"))?;
+
+    let (log_block, block) = (
+        layout.log_mask_block(),
+        layout.mask_offset() >> layout.log_mask_block(),
+    );
+    let weights = Mask::weights(&point, MASK_DEGREE);
+    channel
+        .verify_oracle_relation(
+            handle,
+            Box::new(move |z: &[B128]| {
+                let x = logical_coords(z);
+                let (lo, hi) = x.split_at(log_block);
+                let inner: B128 = weights
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &w)| w * eq_index(lo, j))
+                    .sum();
+                inner * eq_index(hi, block)
+            }),
+            beta,
+        )
+        .map_err(|e| anyhow!("mask relation: {e}"))?;
+    lap(phases, "batch: relations");
+    Ok((point, t_at_point))
 }
 
 fn statement_bytes(layout: &Layout, specs: &[ClaimSpec]) -> Vec<u8> {
-	let mut bytes = layout.statement_bytes();
-	bytes.extend_from_slice(DOMAIN_BATCH);
-	bytes.extend_from_slice(&(specs.len() as u64).to_le_bytes());
-	for s in specs {
-		bytes.extend_from_slice(&(s.log_len as u64).to_le_bytes());
-		bytes.extend_from_slice(&(s.index as u64).to_le_bytes());
-	}
-	bytes
+    let mut bytes = layout.statement_bytes();
+    bytes.extend_from_slice(DOMAIN_BATCH);
+    bytes.extend_from_slice(&(specs.len() as u64).to_le_bytes());
+    for s in specs {
+        bytes.extend_from_slice(&(s.log_len as u64).to_le_bytes());
+        bytes.extend_from_slice(&(s.index as u64).to_le_bytes());
+    }
+    bytes
 }
 
 /// Checks the step-2 claim blocks before anything is sampled.
 pub fn check_specs(layout: &Layout, specs: &[ClaimSpec]) -> Result<()> {
-	ensure!(!specs.is_empty(), "no claims to batch");
-	ensure!(specs.len() <= 1 << 16, "too many claims");
-	for s in specs {
-		ensure!(s.log_len <= layout.log_elems, "claim block 2^{} too large", s.log_len);
-		ensure!(s.range().end <= layout.witness_capacity(), "claim block {:?} reaches the mask or pad", s.range());
-	}
-	Ok(())
+    ensure!(!specs.is_empty(), "no claims to batch");
+    ensure!(specs.len() <= 1 << 16, "too many claims");
+    for s in specs {
+        ensure!(
+            s.log_len <= layout.log_elems,
+            "claim block 2^{} too large",
+            s.log_len
+        );
+        ensure!(
+            s.range().end <= layout.witness_capacity(),
+            "claim block {:?} reaches the mask or pad",
+            s.range()
+        );
+    }
+    Ok(())
 }
 
 fn eval_term(spec: ClaimSpec, bit_point: Vec<B128>, elem_point: Vec<B128>) -> Term {
-	Term::single(spec, BitPart::Eq(bit_point), elem_point)
+    Term::single(spec, BitPart::Eq(bit_point), elem_point)
 }
 
 /// Step 2 standalone: commits `T`, samples a point per block of `specs`, sends `T`'s bit
 /// multilinear on that block there, and proves every value through [`prove_claims`].
-pub fn prove_batch(layout: &Layout, oracle: &FieldBuffer<P>, specs: &[ClaimSpec], rng: impl CryptoRng) -> Result<Vec<u8>> {
-	prove_batch_with(layout, oracle, specs, rng, Kind::Split)
+pub fn prove_batch(
+    layout: &Layout,
+    oracle: &FieldBuffer<P>,
+    specs: &[ClaimSpec],
+    rng: impl CryptoRng,
+) -> Result<Vec<u8>> {
+    prove_batch_with(layout, oracle, specs, rng, Kind::Split)
 }
 
 fn prove_batch_with(
-	layout: &Layout,
-	oracle: &FieldBuffer<P>,
-	specs: &[ClaimSpec],
-	rng: impl CryptoRng,
-	kind: Kind,
+    layout: &Layout,
+    oracle: &FieldBuffer<P>,
+    specs: &[ClaimSpec],
+    rng: impl CryptoRng,
+    kind: Kind,
 ) -> Result<Vec<u8>> {
-	check_specs(layout, specs)?;
-	ensure!(oracle.log_len() == layout.log_elems, "oracle length does not match the layout");
-	let compiler = layout.compiler();
-	let ntt = prover_ntt(compiler.max_log_domain_size());
-	let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(&compiler, ntt);
-	let mut transcript = ProverTranscript::new(Challenger::default());
-	transcript.observe().write_bytes(&statement_bytes(layout, specs));
-	let mut channel = prover_compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _, _>(
-		&mut transcript,
-		rng,
-		GlobalAllocator,
-	);
-	let handle = channel.send_oracle(commit_order(oracle).as_view());
-	let mut claims = Vec::with_capacity(specs.len());
-	for &spec in specs {
-		let bit_point = channel.sample_many(LOG_PACKING);
-		let elem_point = channel.sample_many(spec.log_len);
-		let term = eval_term(spec, bit_point, elem_point);
-		let value = term.evaluate(oracle);
-		channel.send_one(value);
-		claims.push(Claim { terms: vec![term], value });
-	}
-	prove_claims_with(&mut channel, handle, layout, oracle, &claims, kind)?;
-	channel.finish();
-	Ok(transcript.finalize())
+    check_specs(layout, specs)?;
+    ensure!(
+        oracle.log_len() == layout.log_elems,
+        "oracle length does not match the layout"
+    );
+    let compiler = layout.compiler();
+    let ntt = prover_ntt(compiler.max_log_domain_size());
+    let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(&compiler, ntt);
+    let mut transcript = ProverTranscript::new(Challenger::default());
+    transcript
+        .observe()
+        .write_bytes(&statement_bytes(layout, specs));
+    let mut channel = prover_compiler
+        .create_channel_from_transcript::<StdHashSuite, Challenger, _, _>(
+            &mut transcript,
+            rng,
+            GlobalAllocator,
+        );
+    let handle = channel.send_oracle(commit_order(oracle).as_view());
+    let mut claims = Vec::with_capacity(specs.len());
+    for &spec in specs {
+        let bit_point = channel.sample_many(LOG_PACKING);
+        let elem_point = channel.sample_many(spec.log_len);
+        let term = eval_term(spec, bit_point, elem_point);
+        let value = term.evaluate(oracle);
+        channel.send_one(value);
+        claims.push(Claim {
+            terms: vec![term],
+            value,
+        });
+    }
+    prove_claims_with(&mut channel, handle, layout, oracle, None, &claims, kind, &mut Vec::new())?;
+    channel.finish();
+    Ok(transcript.finalize())
 }
 
 /// What a verified step-2 batch establishes: each claim's point and value, and the batched point
 /// with `T_bits` there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchOutput {
-	pub claims: Vec<(Vec<B128>, B128)>,
-	pub point: Vec<B128>,
-	pub t_at_point: B128,
+    pub claims: Vec<(Vec<B128>, B128)>,
+    pub point: Vec<B128>,
+    pub t_at_point: B128,
 }
 
 /// Verifies a proof from [`prove_batch`].
 pub fn verify_batch(layout: &Layout, specs: &[ClaimSpec], proof: Vec<u8>) -> Result<BatchOutput> {
-	check_specs(layout, specs)?;
-	let compiler = layout.compiler();
-	let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
-	transcript.observe().write_bytes(&statement_bytes(layout, specs));
-	let out = {
-		let mut channel =
-			compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _>(&mut transcript);
-		let handle = channel.recv_oracle(1 << layout.log_elems, true).map_err(|e| anyhow!("oracle: {e}"))?;
-		let mut claims = Vec::with_capacity(specs.len());
-		for &spec in specs {
-			let bit_point = channel.sample_many(LOG_PACKING);
-			let elem_point = channel.sample_many(spec.log_len);
-			let value = channel.recv_one().map_err(|e| anyhow!("claim: {e}"))?;
-			claims.push(Claim { terms: vec![eval_term(spec, bit_point, elem_point)], value });
-		}
-		let (point, t_at_point) = verify_claims(&mut channel, handle, layout, &claims)?;
-		channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
-		let claims = claims
-			.into_iter()
-			.map(|c| {
-				let t = &c.terms[0];
-				let BitPart::Eq(bp) = &t.bit else { unreachable!("step-2 terms are evaluations") };
-				([bp.as_slice(), &t.elem_point].concat(), c.value)
-			})
-			.collect();
-		BatchOutput { claims, point, t_at_point }
-	};
-	transcript.finalize().map_err(|e| anyhow!("transcript: {e}"))?;
-	Ok(out)
+    check_specs(layout, specs)?;
+    let compiler = layout.compiler();
+    let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
+    transcript
+        .observe()
+        .write_bytes(&statement_bytes(layout, specs));
+    let out = {
+        let mut channel =
+            compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _>(&mut transcript);
+        let handle = channel
+            .recv_oracle(1 << layout.log_elems, true)
+            .map_err(|e| anyhow!("oracle: {e}"))?;
+        let mut claims = Vec::with_capacity(specs.len());
+        for &spec in specs {
+            let bit_point = channel.sample_many(LOG_PACKING);
+            let elem_point = channel.sample_many(spec.log_len);
+            let value = channel.recv_one().map_err(|e| anyhow!("claim: {e}"))?;
+            claims.push(Claim {
+                terms: vec![eval_term(spec, bit_point, elem_point)],
+                value,
+            });
+        }
+        let (point, t_at_point) = verify_claims(&mut channel, handle, layout, &claims)?;
+        channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
+        let claims = claims
+            .into_iter()
+            .map(|c| {
+                let t = &c.terms[0];
+                let BitPart::Eq(bp) = &t.bit else {
+                    unreachable!("step-2 terms are evaluations")
+                };
+                ([bp.as_slice(), &t.elem_point].concat(), c.value)
+            })
+            .collect();
+        BatchOutput {
+            claims,
+            point,
+            t_at_point,
+        }
+    };
+    transcript
+        .finalize()
+        .map_err(|e| anyhow!("transcript: {e}"))?;
+    Ok(out)
 }
 
 #[cfg(test)]

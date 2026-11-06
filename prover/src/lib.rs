@@ -20,29 +20,60 @@
 //! final ring-switch may read the pad block; [`Layout::vanishes_on_pad`] checks that for a
 //! transparent.
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{anyhow, ensure, Result};
 use binius_compute::GlobalAllocator;
 use binius_field::{Field, Ghash128b, Random};
 use binius_hash::{StdDigest, StdHashSuite};
 use binius_iop::{
-	basefold::compiler::BaseFoldVerifierCompiler,
-	channel::{IOPVerifierChannel, OracleSchedule, OracleSpec},
-	fri::{ConstantArityStrategy, calculate_n_test_queries},
-	merkle_tree::BinaryMerkleTreeScheme,
+    basefold::compiler::BaseFoldVerifierCompiler,
+    channel::{IOPVerifierChannel, OracleSchedule, OracleSpec},
+    fri::{calculate_n_test_queries, ConstantArityStrategy},
+    merkle_tree::BinaryMerkleTreeScheme,
 };
 use binius_iop_prover::{basefold::compiler::BaseFoldProverCompiler, channel::IOPProverChannel};
 use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
 use binius_math::{
-	FieldBuffer,
-	ntt::{NeighborsLastMultiThread, NeighborsLastSingleThread, domain_context::{GaoMateerOnTheFly, GaoMateerPreExpanded}},
+    ntt::{
+        domain_context::{GaoMateerOnTheFly, GaoMateerPreExpanded},
+        NeighborsLastMultiThread, NeighborsLastSingleThread,
+    },
+    FieldBuffer,
 };
-use binius_prover::{OptimalPackedB128, ring_switch};
-use binius_transcript::{ProverTranscript, VerifierTranscript, fiat_shamir::HasherChallenger};
+use binius_prover::{ring_switch, OptimalPackedB128};
+use binius_transcript::{fiat_shamir::HasherChallenger, ProverTranscript, VerifierTranscript};
 use binius_verifier::ring_switch as rs_verify;
 use rand::CryptoRng;
 
 pub type B128 = Ghash128b;
+
+#[repr(C)]
+struct Timeval {
+    sec: i64,
+    usec: i32,
+}
+#[repr(C)]
+struct Rusage {
+    utime: Timeval,
+    stime: Timeval,
+    maxrss: i64,
+    rest: [i64; 13],
+}
+unsafe extern "C" {
+    fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+}
+
+/// The process's CPU seconds (user plus system) and peak resident set in MiB so far.
+pub fn rusage() -> (f64, f64) {
+    let mut ru = std::mem::MaybeUninit::<Rusage>::uninit();
+    // SAFETY: getrusage fills the whole struct for RUSAGE_SELF (0); the layout matches macOS.
+    let ru = unsafe {
+        assert_eq!(getrusage(0, ru.as_mut_ptr()), 0);
+        ru.assume_init()
+    };
+    let t = |tv: &Timeval| tv.sec as f64 + tv.usec as f64 * 1e-6;
+    (t(&ru.utime) + t(&ru.stime), ru.maxrss as f64 / 1048576.0)
+}
 pub type P = OptimalPackedB128;
 type Challenger = HasherChallenger<StdDigest>;
 
@@ -58,104 +89,126 @@ const DOMAIN: &[u8] = b"ECHO-wave61-native-step1";
 /// The shape of `T` and the code parameters, all fixed by the statement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
-	pub log_elems: usize,
-	pub log_inv_rate: usize,
-	/// Mask cells beyond the batching mask, for the protocol steps before the batch.
-	pub extra_cells: usize,
+    pub log_elems: usize,
+    pub log_inv_rate: usize,
+    /// Mask cells beyond the batching mask, for the protocol steps before the batch.
+    pub extra_cells: usize,
 }
 
 impl Layout {
-	pub fn new(log_elems: usize, log_inv_rate: usize) -> Result<Self> {
-		ensure!(log_elems > LOG_PAD, "log_elems {log_elems} must exceed LOG_PAD {LOG_PAD}");
-		ensure!(log_elems <= 26, "log_elems {log_elems} too large");
-		ensure!((1..=4).contains(&log_inv_rate), "log_inv_rate {log_inv_rate} out of range");
-		let layout = Self { log_elems, log_inv_rate, extra_cells: 0 };
-		let opened = layout.max_opened_positions();
-		ensure!(
+    pub fn new(log_elems: usize, log_inv_rate: usize) -> Result<Self> {
+        ensure!(
+            log_elems > LOG_PAD,
+            "log_elems {log_elems} must exceed LOG_PAD {LOG_PAD}"
+        );
+        ensure!(log_elems <= 26, "log_elems {log_elems} too large");
+        ensure!(
+            (1..=4).contains(&log_inv_rate),
+            "log_inv_rate {log_inv_rate} out of range"
+        );
+        let layout = Self {
+            log_elems,
+            log_inv_rate,
+            extra_cells: 0,
+        };
+        let opened = layout.max_opened_positions();
+        ensure!(
 			opened + 128 <= 1 << LOG_PAD,
 			"{opened} opened layer-0 positions and 128 ring-switch values exceed the 2^{LOG_PAD} pad"
 		);
-		Ok(layout)
-	}
+        Ok(layout)
+    }
 
-	/// A layout whose mask block also holds `extra_cells` cells after the batching mask.
-	pub fn with_extra_cells(log_elems: usize, log_inv_rate: usize, extra_cells: usize) -> Result<Self> {
-		let layout = Self { extra_cells, ..Self::new(log_elems, log_inv_rate)? };
-		ensure!(layout.n_mask() <= 1 << (log_elems - 2), "{extra_cells} mask cells do not fit");
-		Ok(layout)
-	}
+    /// A layout whose mask block also holds `extra_cells` cells after the batching mask.
+    pub fn with_extra_cells(
+        log_elems: usize,
+        log_inv_rate: usize,
+        extra_cells: usize,
+    ) -> Result<Self> {
+        let layout = Self {
+            extra_cells,
+            ..Self::new(log_elems, log_inv_rate)?
+        };
+        ensure!(
+            layout.n_mask() <= 1 << (log_elems - 2),
+            "{extra_cells} mask cells do not fit"
+        );
+        Ok(layout)
+    }
 
-	/// The most layer-0 positions a proof opens: one aligned coset of the first fold's arity
-	/// per query. Hiding needs this plus the 128 ring-switch values to fit in the pad.
-	pub fn max_opened_positions(&self) -> usize {
-		let params = self.compiler();
-		calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate) << params.fri_params().fold_arities()[0]
-	}
+    /// The most layer-0 positions a proof opens: one aligned coset of the first fold's arity
+    /// per query. Hiding needs this plus the 128 ring-switch values to fit in the pad.
+    pub fn max_opened_positions(&self) -> usize {
+        let params = self.compiler();
+        calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate)
+            << params.fri_params().fold_arities()[0]
+    }
 
-	/// First packed-element index of the pad block.
-	pub const fn pad_offset(&self) -> usize {
-		(1 << self.log_elems) - (1 << LOG_PAD)
-	}
+    /// First packed-element index of the pad block.
+    pub const fn pad_offset(&self) -> usize {
+        (1 << self.log_elems) - (1 << LOG_PAD)
+    }
 
-	/// Coefficients of the batching sumcheck's staircase Libra mask over the `n_bit_vars`
-	/// variables, degree [`batch::MASK_DEGREE`] per variable: `c`, then `g_(i,d)` for each `i, d`.
-	pub const fn n_mask(&self) -> usize {
-		sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE) + self.extra_cells
-	}
+    /// Coefficients of the batching sumcheck's staircase Libra mask over the `n_bit_vars`
+    /// variables, degree [`batch::MASK_DEGREE`] per variable: `c`, then `g_(i,d)` for each `i, d`.
+    pub const fn n_mask(&self) -> usize {
+        sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE) + self.extra_cells
+    }
 
-	/// First cell of the extra mask cells, right after the batching mask.
-	pub const fn extra_offset(&self) -> usize {
-		self.mask_offset() + sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE)
-	}
+    /// First cell of the extra mask cells, right after the batching mask.
+    pub const fn extra_offset(&self) -> usize {
+        self.mask_offset() + sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE)
+    }
 
-	/// Base-2 log of the mask block.
-	pub const fn log_mask_block(&self) -> usize {
-		(usize::BITS - (self.n_mask() - 1).leading_zeros()) as usize
-	}
+    /// Base-2 log of the mask block.
+    pub const fn log_mask_block(&self) -> usize {
+        (usize::BITS - (self.n_mask() - 1).leading_zeros()) as usize
+    }
 
-	/// First packed-element index of the mask block: the highest aligned block below the pad (right
-	/// below it while the block is at most the pad's size; zero slack fills any gap).
-	pub const fn mask_offset(&self) -> usize {
-		((self.pad_offset() >> self.log_mask_block()) - 1) << self.log_mask_block()
-	}
+    /// First packed-element index of the mask block: the highest aligned block below the pad (right
+    /// below it while the block is at most the pad's size; zero slack fills any gap).
+    pub const fn mask_offset(&self) -> usize {
+        ((self.pad_offset() >> self.log_mask_block()) - 1) << self.log_mask_block()
+    }
 
-	/// The most witness elements `T` can hold below the mask block.
-	pub const fn witness_capacity(&self) -> usize {
-		self.mask_offset()
-	}
+    /// The most witness elements `T` can hold below the mask block.
+    pub const fn witness_capacity(&self) -> usize {
+        self.mask_offset()
+    }
 
-	/// Variables of `T`'s bit multilinear: 7 bit coordinates, then the element index.
-	pub const fn n_bit_vars(&self) -> usize {
-		self.log_elems + LOG_PACKING
-	}
+    /// Variables of `T`'s bit multilinear: 7 bit coordinates, then the element index.
+    pub const fn n_bit_vars(&self) -> usize {
+        self.log_elems + LOG_PACKING
+    }
 
-	/// Whether a transparent over `T`'s packed elements is zero on the whole pad block.
-	pub fn vanishes_on_pad(&self, transparent: &FieldBuffer<P>) -> bool {
-		transparent.log_len() == self.log_elems
-			&& (self.pad_offset()..1 << self.log_elems).all(|i| transparent.get(i) == B128::ZERO)
-	}
+    /// Whether a transparent over `T`'s packed elements is zero on the whole pad block.
+    pub fn vanishes_on_pad(&self, transparent: &FieldBuffer<P>) -> bool {
+        transparent.log_len() == self.log_elems
+            && (self.pad_offset()..1 << self.log_elems).all(|i| transparent.get(i) == B128::ZERO)
+    }
 
-	pub(crate) fn statement_bytes(&self) -> Vec<u8> {
-		let mut bytes = DOMAIN.to_vec();
-		bytes.extend_from_slice(&(self.log_elems as u64).to_le_bytes());
-		bytes.extend_from_slice(&(self.log_inv_rate as u64).to_le_bytes());
-		bytes.extend_from_slice(&(LOG_PAD as u64).to_le_bytes());
-		bytes.extend_from_slice(&(self.extra_cells as u64).to_le_bytes());
-		bytes
-	}
+    pub(crate) fn statement_bytes(&self) -> Vec<u8> {
+        let mut bytes = DOMAIN.to_vec();
+        bytes.extend_from_slice(&(self.log_elems as u64).to_le_bytes());
+        bytes.extend_from_slice(&(self.log_inv_rate as u64).to_le_bytes());
+        bytes.extend_from_slice(&(LOG_PAD as u64).to_le_bytes());
+        bytes.extend_from_slice(&(self.extra_cells as u64).to_le_bytes());
+        bytes
+    }
 
-	pub fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
-		let merkle = BinaryMerkleTreeScheme::<B128, StdHashSuite>::new();
-		let log_code_len = self.log_elems + self.log_inv_rate;
-		let arity = ConstantArityStrategy::with_optimal_arity::<B128, _>(&merkle, log_code_len).arity;
-		BaseFoldVerifierCompiler::new(
-			&merkle,
-			OracleSchedule::from_rounds([[OracleSpec::new_zk(1 << self.log_elems)]]),
-			self.log_inv_rate,
-			calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate),
-			&ConstantArityStrategy::new(arity),
-		)
-	}
+    pub fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
+        let merkle = BinaryMerkleTreeScheme::<B128, StdHashSuite>::new();
+        let log_code_len = self.log_elems + self.log_inv_rate;
+        let arity =
+            ConstantArityStrategy::with_optimal_arity::<B128, _>(&merkle, log_code_len).arity;
+        BaseFoldVerifierCompiler::new(
+            &merkle,
+            OracleSchedule::from_rounds([[OracleSpec::new_zk(1 << self.log_elems)]]),
+            self.log_inv_rate,
+            calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate),
+            &ConstantArityStrategy::new(arity),
+        )
+    }
 }
 
 /// Commitment order. A ZK leaf opens the committed message's codeword value at one position, and
@@ -167,173 +220,222 @@ impl Layout {
 /// uniform whatever the rest of `T` holds. As multilinears, `T(e) = M(z)` with
 /// `z[k] = e[l - 1 - k] + HIGH_(l - 1 - k)`.
 pub const fn logical_index(log_elems: usize, i: usize) -> usize {
-	let high = ((1usize << log_elems) - 1) & !((1usize << LOG_PAD) - 1);
-	(i.reverse_bits() >> (usize::BITS as usize - log_elems)) ^ high
+    let high = ((1usize << log_elems) - 1) & !((1usize << LOG_PAD) - 1);
+    (i.reverse_bits() >> (usize::BITS as usize - log_elems)) ^ high
+}
+
+/// The commitment-order position of logical element `i` (the inverse of [`logical_index`]).
+pub const fn commit_index(log_elems: usize, i: usize) -> usize {
+    let high = ((1usize << log_elems) - 1) & !((1usize << LOG_PAD) - 1);
+    (i ^ high).reverse_bits() >> (usize::BITS as usize - log_elems)
 }
 
 /// `T` in commitment order, the vector [`IOPProverChannel::send_oracle`] commits.
 pub fn commit_order(oracle: &FieldBuffer<P>) -> FieldBuffer<P> {
-	let log_elems = oracle.log_len();
-	let values: Vec<B128> = (0..1usize << log_elems).map(|i| oracle.get(logical_index(log_elems, i))).collect();
-	FieldBuffer::from_values_in(&GlobalAllocator, &values)
+    use binius_utils::rayon::prelude::*;
+    let log_elems = oracle.log_len();
+    let values: Vec<B128> = (0..1usize << log_elems)
+        .into_par_iter()
+        .map(|i| oracle.get(logical_index(log_elems, i)))
+        .collect();
+    FieldBuffer::from_values_in(&GlobalAllocator, &values)
 }
 
 /// The commitment-order coordinates of an element-index point of `T`.
 pub(crate) fn committed_coords(elems: &[B128]) -> Vec<B128> {
-	let l = elems.len();
-	(0..l).map(|k| flip_high(elems[l - 1 - k], l - 1 - k)).collect()
+    let l = elems.len();
+    (0..l)
+        .map(|k| flip_high(elems[l - 1 - k], l - 1 - k))
+        .collect()
 }
 
 /// The element-index point of `T` for commitment-order coordinates (the inverse map).
 pub(crate) fn logical_coords(z: &[B128]) -> Vec<B128> {
-	let l = z.len();
-	(0..l).map(|j| flip_high(z[l - 1 - j], j)).collect()
+    let l = z.len();
+    (0..l).map(|j| flip_high(z[l - 1 - j], j)).collect()
 }
 
 fn flip_high(x: B128, logical_bit: usize) -> B128 {
-	if logical_bit >= LOG_PAD { B128::ONE + x } else { x }
+    if logical_bit >= LOG_PAD {
+        B128::ONE + x
+    } else {
+        x
+    }
 }
 
 /// A bit-level point of `T` (7 bit coordinates, then the element index) in commitment order.
 pub(crate) fn committed_point(point: &[B128]) -> Vec<B128> {
-	let (bits, elems) = point.split_at(LOG_PACKING);
-	[bits.to_vec(), committed_coords(elems)].concat()
+    let (bits, elems) = point.split_at(LOG_PACKING);
+    [bits.to_vec(), committed_coords(elems)].concat()
 }
 
 /// Builds `T`: the witness elements, zero slack, the batching mask's coefficients (uniform, zero
 /// past [`Layout::n_mask`]), then `2^LOG_PAD` uniform pad elements, all random values from `rng`.
-pub fn build_oracle(layout: &Layout, witness: &[B128], rng: &mut impl CryptoRng) -> Result<FieldBuffer<P>> {
-	ensure!(
-		witness.len() <= layout.witness_capacity(),
-		"witness of {} elements exceeds capacity {}",
-		witness.len(),
-		layout.witness_capacity()
-	);
-	let mut values = vec![B128::ZERO; 1 << layout.log_elems];
-	values[..witness.len()].copy_from_slice(witness);
-	let mask = layout.mask_offset()..layout.mask_offset() + layout.n_mask();
-	for i in mask.chain(layout.pad_offset()..1 << layout.log_elems) {
-		values[i] = B128::random(&mut *rng);
-	}
-	Ok(FieldBuffer::from_values(&values))
+pub fn build_oracle(
+    layout: &Layout,
+    witness: &[B128],
+    rng: &mut impl CryptoRng,
+) -> Result<FieldBuffer<P>> {
+    ensure!(
+        witness.len() <= layout.witness_capacity(),
+        "witness of {} elements exceeds capacity {}",
+        witness.len(),
+        layout.witness_capacity()
+    );
+    let mut values = vec![B128::ZERO; 1 << layout.log_elems];
+    values[..witness.len()].copy_from_slice(witness);
+    let mask = layout.mask_offset()..layout.mask_offset() + layout.n_mask();
+    for i in mask.chain(layout.pad_offset()..1 << layout.log_elems) {
+        values[i] = B128::random(&mut *rng);
+    }
+    Ok(FieldBuffer::from_values(&values))
 }
 
 /// Proves knowledge of the committed `T` and the value of its bit multilinear at a point drawn
 /// after the commitment. `rng` supplies the BaseFold masks and must be cryptographic.
 pub fn prove(layout: &Layout, oracle: &FieldBuffer<P>, rng: impl CryptoRng) -> Result<Vec<u8>> {
-	ensure!(oracle.log_len() == layout.log_elems, "oracle length does not match the layout");
-	let compiler = layout.compiler();
-	let ntt = prover_ntt(compiler.max_log_domain_size());
-	let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(&compiler, ntt);
+    ensure!(
+        oracle.log_len() == layout.log_elems,
+        "oracle length does not match the layout"
+    );
+    let compiler = layout.compiler();
+    let ntt = prover_ntt(compiler.max_log_domain_size());
+    let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(&compiler, ntt);
 
-	let mut transcript = ProverTranscript::new(Challenger::default());
-	transcript.observe().write_bytes(&layout.statement_bytes());
-	let mut channel = prover_compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _, _>(
-		&mut transcript,
-		rng,
-		GlobalAllocator,
-	);
+    let mut transcript = ProverTranscript::new(Challenger::default());
+    transcript.observe().write_bytes(&layout.statement_bytes());
+    let mut channel = prover_compiler
+        .create_channel_from_transcript::<StdHashSuite, Challenger, _, _>(
+            &mut transcript,
+            rng,
+            GlobalAllocator,
+        );
 
-	let committed = commit_order(oracle);
-	let handle = channel.send_oracle(committed.as_view());
-	let point = channel.sample_many(layout.n_bit_vars());
-	channel.send_one(evaluate_bits(oracle, &point));
+    let committed = commit_order(oracle);
+    let handle = channel.send_oracle(committed.as_view());
+    let point = channel.sample_many(layout.n_bit_vars());
+    channel.send_one(evaluate_bits(oracle, &point));
 
-	let ring_switch::RingSwitchOutput { rs_eq_ind, sumcheck_claim } =
-		ring_switch::prove(&GlobalAllocator, committed.as_view(), &committed_point(&point), &mut channel);
-	channel.prove_oracle_relation(handle, rs_eq_ind, sumcheck_claim);
-	channel.finish();
-	Ok(transcript.finalize())
+    let ring_switch::RingSwitchOutput {
+        rs_eq_ind,
+        sumcheck_claim,
+    } = ring_switch::prove(
+        &GlobalAllocator,
+        committed.as_view(),
+        &committed_point(&point),
+        &mut channel,
+    );
+    channel.prove_oracle_relation(handle, rs_eq_ind, sumcheck_claim);
+    channel.finish();
+    Ok(transcript.finalize())
 }
 
 /// Verifies a proof from [`prove`]. Returns the point and the evaluation of `T`'s bit
 /// multilinear there, which a later protocol step consumes.
 pub fn verify(layout: &Layout, proof: Vec<u8>) -> Result<(Vec<B128>, B128)> {
-	let compiler = layout.compiler();
-	let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
-	transcript.observe().write_bytes(&layout.statement_bytes());
-	let (point, value) = {
-		let mut channel =
-			compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _>(&mut transcript);
-		let handle = channel.recv_oracle(1 << layout.log_elems, true).map_err(|e| anyhow!("oracle: {e}"))?;
-		let point = channel.sample_many(layout.n_bit_vars());
-		let value = channel.recv_one().map_err(|e| anyhow!("claim: {e}"))?;
+    let compiler = layout.compiler();
+    let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
+    transcript.observe().write_bytes(&layout.statement_bytes());
+    let (point, value) = {
+        let mut channel =
+            compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _>(&mut transcript);
+        let handle = channel
+            .recv_oracle(1 << layout.log_elems, true)
+            .map_err(|e| anyhow!("oracle: {e}"))?;
+        let point = channel.sample_many(layout.n_bit_vars());
+        let value = channel.recv_one().map_err(|e| anyhow!("claim: {e}"))?;
 
-		let point_c = committed_point(&point);
-		let rs_verify::RingSwitchVerifyOutput { eq_r_double_prime, sumcheck_claim } =
-			rs_verify::verify(value, &point_c, &mut channel).map_err(|e| anyhow!("ring switch: {e}"))?;
-		let point_high = point_c[LOG_PACKING..].to_vec();
-		channel
-			.verify_oracle_relation(
-				handle,
-				Box::new(move |x: &[B128]| rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())),
-				sumcheck_claim,
-			)
-			.map_err(|e| anyhow!("oracle relation: {e}"))?;
-		channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
-		(point, value)
-	};
-	transcript.finalize().map_err(|e| anyhow!("transcript: {e}"))?;
-	Ok((point, value))
+        let point_c = committed_point(&point);
+        let rs_verify::RingSwitchVerifyOutput {
+            eq_r_double_prime,
+            sumcheck_claim,
+        } = rs_verify::verify(value, &point_c, &mut channel)
+            .map_err(|e| anyhow!("ring switch: {e}"))?;
+        let point_high = point_c[LOG_PACKING..].to_vec();
+        channel
+            .verify_oracle_relation(
+                handle,
+                Box::new(move |x: &[B128]| {
+                    rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())
+                }),
+                sumcheck_claim,
+            )
+            .map_err(|e| anyhow!("oracle relation: {e}"))?;
+        channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
+        (point, value)
+    };
+    transcript
+        .finalize()
+        .map_err(|e| anyhow!("transcript: {e}"))?;
+    Ok((point, value))
 }
 
 /// `T`'s bit multilinear at `point` (7 bit coordinates low, element index high), through the
 /// ring-switch row fold: `sum_b eq(point_lo, b) * s_hat_v[b]`.
 pub fn evaluate_bits(oracle: &FieldBuffer<P>, point: &[B128]) -> B128 {
-	let (lo, hi) = point.split_at(LOG_PACKING);
-	let (hi_lo, hi_hi) = hi.split_at(hi.len().min(LOG_PACKING));
-	let s_hat_v = ring_switch::fold_1b_rows_for_b128_split(
-		oracle,
-		&FieldBuffer::from_values(&eq_scalars(hi_lo)),
-		&FieldBuffer::from_values(&eq_scalars(hi_hi)),
-	);
-	s_hat_v.iter_scalars().zip(eq_scalars(lo)).map(|(s, w)| s * w).sum()
+    let (lo, hi) = point.split_at(LOG_PACKING);
+    let (hi_lo, hi_hi) = hi.split_at(hi.len().min(LOG_PACKING));
+    let s_hat_v = ring_switch::fold_1b_rows_for_b128_split(
+        oracle,
+        &FieldBuffer::from_values(&eq_scalars(hi_lo)),
+        &FieldBuffer::from_values(&eq_scalars(hi_hi)),
+    );
+    s_hat_v
+        .iter_scalars()
+        .zip(eq_scalars(lo))
+        .map(|(s, w)| s * w)
+        .sum()
 }
 
 /// [`evaluate_bits`] by definition, bit by bit: `sum_r eq(point_hi, r) * sum_b eq(point_lo, b) *
 /// bit_b(T_r)`.
 pub fn evaluate_bits_reference(oracle: &FieldBuffer<P>, point: &[B128]) -> B128 {
-	let (lo, hi) = point.split_at(LOG_PACKING);
-	let eq_lo = eq_scalars(lo);
-	let eq_hi = eq_scalars(hi);
-	oracle
-		.iter_scalars()
-		.zip(&eq_hi)
-		.map(|(elem, &w)| {
-			let bits = u128::from(elem);
-			w * (0..128).filter(|b| bits >> b & 1 == 1).map(|b| eq_lo[b]).sum::<B128>()
-		})
-		.sum()
+    let (lo, hi) = point.split_at(LOG_PACKING);
+    let eq_lo = eq_scalars(lo);
+    let eq_hi = eq_scalars(hi);
+    oracle
+        .iter_scalars()
+        .zip(&eq_hi)
+        .map(|(elem, &w)| {
+            let bits = u128::from(elem);
+            w * (0..128)
+                .filter(|b| bits >> b & 1 == 1)
+                .map(|b| eq_lo[b])
+                .sum::<B128>()
+        })
+        .sum()
 }
 
 /// `eq(point, x)` for every `x` in the cube, `x`'s bit `i` against `point[i]`.
 pub(crate) fn eq_scalars(point: &[B128]) -> Vec<B128> {
-	let mut out = vec![B128::ONE];
-	for &r in point {
-		let ones = out.iter().map(|&v| v * r).collect::<Vec<_>>();
-		out.iter_mut().for_each(|v| *v *= B128::ONE - r);
-		out.extend(ones);
-	}
-	out
+    let mut out = vec![B128::ONE];
+    for &r in point {
+        let ones = out.iter().map(|&v| v * r).collect::<Vec<_>>();
+        out.iter_mut().for_each(|v| *v *= B128::ONE - r);
+        out.extend(ones);
+    }
+    out
 }
 
 pub mod andcheck;
 pub mod batch;
 pub mod composite;
 pub mod gkr;
-pub mod zerocheck;
-pub mod sumcheck;
 pub mod lookup;
 pub mod relation;
+pub mod sumcheck;
 pub mod transparent;
 pub mod wiring;
+pub mod zerocheck;
 
 #[cfg(test)]
 mod tests;
 
 /// Upstream's prover NTT (`binius_prover::Prover::setup`): pre-expanded Gao–Mateer twiddles,
 /// split across the rayon threads. The output is identical to the single-thread NTT.
-pub(crate) fn prover_ntt(log_domain: usize) -> NeighborsLastMultiThread<GaoMateerPreExpanded<B128>> {
-	let log_num_shares = binius_utils::rayon::current_num_threads().ilog2() as usize;
-	NeighborsLastMultiThread::new(GaoMateerPreExpanded::generate(log_domain), log_num_shares)
+pub(crate) fn prover_ntt(
+    log_domain: usize,
+) -> NeighborsLastMultiThread<GaoMateerPreExpanded<B128>> {
+    let log_num_shares = binius_utils::rayon::current_num_threads().ilog2() as usize;
+    NeighborsLastMultiThread::new(GaoMateerPreExpanded::generate(log_domain), log_num_shares)
 }

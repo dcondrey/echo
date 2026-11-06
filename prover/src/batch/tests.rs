@@ -71,7 +71,8 @@ fn round_trip_binds_each_claim_and_the_batched_point() {
 fn the_split_prover_matches_the_whole_cube_prover() {
     let layout = layout();
     let t = oracle(&layout, 2);
-    let cube = prove_batch_with(&layout, &t, &SPECS, StdRng::seed_from_u64(11), Kind::Cube).unwrap();
+    let cube =
+        prove_batch_with(&layout, &t, &SPECS, StdRng::seed_from_u64(11), Kind::Cube).unwrap();
     assert_eq!(proof(&layout, &t), cube);
 }
 
@@ -153,7 +154,10 @@ fn the_mask_block_holds_the_coefficients_and_its_relation_reads_only_them() {
     let t = oracle(&layout, 5);
     let mask = batch_mask(&layout, &t);
     assert_eq!(1 + 3 * mask.g.len(), layout.n_mask());
-    assert_eq!(layout.extra_offset(), layout.mask_offset() + layout.n_mask());
+    assert_eq!(
+        layout.extra_offset(),
+        layout.mask_offset() + layout.n_mask()
+    );
     for j in layout.n_mask()..1 << layout.log_mask_block() {
         assert_eq!(
             t.get(layout.mask_offset() + j),
@@ -165,6 +169,9 @@ fn the_mask_block_holds_the_coefficients_and_its_relation_reads_only_them() {
     let point = rand_point(&mut rng, layout.n_bit_vars());
     let transparent = mask_transparent(&layout, &point);
     assert!(layout.vanishes_on_pad(&transparent));
+    let committed = mask_transparent_committed(&layout, &point);
+    assert!((0..1 << layout.log_elems)
+        .all(|i| committed.get(i) == commit_order(&transparent).get(i)));
     assert!((0..layout.mask_offset()).all(|i| transparent.get(i) == B128::ZERO));
     let inner: B128 = (0..1 << layout.log_elems)
         .map(|i| t.get(i) * transparent.get(i))
@@ -180,7 +187,10 @@ fn a_cell_term_reads_the_element_itself() {
     for i in [0, 17, 4000] {
         let e = t.get(i);
         let bits = u128::from(e);
-        let rebuilt: B128 = (0..128).filter(|b| bits >> b & 1 == 1).map(|b| basis[b]).sum();
+        let rebuilt: B128 = (0..128)
+            .filter(|b| bits >> b & 1 == 1)
+            .map(|b| basis[b])
+            .sum();
         assert_eq!(rebuilt, e, "element {i}");
         let s = B128::new(0x5555);
         assert_eq!(Term::cell(i, s).evaluate(&t), s * e);

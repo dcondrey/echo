@@ -10,97 +10,141 @@
 
 use std::{path::Path, time::Instant};
 
-use anyhow::{Result, ensure};
-use echo_wave61_native_prover::{B128, build_oracle, relation};
-use rand::{SeedableRng, rngs::StdRng};
+use anyhow::{ensure, Result};
+use echo_wave61_native_prover::{build_oracle, relation, B128};
+use rand::{rngs::StdRng, SeedableRng};
 
 fn main() -> Result<()> {
-	let path = std::env::args().nth(1).ok_or_else(|| anyhow::anyhow!("usage: echo-relation-native EXPORT.json"))?;
-	let t0 = Instant::now();
-	let rel = relation::load(Path::new(&path))?;
-	let domains = &rel.domains;
-	let load_s = t0.elapsed().as_secs_f64();
-	let t1 = Instant::now();
-	let proven = relation::prove(&rel, StdRng::seed_from_u64(1))?;
-	let prove_s = t1.elapsed().as_secs_f64();
-	let t2 = Instant::now();
-	let phases = relation::verify_timed(&rel, proven.proof.clone())?;
-	let verify_s = t2.elapsed().as_secs_f64();
-	if std::env::args().any(|a| a == "--no-controls") {
-		println!("{}", serde_json::json!({"export": path, "log_elems": proven.log_elems, "prove_s": prove_s, "and_check_prove_s": proven.and_s,
-			"verify_s": verify_s, "proof_bytes": proven.proof.len()}));
-		return Ok(());
-	}
-	// control: flip row 1 of the first committed column a relation reads (columns read only by
-	// lookups are not bound yet)
-	let (layout, offsets, honest) = relation::place_for_test(&rel)?;
-	let mut witness = honest.clone();
-	let (di, c) = domains
-		.iter()
-		.enumerate()
-		.find_map(|(di, d)| {
-			d.rels.iter().flat_map(|r| r.iter().flat_map(|f| f.0.iter())).find(|(c, _)| d.transparent[*c].is_none()).map(|&(c, _)| (di, c))
-		})
-		.ok_or_else(|| anyhow::anyhow!("no committed column in any relation"))?;
-	let at = offsets[di][c].ok_or_else(|| anyhow::anyhow!("no offset"))?;
-	witness[at] = witness[at] + B128::new(2);
-	let mut rng = StdRng::seed_from_u64(2);
-	let oracle = build_oracle(&layout, &witness, &mut rng)?;
-	let bad = relation::prove_with_oracle(&rel, &layout, &offsets, &oracle, rng)?;
-	let control_rejected = relation::verify(&rel, bad.proof).is_err();
-	// control: flip bit 0 of row 0 of the first multiplicity column
-	let mult = domains.iter().enumerate().find_map(|(di, _)| {
-		rel.lookups.iter().flat_map(|lk| lk.sides[1].iter().filter(|b| lk.sets[b.set].0 == di)).find_map(|b| {
-			b.gate.as_ref().and_then(|g| g.0.first()).map(|&(c, _)| (di, c))
-		})
-	});
-	let mult_rejected = match mult {
-		Some((di, c)) => {
-			let mut w = honest.clone();
-			let at = offsets[di][c].ok_or_else(|| anyhow::anyhow!("no offset"))?;
-			w[at] = w[at] + B128::new(1);
-			let mut rng = StdRng::seed_from_u64(3);
-			let oracle = build_oracle(&layout, &w, &mut rng)?;
-			let bad = relation::prove_with_oracle(&rel, &layout, &offsets, &oracle, rng)?;
-			Some(relation::verify(&rel, bad.proof).is_err())
-		}
-		None => None,
-	};
-	// control: the honest proof against a statement whose public init rows differ in one bit
-	let public_rejected = rel.lookups.iter().position(|lk| !lk.public.is_empty()).map(|li| {
-		let mut altered = relation::Relation { domains: rel.domains.iter().map(|d| d.public()).collect(), lookups: rel.lookups.clone() };
-		let v = &mut altered.lookups[li].public[0].value;
-		let mid = v.len() / 2;
-		v[mid] ^= true;
-		relation::verify(&altered, proven.proof.clone()).is_err()
-	});
-	// controls: one bit of a sent univariate value and of a sent A*(p), located by value
-	let tamper = |v: B128| -> Option<bool> {
-		let needle = u128::from(v.val()).to_le_bytes();
-		let at = proven.proof.windows(16).position(|w| w == needle)?;
-		let mut p = proven.proof.clone();
-		p[at] ^= 1;
-		Some(relation::verify(&rel, p).is_err())
-	};
-	let [sent0, a_star] = proven.and_sent[0];
-	let (univariate_rejected, a_star_rejected) = (tamper(sent0), tamper(a_star));
-	// control: another mask seed proves the same witness with different revealed values
-	let other = relation::prove(&rel, StdRng::seed_from_u64(4))?;
-	let reseeded_verifies = relation::verify(&rel, other.proof.clone()).is_ok();
-	let reseeded_differs = other.and_sent.iter().zip(&proven.and_sent).all(|(a, b)| a[0] != b[0] && a[1] != b[1]);
-	let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
+    let path = std::env::args()
+        .nth(1)
+        .ok_or_else(|| anyhow::anyhow!("usage: echo-relation-native EXPORT.json"))?;
+    let t0 = Instant::now();
+    let rel = relation::load(Path::new(&path))?;
+    let domains = &rel.domains;
+    let load_s = t0.elapsed().as_secs_f64();
+    let t1 = Instant::now();
+    let proven = relation::prove(&rel, StdRng::seed_from_u64(1))?;
+    let prove_s = t1.elapsed().as_secs_f64();
+    let prove_phases: Vec<_> = proven
+        .phases
+        .iter()
+        .map(|(n, t, rss)| serde_json::json!([n, (t * 1e3).round() / 1e3, rss.round()]))
+        .collect();
+    // the verifier's input is the public relation
+    let public = rel.public();
+    let t2 = Instant::now();
+    let phases = relation::verify_timed(&public, proven.proof.clone())?;
+    let verify_s = t2.elapsed().as_secs_f64();
+    if std::env::args().any(|a| a == "--no-controls") {
+        println!(
+            "{}",
+            serde_json::json!({"export": path, "log_elems": proven.log_elems, "prove_s": prove_s, "and_check_prove_s": proven.and_s,
+			"verify_s": verify_s, "proof_bytes": proven.proof.len(), "prove_phases": prove_phases,
+			"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>()})
+        );
+        return Ok(());
+    }
+    // control: flip row 1 of the first committed column a relation reads (columns read only by
+    // lookups are not bound yet)
+    let (layout, offsets, honest) = relation::place_for_test(&rel)?;
+    let mut witness = honest.clone();
+    let (di, c) = domains
+        .iter()
+        .enumerate()
+        .find_map(|(di, d)| {
+            d.rels
+                .iter()
+                .flat_map(|r| r.iter().flat_map(|f| f.0.iter()))
+                .find(|(c, _)| d.transparent[*c].is_none())
+                .map(|&(c, _)| (di, c))
+        })
+        .ok_or_else(|| anyhow::anyhow!("no committed column in any relation"))?;
+    let at = offsets[di][c].ok_or_else(|| anyhow::anyhow!("no offset"))?;
+    witness[at] = witness[at] + B128::new(2);
+    let mut rng = StdRng::seed_from_u64(2);
+    let oracle = build_oracle(&layout, &witness, &mut rng)?;
+    let bad = relation::prove_with_oracle(&rel, &layout, &offsets, &oracle, rng)?;
+    let control_rejected = relation::verify(&public, bad.proof).is_err();
+    // control: flip bit 0 of row 0 of the first multiplicity column
+    let mult = domains.iter().enumerate().find_map(|(di, _)| {
+        rel.lookups
+            .iter()
+            .flat_map(|lk| lk.sides[1].iter().filter(|b| lk.sets[b.set].0 == di))
+            .find_map(|b| {
+                b.gate
+                    .as_ref()
+                    .and_then(|g| g.0.first())
+                    .map(|&(c, _)| (di, c))
+            })
+    });
+    let mult_rejected = match mult {
+        Some((di, c)) => {
+            let mut w = honest.clone();
+            let at = offsets[di][c].ok_or_else(|| anyhow::anyhow!("no offset"))?;
+            w[at] = w[at] + B128::new(1);
+            let mut rng = StdRng::seed_from_u64(3);
+            let oracle = build_oracle(&layout, &w, &mut rng)?;
+            let bad = relation::prove_with_oracle(&rel, &layout, &offsets, &oracle, rng)?;
+            Some(relation::verify(&public, bad.proof).is_err())
+        }
+        None => None,
+    };
+    // control: the honest proof against a statement whose public init rows differ in one bit
+    let public_rejected = rel
+        .lookups
+        .iter()
+        .position(|lk| !lk.public.is_empty())
+        .map(|li| {
+            let mut altered = rel.public();
+            let v = &mut altered.lookups[li].public[0].value;
+            let mid = v.len() / 2;
+            v[mid] ^= true;
+            relation::verify(&altered, proven.proof.clone()).is_err()
+        });
+    // controls: one bit of a sent univariate value and of a sent A*(p), located by value
+    let tamper = |v: B128| -> Option<bool> {
+        let needle = u128::from(v.val()).to_le_bytes();
+        let at = proven.proof.windows(16).position(|w| w == needle)?;
+        let mut p = proven.proof.clone();
+        p[at] ^= 1;
+        Some(relation::verify(&public, p).is_err())
+    };
+    let [sent0, a_star] = proven.and_sent[0];
+    let (univariate_rejected, a_star_rejected) = (tamper(sent0), tamper(a_star));
+    // control: another mask seed proves the same witness with different revealed values
+    let other = relation::prove(&rel, StdRng::seed_from_u64(4))?;
+    let reseeded_verifies = relation::verify(&public, other.proof.clone()).is_ok();
+    let reseeded_differs = other
+        .and_sent
+        .iter()
+        .zip(&proven.and_sent)
+        .all(|(a, b)| a[0] != b[0] && a[1] != b[1]);
+    let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
 		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,
 		"control_public_init_rejected": public_rejected,
 		"control_univariate_byte_rejected": univariate_rejected, "control_a_star_byte_rejected": a_star_rejected,
 		"control_reseeded_verifies": reseeded_verifies, "control_reseeded_and_values_differ": reseeded_differs,
+		"prove_phases": prove_phases,
 		"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>(),
 		"lookups": proven.lookup_s.iter().map(|(n, d, t)| serde_json::json!({"name": n, "leaf_log": d, "prove_s": t})).collect::<Vec<_>>()});
-	println!("{out}");
-	ensure!(control_rejected, "a flipped committed bit was accepted");
-	ensure!(mult_rejected != Some(false), "a flipped multiplicity bit was accepted");
-	ensure!(public_rejected != Some(false), "an altered public init row was accepted");
-	ensure!(univariate_rejected == Some(true) && a_star_rejected == Some(true), "a tampered AND-check value was accepted or not found");
-	ensure!(reseeded_verifies && reseeded_differs, "the reseeded proof failed or repeated an AND-check value");
-	Ok(())
+    println!("{out}");
+    ensure!(control_rejected, "a flipped committed bit was accepted");
+    ensure!(
+        mult_rejected != Some(false),
+        "a flipped multiplicity bit was accepted"
+    );
+    ensure!(
+        public_rejected != Some(false),
+        "an altered public init row was accepted"
+    );
+    ensure!(
+        univariate_rejected == Some(true) && a_star_rejected == Some(true),
+        "a tampered AND-check value was accepted or not found"
+    );
+    ensure!(
+        reseeded_verifies && reseeded_differs,
+        "the reseeded proof failed or repeated an AND-check value"
+    );
+    Ok(())
 }

@@ -20,20 +20,21 @@ use binius_math::FieldBuffer;
 use binius_transcript::{ProverTranscript, VerifierTranscript};
 use rand::CryptoRng;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::{
     andcheck::{self, AndCells, AndEnd},
-    batch::{prove_claims, verify_claims, Claim, Term},
+    batch::{prove_claims_timed, verify_claims_timed, Claim, Term},
     build_oracle, commit_order,
     gkr::{prove_tree, tree_layers, verify_tree, Cells},
     lookup::{self, Lookup},
-    transparent::{parse_fields, PublicField, Transparent},
     prover_ntt,
+    transparent::{parse_fields, PublicField, RowPoint, Transparent},
     wiring::{pack_words, x_term, y_terms},
     Challenger, Layout, StdHashSuite, B128, P,
 };
 
-const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-2";
+const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-3";
 
 /// An XOR-form: (column, row shift) terms and a constant bit.
 pub type Form = (Vec<(usize, u8)>, bool);
@@ -54,32 +55,12 @@ impl Domain {
         1 << self.lb
     }
 
-    /// The verifier's copy: forms and descriptors; the transparent columns are derived.
+    /// The verifier's copy: forms and descriptors, no words.
     pub fn public(&self) -> Self {
-        let rows = 64 * self.n_blocks() as u64;
-        let mut cols = vec![Vec::new(); self.cols.len()];
-        for (f, field) in self.fields.iter().enumerate() {
-            let (idx, bits): (Vec<usize>, Vec<u8>) = self
-                .transparent
-                .iter()
-                .enumerate()
-                .filter_map(|(c, t)| match t {
-                    Some(t @ Transparent::Bit { bit, field })
-                        if *field == f && t.needs_words(&self.fields, rows) =>
-                    {
-                        Some((c, *bit))
-                    }
-                    _ => None,
-                })
-                .unzip();
-            for (c, words) in idx.into_iter().zip(field.columns(&bits, self.n_blocks())) {
-                cols[c] = words;
-            }
-        }
         Self {
             name: self.name.clone(),
             lb: self.lb,
-            cols,
+            cols: vec![Vec::new(); self.cols.len()],
             transparent: self.transparent.clone(),
             fields: self.fields.clone(),
             rels: self.rels.clone(),
@@ -91,14 +72,26 @@ impl Domain {
 pub struct Relation {
     pub domains: Vec<Domain>,
     pub lookups: Vec<Lookup>,
+    /// SHA-256 of [`description_bytes`], computed once; the statement carries it.
+    pub description: [u8; 32],
 }
 
 impl Relation {
-    /// The verifier's copy: forms, transparent columns and lookups only.
+    pub fn new(domains: Vec<Domain>, lookups: Vec<Lookup>) -> Self {
+        let description = Sha256::digest(description_bytes(&domains, &lookups)).into();
+        Self {
+            domains,
+            lookups,
+            description,
+        }
+    }
+
+    /// The verifier's copy: forms, descriptors and lookups only.
     pub fn public(&self) -> Self {
         Self {
             domains: self.domains.iter().map(Domain::public).collect(),
             lookups: self.lookups.clone(),
+            description: self.description,
         }
     }
 }
@@ -192,10 +185,7 @@ pub fn load(path: &Path) -> Result<Relation> {
         });
     }
     let lookups = lookup::parse(&doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
-    Ok(Relation {
-        domains: out,
-        lookups,
-    })
+    Ok(Relation::new(out, lookups))
 }
 
 pub(crate) fn shifted(col: &[Word], b: usize, s: u8) -> u64 {
@@ -237,6 +227,7 @@ pub(crate) fn lagrange_byte_tables(lag: &[B128; 64]) -> [[B128; 256]; 8] {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn column_eval(col: &[Word], s: u8, tables: &[[B128; 256]; 8], eq_lo: &[B128]) -> B128 {
     (0..col.len())
         .filter_map(|b| {
@@ -323,40 +314,86 @@ fn place(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)>
     Ok((layout, offsets, witness))
 }
 
-fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
-    let domains = &rel.domains;
-    let mut b = layout.statement_bytes();
-    b.extend_from_slice(DOMAIN_RELATION);
-    let n = |b: &mut Vec<u8>, x: usize| b.extend_from_slice(&(x as u64).to_le_bytes());
-    n(&mut b, domains.len());
+fn push_len(b: &mut Vec<u8>, x: usize) {
+    b.extend_from_slice(&(x as u64).to_le_bytes());
+}
+
+/// The relation's structure, a protocol constant whose digest the statement carries: the domain
+/// names and column counts, each column's kind (committed, range, or bit `i` of field `f`), which
+/// fields are named constants, the relations' forms and the lookups' structure.
+fn description_bytes(domains: &[Domain], lookups: &[Lookup]) -> Vec<u8> {
+    let mut b = DOMAIN_RELATION.to_vec();
+    push_len(&mut b, domains.len());
     for d in domains {
-        n(&mut b, d.name.len());
+        push_len(&mut b, d.name.len());
         b.extend_from_slice(d.name.as_bytes());
-        n(&mut b, d.lb);
-        n(&mut b, d.cols.len());
+        push_len(&mut b, d.cols.len());
         for t in &d.transparent {
             match t {
                 None => b.push(0),
-                Some(Transparent::Range { lo, hi, neg }) => {
-                    b.push(1);
-                    n(&mut b, *lo as usize);
-                    n(&mut b, *hi as usize);
-                    b.push(u8::from(*neg));
-                }
+                Some(Transparent::Range { .. }) => b.push(1),
                 Some(Transparent::Bit { bit, field }) => {
                     b.push(2);
                     b.push(*bit);
-                    n(&mut b, *field);
+                    push_len(&mut b, *field);
                 }
             }
         }
-        n(&mut b, d.fields.len());
+        push_len(&mut b, d.fields.len());
         for f in &d.fields {
-            n(&mut b, f.offset as usize);
-            n(&mut b, f.upto as usize);
-            n(&mut b, f.start as usize);
-            n(&mut b, f.values.len());
+            match f.constant {
+                None => b.push(0),
+                Some(c) => {
+                    b.push(1);
+                    push_len(&mut b, c.name().len());
+                    b.extend_from_slice(c.name().as_bytes());
+                }
+            }
+        }
+        push_len(&mut b, d.rels.len());
+        for r in &d.rels {
+            for (terms, k) in r {
+                push_len(&mut b, terms.len());
+                for &(c, s) in terms {
+                    push_len(&mut b, c);
+                    b.push(s);
+                }
+                b.push(u8::from(*k));
+            }
+        }
+    }
+    push_len(&mut b, lookups.len());
+    for lk in lookups {
+        b.extend_from_slice(&lk.description_bytes());
+    }
+    b
+}
+
+/// The statement: the layout, the description digest, then per domain its size, the row ranges and
+/// the fields that are not named constants, and per lookup its block sizes and public runs.
+fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
+    let mut b = layout.statement_bytes();
+    b.extend_from_slice(&rel.description);
+    for d in &rel.domains {
+        push_len(&mut b, d.lb);
+        for t in d.transparent.iter().flatten() {
+            if let Transparent::Range { lo, hi, neg } = t {
+                push_len(&mut b, *lo as usize);
+                push_len(&mut b, *hi as usize);
+                b.push(u8::from(*neg));
+            }
+        }
+        for f in d.fields.iter().filter(|f| f.constant.is_none()) {
+            push_len(&mut b, f.offset as usize);
+            push_len(&mut b, f.upto as usize);
+            push_len(&mut b, f.start as usize);
+            push_len(&mut b, f.values.len());
             // the values at their least width (one byte for text)
+            if let Some(bytes) = f.bytes() {
+                b.push(1);
+                b.extend_from_slice(bytes);
+                continue;
+            }
             let width = f
                 .values
                 .iter()
@@ -369,21 +406,9 @@ fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
                 b.extend_from_slice(&v.to_le_bytes()[..width]);
             }
         }
-        n(&mut b, d.rels.len());
-        for r in &d.rels {
-            for (terms, k) in r {
-                n(&mut b, terms.len());
-                for &(c, s) in terms {
-                    n(&mut b, c);
-                    b.push(s);
-                }
-                b.push(u8::from(*k));
-            }
-        }
     }
-    n(&mut b, rel.lookups.len());
     for lk in &rel.lookups {
-        b.extend_from_slice(&lk.bytes());
+        b.extend_from_slice(&lk.instance_bytes());
     }
     b
 }
@@ -450,8 +475,7 @@ pub(crate) fn prefix_terms(
 ) -> Result<(Vec<Term>, B128)> {
     let lbp = p.len();
     ensure!(lbp >= 1 && lbp < d.lb, "{}: prefix length", d.name);
-    let eq_lo = eq_table(p);
-    let tables = lagrange_byte_tables(lag);
+    let point = RowPoint::new(lag, p);
     let mut value = B128::ZERO;
     let mut terms = Vec::new();
     for (c, a) in alpha.iter().enumerate() {
@@ -464,9 +488,7 @@ pub(crate) fn prefix_terms(
             continue;
         }
         if let Some(t) = &d.transparent[c] {
-            value += a[0]
-                * t.eval(&d.fields, lag, p, 0)
-                    .unwrap_or_else(|| column_eval(&d.cols[c][..1 << lbp], 0, &tables, &eq_lo));
+            value += a[0] * t.eval(&d.fields, &point, 0);
         } else {
             let off = offs[c].context("committed column without an offset")?;
             terms.push(x_term(off, lbp, lag, p, &[a[0]]));
@@ -488,8 +510,7 @@ pub(crate) fn linear_terms(
     let lb = d.lb;
     ensure!(p.len() == lb, "{}: block point length", d.name);
     let mut value = B128::ZERO;
-    let eq_lo = eq_table(p);
-    let tables = lagrange_byte_tables(lag);
+    let point = RowPoint::new(lag, p);
     // committed columns are back to back from `first`, one coefficient each per shift
     let size = 1usize << (lb - 1);
     let first = offs.iter().flatten().copied().min();
@@ -502,9 +523,7 @@ pub(crate) fn linear_terms(
                 continue;
             }
             if let Some(t) = &d.transparent[c] {
-                value += w
-                    * t.eval(&d.fields, lag, p, s)
-                        .unwrap_or_else(|| column_eval(&d.cols[c], s, &tables, &eq_lo));
+                value += w * t.eval(&d.fields, &point, s);
             } else {
                 let off = offs[c].context("committed column without an offset")?;
                 let i = (off - first.context("no committed column")?) / size;
@@ -562,13 +581,31 @@ pub struct Proven {
     pub and_s: f64,
     /// Per AND-check, the first univariate value and `A*(p)` as sent (tamper controls).
     pub and_sent: Vec<[B128; 2]>,
+    /// Per prover phase: name, wall seconds, and the process's peak RSS (MiB) at its end.
+    pub phases: Vec<(String, f64, f64)>,
+}
+
+fn lap(phases: &mut Vec<(String, f64, f64)>, clock: &mut std::time::Instant, name: &str) {
+    phases.push((
+        name.to_string(),
+        clock.elapsed().as_secs_f64(),
+        crate::rusage().1,
+    ));
+    *clock = std::time::Instant::now();
 }
 
 pub fn prove(rel: &Relation, mut rng: impl CryptoRng) -> Result<Proven> {
+    let mut phases = Vec::new();
+    let mut clock = std::time::Instant::now();
     let (layout, offsets, witness) = place(rel)?;
+    lap(&mut phases, &mut clock, "place");
     let oracle = build_oracle(&layout, &witness, &mut rng)?;
     drop(witness);
-    prove_with_oracle(rel, &layout, &offsets, &oracle, rng)
+    lap(&mut phases, &mut clock, "oracle");
+    let mut proven = prove_with_oracle(rel, &layout, &offsets, &oracle, rng)?;
+    phases.append(&mut proven.phases);
+    proven.phases = phases;
+    Ok(proven)
 }
 
 /// The mask cells of each lookup's tree, in order after the layout's extra offset.
@@ -614,6 +651,8 @@ pub fn prove_with_oracle(
     rng: impl CryptoRng,
 ) -> Result<Proven> {
     let domains = &rel.domains;
+    let mut phases = Vec::new();
+    let mut clock = std::time::Instant::now();
     let compiler = layout.compiler();
     let prover_compiler = BaseFoldProverCompiler::<P, _>::from_verifier_compiler(
         &compiler,
@@ -629,7 +668,10 @@ pub fn prove_with_oracle(
             rng,
             GlobalAllocator,
         );
-    let handle = channel.send_oracle(commit_order(oracle).as_view());
+    lap(&mut phases, &mut clock, "ntt and channel");
+    let committed = commit_order(oracle);
+    let handle = channel.send_oracle(committed.as_view());
+    lap(&mut phases, &mut clock, "commit");
     let mut claims = Vec::new();
     let t_and = std::time::Instant::now();
     let mut and_sent = Vec::new();
@@ -644,6 +686,7 @@ pub fn prove_with_oracle(
         claims.push(end.claim);
     }
     let and_s = t_and.elapsed().as_secs_f64();
+    lap(&mut phases, &mut clock, "and-check");
     let n_terms = claims.iter().map(|c| c.terms.len()).sum();
     let mut lookup_s = Vec::new();
     for (lk, cells) in rel.lookups.iter().zip(lookup_cells(layout, rel)) {
@@ -662,9 +705,12 @@ pub fn prove_with_oracle(
         claims.push(leaf);
         lookup_s.push((lk.name.clone(), pl.n, t.elapsed().as_secs_f64()));
     }
+    lap(&mut phases, &mut clock, "lookups");
     debug_assert!(claims.iter().all(|c| c.holds_on(oracle)));
-    prove_claims(&mut channel, handle, layout, oracle, &claims)?;
+    prove_claims_timed(&mut channel, handle, layout, oracle, &committed, &claims, &mut phases)?;
+    lap(&mut phases, &mut clock, "batch (total)");
     channel.finish();
+    lap(&mut phases, &mut clock, "opening");
     Ok(Proven {
         proof: transcript.finalize(),
         log_elems: layout.log_elems,
@@ -672,32 +718,35 @@ pub fn prove_with_oracle(
         lookup_s,
         and_s,
         and_sent,
+        phases,
     })
 }
 
-/// Verifies with the public part of each domain only.
-pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<()> {
-    verify_timed(rel, proof).map(|_| ())
+/// Verifies against the public relation ([`Relation::public`]); column words, if present, are
+/// never read.
+pub fn verify(public: &Relation, proof: Vec<u8>) -> Result<()> {
+    verify_timed(public, proof).map(|_| ())
 }
 
 /// [`verify`], returning the seconds spent in each phase.
-pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>> {
+pub fn verify_timed(public: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>> {
     let mut phases = Vec::new();
     let mut clock = std::time::Instant::now();
     let mut lap = |phases: &mut Vec<(String, f64)>, name: &str| {
         phases.push((name.to_string(), clock.elapsed().as_secs_f64()));
         clock = std::time::Instant::now();
     };
-    let public = rel.public();
-    lap(&mut phases, "setup: derive transparent");
     // the placement depends only on shapes and the transparent flags
-    let (layout, offsets) = placement(&public)?;
+    let (layout, offsets) = placement(public)?;
     let compiler = layout.compiler();
     lap(&mut phases, "setup: placement and compiler");
     let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
-    let statement = statement_bytes(&layout, &public);
+    let statement = statement_bytes(&layout, public);
     transcript.observe().write_bytes(&statement);
-    lap(&mut phases, &format!("setup: statement ({} B)", statement.len()));
+    lap(
+        &mut phases,
+        &format!("setup: statement ({} B)", statement.len()),
+    );
     {
         let mut channel =
             compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _>(&mut transcript);
@@ -710,7 +759,7 @@ pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>
             .domains
             .iter()
             .zip(&offsets)
-            .zip(and_cells(&layout, &public))
+            .zip(and_cells(&layout, public))
         {
             let Some(cells) = cells else { continue };
             let end = andcheck::verify(&mut channel, cells, log_constraints(d))
@@ -720,7 +769,7 @@ pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>
             claims.push(end.claim);
         }
         lap(&mut phases, "and-check");
-        for (lk, cells) in public.lookups.iter().zip(lookup_cells(&layout, &public)) {
+        for (lk, cells) in public.lookups.iter().zip(lookup_cells(&layout, public)) {
             let gamma = IPVerifierChannel::sample(&mut channel);
             let alpha = IPVerifierChannel::sample(&mut channel);
             let pl = lk.placement(&public.domains);
@@ -742,8 +791,8 @@ pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>
             claims.push(leaf);
             lap(&mut phases, &format!("{} tree", lk.name));
         }
-        verify_claims(&mut channel, handle, &layout, &claims)?;
-        lap(&mut phases, "batch");
+        verify_claims_timed(&mut channel, handle, &layout, &claims, &mut phases)?;
+        lap(&mut phases, "batch (total)");
         channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
         lap(&mut phases, "opening");
     }
@@ -752,4 +801,3 @@ pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>
         .map_err(|e| anyhow!("transcript: {e}"))?;
     Ok(phases)
 }
-

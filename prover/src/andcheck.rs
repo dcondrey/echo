@@ -480,11 +480,14 @@ mod tests {
     /// subset sum nonzero.
     #[test]
     fn the_fixed_zerocheck_weights_are_independent_over_gf2() {
-        let e = eq_table(&zerocheck_point(Vec::new(), 3));
-        assert_eq!(e.len(), 8);
-        for subset in 1..256usize {
-            let sum: B128 = (0..8).filter(|b| subset >> b & 1 == 1).map(|b| e[b]).sum();
-            assert_ne!(sum, B128::ZERO, "subset {subset:#010b}");
+        // log_n < 3 has no sampled coordinate, so its fixed weights carry soundness alone
+        for log_n in 1..=3 {
+            let e = eq_table(&zerocheck_point(Vec::new(), log_n));
+            assert_eq!(e.len(), 1 << log_n);
+            for subset in 1..1usize << e.len() {
+                let sum: B128 = (0..e.len()).filter(|b| subset >> b & 1 == 1).map(|b| e[b]).sum();
+                assert_ne!(sum, B128::ZERO, "log_n {log_n} subset {subset:#010b}");
+            }
         }
     }
 

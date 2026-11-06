@@ -447,9 +447,12 @@ that this document does not provide.
 
 T is laid out in this order:
 
-1. the witness columns;
-2. a mask block holding the batching sumcheck's mask, aligned to a power of
-   two;
+1. the witness columns, from element 0 in the placement order of
+   {{packed}};
+2. the mask block: the batching sumcheck's `1 + 3 (l + 7)` mask cells, then
+   the extra cells, in an aligned block of `2^ceil(log2(n_mask))` elements
+   directly below the pad, so its offset is
+   `((2^l - 2^12) >> b) - 1) << b` for `b` that block's log size;
 3. the extra cells of the sub-protocols, allocated in statement order: for
    the packed relation ({{packed}}) each lookup's tree cells, then each
    constrained domain's AND-check cells; for the composite protocol each
@@ -459,6 +462,12 @@ T is laid out in this order:
 
 Unused cells are zero. Every mask cell and pad element MUST be drawn from a
 cryptographically secure random number generator, freshly for each proof.
+
+`l` is not a free parameter: it is the least integer above 12 for which the
+witness columns end at or below the mask block's offset, the mask block
+takes at most a quarter of T, and the pad covers every opened position plus
+the 128 ring-switch values. Prover and verifier derive it from the statement
+alone, and the `layout` bytes of {{wire}} record it.
 
 The committed message is T in commitment order: with 2^l elements, element
 i of the message is element `bitrev_l(i) XOR H` of T, where bitrev_l
@@ -875,6 +884,13 @@ protocol constant for a fixed profile; its digest is precomputed. The
 relation's remaining public inputs ({{relation}}) that the packed relation
 does not yet carry (the session identifier and the checkpoint values) will
 be added when the binding gadget is arithmetized.
+
+Domains appear in the byte order of their names, and a domain's fields
+likewise; columns, relations, lookups and public runs keep the export's
+order. A lookup's coordinate sets are numbered in the order its blocks are
+listed: for a lookup given as two sides, the blocks of side 0 then side 1;
+otherwise the query blocks, then one set per table entry, whose
+multiplicity-bit forms are the table blocks of twist 0, 1, 2, ... in order.
 
 The message order of the packed relation protocol ({{packed}}) is given
 below. Values are field elements of 16 bytes; a root is 32 bytes. `l` is

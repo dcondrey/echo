@@ -39,7 +39,7 @@ fn main() -> Result<()> {
 		.iter()
 		.enumerate()
 		.find_map(|(di, d)| {
-			d.rels.iter().flat_map(|r| r.iter().flat_map(|f| f.0.iter())).find(|(c, _)| !d.transparent[*c]).map(|&(c, _)| (di, c))
+			d.rels.iter().flat_map(|r| r.iter().flat_map(|f| f.0.iter())).find(|(c, _)| d.transparent[*c].is_none()).map(|&(c, _)| (di, c))
 		})
 		.ok_or_else(|| anyhow::anyhow!("no committed column in any relation"))?;
 	let at = offsets[di][c].ok_or_else(|| anyhow::anyhow!("no offset"))?;

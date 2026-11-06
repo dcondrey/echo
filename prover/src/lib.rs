@@ -325,6 +325,7 @@ pub mod zerocheck;
 pub mod sumcheck;
 pub mod lookup;
 pub mod relation;
+pub mod transparent;
 pub mod wiring;
 
 #[cfg(test)]

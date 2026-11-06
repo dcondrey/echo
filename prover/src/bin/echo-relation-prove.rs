@@ -139,7 +139,7 @@ fn main() -> Result<()> {
                     .map(parse_word)
                     .collect::<Result<Vec<_>>>()?,
             };
-            let s = if col["transparent"].as_bool() == Some(true) {
+            let s = if col["transparent"].as_bool() != Some(false) {
                 let b = l.constants.len() as u32;
                 l.constants.extend(ws);
                 Slot::Const(b)

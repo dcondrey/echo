@@ -24,14 +24,16 @@ use serde_json::Value;
 use crate::{
     andcheck::{self, AndCells, AndEnd},
     batch::{prove_claims, verify_claims, Claim, Term},
+    build_oracle, commit_order,
     gkr::{prove_tree, tree_layers, verify_tree, Cells},
     lookup::{self, Lookup},
-    build_oracle, commit_order, prover_ntt,
+    transparent::{parse_fields, PublicField, Transparent},
+    prover_ntt,
     wiring::{pack_words, x_term, y_terms},
     Challenger, Layout, StdHashSuite, B128, P,
 };
 
-const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation";
+const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-2";
 
 /// An XOR-form: (column, row shift) terms and a constant bit.
 pub type Form = (Vec<(usize, u8)>, bool);
@@ -39,8 +41,11 @@ pub type Form = (Vec<(usize, u8)>, bool);
 pub struct Domain {
     pub name: String,
     pub lb: usize,
+    /// Every column's words; a transparent column's are derived from its descriptor.
     pub cols: Vec<Vec<Word>>,
-    pub transparent: Vec<bool>,
+    /// Per column, its descriptor if transparent.
+    pub transparent: Vec<Option<Transparent>>,
+    pub fields: Vec<PublicField>,
     pub rels: Vec<[Form; 3]>,
 }
 
@@ -49,19 +54,34 @@ impl Domain {
         1 << self.lb
     }
 
-    /// The verifier's copy: forms and transparent columns only.
+    /// The verifier's copy: forms and descriptors; the transparent columns are derived.
     pub fn public(&self) -> Self {
-        let cols = self
-            .cols
-            .iter()
-            .zip(&self.transparent)
-            .map(|(c, &t)| if t { c.clone() } else { Vec::new() })
-            .collect();
+        let rows = 64 * self.n_blocks() as u64;
+        let mut cols = vec![Vec::new(); self.cols.len()];
+        for (f, field) in self.fields.iter().enumerate() {
+            let (idx, bits): (Vec<usize>, Vec<u8>) = self
+                .transparent
+                .iter()
+                .enumerate()
+                .filter_map(|(c, t)| match t {
+                    Some(t @ Transparent::Bit { bit, field })
+                        if *field == f && t.needs_words(&self.fields, rows) =>
+                    {
+                        Some((c, *bit))
+                    }
+                    _ => None,
+                })
+                .unzip();
+            for (c, words) in idx.into_iter().zip(field.columns(&bits, self.n_blocks())) {
+                cols[c] = words;
+            }
+        }
         Self {
             name: self.name.clone(),
             lb: self.lb,
             cols,
             transparent: self.transparent.clone(),
+            fields: self.fields.clone(),
             rels: self.rels.clone(),
         }
     }
@@ -95,10 +115,7 @@ fn parse_form(f: &Value, n_cols: usize) -> Result<Form> {
             ))
         })
         .collect::<Result<Vec<_>>>()?;
-    ensure!(
-        t.iter().all(|&(c, s)| c < n_cols && s <= 1),
-        "bad term"
-    );
+    ensure!(t.iter().all(|&(c, s)| c < n_cols && s <= 1), "bad term");
     Ok((t, f["k"].as_u64() == Some(1)))
 }
 
@@ -139,10 +156,25 @@ pub fn load(path: &Path) -> Result<Relation> {
                     .collect::<Result<Vec<_>>>()?,
             });
         }
+        let rows = 64 * n_blocks as u64;
+        let named = parse_fields(&d["fields"], rows).with_context(|| name.clone())?;
         let transparent = columns
             .iter()
-            .map(|c| c["transparent"].as_bool() == Some(true))
-            .collect();
+            .enumerate()
+            .map(|(c, col)| {
+                Transparent::parse(&col["transparent"], &named, rows)
+                    .with_context(|| format!("{name}: column {c}"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let fields: Vec<PublicField> = named.into_iter().map(|(_, f)| f).collect();
+        for (c, t) in transparent.iter().enumerate() {
+            if let Some(t) = t {
+                ensure!(
+                    t.words(&fields, n_blocks) == cols[c],
+                    "{name}: transparent column {c} differs from its descriptor"
+                );
+            }
+        }
         let form = |f: &Value| parse_form(f, columns.len()).with_context(|| name.clone());
         let rels = d["relations"]
             .as_array()
@@ -155,6 +187,7 @@ pub fn load(path: &Path) -> Result<Relation> {
             lb: n_blocks.trailing_zeros() as usize,
             cols,
             transparent,
+            fields,
             rels,
         });
     }
@@ -234,8 +267,8 @@ fn placement(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
         offsets[i] = d
             .transparent
             .iter()
-            .map(|&t| {
-                (!t).then(|| {
+            .map(|t| {
+                t.is_none().then(|| {
                     let o = next;
                     next += size;
                     o
@@ -301,12 +334,39 @@ fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
         b.extend_from_slice(d.name.as_bytes());
         n(&mut b, d.lb);
         n(&mut b, d.cols.len());
-        for (c, &t) in d.transparent.iter().enumerate() {
-            b.push(u8::from(t));
-            if t {
-                d.cols[c]
-                    .iter()
-                    .for_each(|w| b.extend_from_slice(&w.0.to_le_bytes()));
+        for t in &d.transparent {
+            match t {
+                None => b.push(0),
+                Some(Transparent::Range { lo, hi, neg }) => {
+                    b.push(1);
+                    n(&mut b, *lo as usize);
+                    n(&mut b, *hi as usize);
+                    b.push(u8::from(*neg));
+                }
+                Some(Transparent::Bit { bit, field }) => {
+                    b.push(2);
+                    b.push(*bit);
+                    n(&mut b, *field);
+                }
+            }
+        }
+        n(&mut b, d.fields.len());
+        for f in &d.fields {
+            n(&mut b, f.offset as usize);
+            n(&mut b, f.upto as usize);
+            n(&mut b, f.start as usize);
+            n(&mut b, f.values.len());
+            // the values at their least width (one byte for text)
+            let width = f
+                .values
+                .iter()
+                .map(|v| (8 - v.leading_zeros() / 8) as usize)
+                .max()
+                .unwrap_or(0)
+                .max(1);
+            b.push(width as u8);
+            for v in &f.values {
+                b.extend_from_slice(&v.to_le_bytes()[..width]);
             }
         }
         n(&mut b, d.rels.len());
@@ -330,7 +390,7 @@ fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
 
 /// The placement, for controls that tamper with the witness before committing.
 pub fn place_for_test(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
-	place(rel)
+    place(rel)
 }
 
 const fn log_constraints(d: &Domain) -> usize {
@@ -347,7 +407,11 @@ fn wiring_claim(
 ) -> Result<Claim> {
     let lb = d.lb;
     let p = &end.point;
-    ensure!(p.len() == log_constraints(d), "{}: eval point length", d.name);
+    ensure!(
+        p.len() == log_constraints(d),
+        "{}: eval point length",
+        d.name
+    );
     let lag = andcheck::bit_weights(end.z);
     let eq_hi = eq_table(&p[lb..]);
     let pows = [B128::ONE, lambda, lambda * lambda];
@@ -391,12 +455,18 @@ pub(crate) fn prefix_terms(
     let mut value = B128::ZERO;
     let mut terms = Vec::new();
     for (c, a) in alpha.iter().enumerate() {
-        ensure!(a[1] == B128::ZERO, "{}: shifted read in a prefix block", d.name);
+        ensure!(
+            a[1] == B128::ZERO,
+            "{}: shifted read in a prefix block",
+            d.name
+        );
         if a[0] == B128::ZERO {
             continue;
         }
-        if d.transparent[c] {
-            value += a[0] * column_eval(&d.cols[c][..1 << lbp], 0, &tables, &eq_lo);
+        if let Some(t) = &d.transparent[c] {
+            value += a[0]
+                * t.eval(&d.fields, lag, p, 0)
+                    .unwrap_or_else(|| column_eval(&d.cols[c][..1 << lbp], 0, &tables, &eq_lo));
         } else {
             let off = offs[c].context("committed column without an offset")?;
             terms.push(x_term(off, lbp, lag, p, &[a[0]]));
@@ -431,12 +501,18 @@ pub(crate) fn linear_terms(
             if w == B128::ZERO {
                 continue;
             }
-            if d.transparent[c] {
-                value += w * column_eval(&d.cols[c], s, &tables, &eq_lo);
+            if let Some(t) = &d.transparent[c] {
+                value += w
+                    * t.eval(&d.fields, lag, p, s)
+                        .unwrap_or_else(|| column_eval(&d.cols[c], s, &tables, &eq_lo));
             } else {
                 let off = offs[c].context("committed column without an offset")?;
                 let i = (off - first.context("no committed column")?) / size;
-                ensure!(i < n_committed, "{}: committed columns are not back to back", d.name);
+                ensure!(
+                    i < n_committed,
+                    "{}: committed columns are not back to back",
+                    d.name
+                );
                 coeffs[s as usize][i] = w;
             }
         }
@@ -512,7 +588,11 @@ fn lookup_cells(layout: &Layout, rel: &Relation) -> Vec<Cells> {
 /// Each domain's AND-check cells, after the lookups' (none for a domain without relations).
 fn and_cells(layout: &Layout, rel: &Relation) -> Vec<Option<AndCells>> {
     let mut base = layout.extra_offset()
-        + rel.lookups.iter().map(|lk| lk.n_cells(&rel.domains)).sum::<usize>();
+        + rel
+            .lookups
+            .iter()
+            .map(|lk| lk.n_cells(&rel.domains))
+            .sum::<usize>();
     rel.domains
         .iter()
         .map(|d| {
@@ -609,22 +689,29 @@ pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>
         clock = std::time::Instant::now();
     };
     let public = rel.public();
+    lap(&mut phases, "setup: derive transparent");
     // the placement depends only on shapes and the transparent flags
     let (layout, offsets) = placement(&public)?;
     let compiler = layout.compiler();
+    lap(&mut phases, "setup: placement and compiler");
     let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
-    transcript
-        .observe()
-        .write_bytes(&statement_bytes(&layout, &public));
+    let statement = statement_bytes(&layout, &public);
+    transcript.observe().write_bytes(&statement);
+    lap(&mut phases, &format!("setup: statement ({} B)", statement.len()));
     {
         let mut channel =
             compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _>(&mut transcript);
         let handle = channel
             .recv_oracle(1 << layout.log_elems, true)
             .map_err(|e| anyhow!("oracle: {e}"))?;
-        lap(&mut phases, "setup");
+        lap(&mut phases, "setup: oracle");
         let mut claims = Vec::new();
-        for ((d, offs), cells) in public.domains.iter().zip(&offsets).zip(and_cells(&layout, &public)) {
+        for ((d, offs), cells) in public
+            .domains
+            .iter()
+            .zip(&offsets)
+            .zip(and_cells(&layout, &public))
+        {
             let Some(cells) = cells else { continue };
             let end = andcheck::verify(&mut channel, cells, log_constraints(d))
                 .with_context(|| format!("{}: AND-check", d.name))?;
@@ -637,13 +724,20 @@ pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>
             let gamma = IPVerifierChannel::sample(&mut channel);
             let alpha = IPVerifierChannel::sample(&mut channel);
             let pl = lk.placement(&public.domains);
-            let factor =
-                lookup::public_factor(&lk.public, lk.sets[0].1.len(), gamma, alpha);
+            let factor = lookup::public_factor(&lk.public, lk.sets[0].1.len(), gamma, alpha);
             lap(&mut phases, &format!("{} public", lk.name));
             let end = verify_tree(&mut channel, &cells, pl.n + 1, true, factor)
                 .with_context(|| format!("lookup {}", lk.name))?;
-            let leaf =
-                lookup::leaf_claim(lk, &public.domains, &offsets, &pl, &cells, gamma, alpha, &end)?;
+            let leaf = lookup::leaf_claim(
+                lk,
+                &public.domains,
+                &offsets,
+                &pl,
+                &cells,
+                gamma,
+                alpha,
+                &end,
+            )?;
             claims.extend(end.claims);
             claims.push(leaf);
             lap(&mut phases, &format!("{} tree", lk.name));
@@ -658,3 +752,4 @@ pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>
         .map_err(|e| anyhow!("transcript: {e}"))?;
     Ok(phases)
 }
+

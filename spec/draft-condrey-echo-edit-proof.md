@@ -653,18 +653,70 @@ messages are appended in protocol order, and challenges are sampled from the
 transcript state. Field elements occupy 16 bytes and Merkle roots 32 bytes.
 The BaseFold opening data follows {{BINIUS64}}.
 
-Before any message, the transcript observes the statement bytes:
+Before any message, the transcript observes the statement bytes. For the
+packed relation of `echo-relation-native` (the arithmetization of
+{{arith}} as bit columns, {{ECHO-REPO}} `experiments/wave61-native-prover`)
+they are, with `u64le` a little-endian 64-bit integer and `u8` one byte:
 
 ~~~
-"ECHO-wave61-native-step1" || u64le(l) || u64le(log_inv_rate)
-  || u64le(12) || u64le(extra_cells)
-|| "ECHO-wave61-composite" || instance descriptions
+layout      = "ECHO-wave61-native-step1" || u64le(l)
+              || u64le(log_inv_rate) || u64le(12)
+              || u64le(extra_cells)
+statement   = layout || description_digest || instance
+description_digest = SHA-256(description)
+
+description = "ECHO-wave62-packed-relation-3" || u64le(n_domains)
+              || domain_description* || u64le(n_lookups)
+              || lookup_description*
+domain_description = u64le(len(name)) || name || u64le(n_columns)
+              || column_kind* || u64le(n_fields) || field_kind*
+              || u64le(n_relations) || relation*
+column_kind = u8(0)                            ; committed
+            | u8(1)                            ; row range
+            | u8(2) || u8(bit) || u64le(field) ; bit of a field
+field_kind  = u8(0)                            ; instance data
+            | u8(1) || u64le(len(name)) || name ; named constant
+relation    = form(A) || form(B) || form(C)    ; A & B = C, every row
+form        = u64le(n_terms) || (u64le(column) || u8(shift))*
+              || u8(k)
+lookup_description = u64le(len(name)) || name || u64le(n_sets)
+              || (u64le(domain) || u64le(n_coords) || form*)*
+              || side(queries) || side(table) || u64le(n_public_runs)
+side        = u64le(n_blocks) || (u64le(set) || u64le(twist)
+              || (u8(0) | u8(1) || form(gate)))*
+
+instance    = domain_instance* || lookup_instance*
+domain_instance = u64le(lb) || range* || field*
+range       = u64le(lo) || u64le(hi) || u8(neg)
+              ; per range column, in column order
+field       = u64le(offset) || u64le(upto) || u64le(start)
+              || u64le(n_values) || u8(width) || value*
+              ; per non-constant field, in field order
+value       = the low `width` bytes of the value, little-endian
+lookup_instance = (u64le(rows_log + 1) | u64le(0))*
+              ; per block of both sides, then
+              || public_run*
+public_run  = u64le(start) || u64le(count) || u64le(addr_col)
+              || u64le(addr_w) || u64le(ts_col) || u64le(ts_w)
+              || u64le(ts_offset) || u8(bit)*
 ~~~
 
-Each instance description is length-prefixed. It lists the instance's row
-count, its columns as (block index, log bit width), its next-row columns, its
-public-column tags and its constraint degrees. The relation's public inputs
-({{relation}}) will be added to these bytes when the arithmetization is fixed.
+
+A row range column is `neg XOR (lo <= z < hi)` on row `z`. A public field has
+value `z + offset` on rows `z < upto`, XOR `values[z - start]` on rows
+`start <= z < start + n_values`, and zero elsewhere; column `bit` of
+`field` is that bit of the value. `width` is the least number of bytes that
+holds every value, at least 1. The one named constant is
+`UTF8-DFA-RFC3629`: 4096 rows, row `256 s + b` holding
+`s | b << 4 | dfa(s, b) << 12` for the 4-bit state `s` (0 accepts, 8
+rejects) and byte `b` of the UTF-8 automaton of {{RFC3629}}; its field
+is `offset 0, upto 0, start 1` with the 4095 nonzero rows. A verifier
+derives every public column from these descriptions and MUST reject an
+export whose column words differ from its descriptor. The description is a
+protocol constant for a fixed profile; its digest is precomputed. The
+relation's remaining public inputs ({{relation}}) that the packed relation
+does not yet carry (the session identifier and the checkpoint values) will
+be added when the binding gadget is arithmetized.
 
 The message order is:
 

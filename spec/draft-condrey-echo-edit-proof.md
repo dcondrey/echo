@@ -466,9 +466,13 @@ message at z, with `z[k] = e[l-1-k]` for `l-1-k < 12` and
 `z[k] = 1 + e[l-1-k]` otherwise; the 7 bit coordinates are unchanged.
 
 The order places the pad on the first 2^12 polynomials of the encoding's
-novel basis. A query opens the message codeword at one position, and up to
-2^12 distinct positions read those polynomials through an invertible
-interpolation matrix, so the opened message values are uniform. Committed in
+novel basis. A query opens the message codeword at the 2^theta positions of
+one coset of the first fold, theta being its arity, and up to 2^12 distinct
+positions read those polynomials through an invertible interpolation
+matrix, so the opened message values are uniform. A layout is valid only if
+`q * 2^theta + 128 <= 2^12` for the query count q; the 128 accounts for the
+ring-switch values that the pad also covers. At rate 1/2, q = 232 and
+theta <= 4 for every supported l, so at most 3712 positions are opened. Committed in
 natural order, the same pad left a kernel of one to six dependent openings in
 39 of 40 sampled 232-query position sets at codeword lengths 2^15 and 2^17.
 

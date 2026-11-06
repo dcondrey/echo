@@ -69,7 +69,13 @@ impl Layout {
 		ensure!(log_elems > LOG_PAD, "log_elems {log_elems} must exceed LOG_PAD {LOG_PAD}");
 		ensure!(log_elems <= 26, "log_elems {log_elems} too large");
 		ensure!((1..=4).contains(&log_inv_rate), "log_inv_rate {log_inv_rate} out of range");
-		Ok(Self { log_elems, log_inv_rate, extra_cells: 0 })
+		let layout = Self { log_elems, log_inv_rate, extra_cells: 0 };
+		let opened = layout.max_opened_positions();
+		ensure!(
+			opened + 128 <= 1 << LOG_PAD,
+			"{opened} opened layer-0 positions and 128 ring-switch values exceed the 2^{LOG_PAD} pad"
+		);
+		Ok(layout)
 	}
 
 	/// A layout whose mask block also holds `extra_cells` cells after the batching mask.
@@ -77,6 +83,13 @@ impl Layout {
 		let layout = Self { extra_cells, ..Self::new(log_elems, log_inv_rate)? };
 		ensure!(layout.n_mask() <= 1 << (log_elems - 2), "{extra_cells} mask cells do not fit");
 		Ok(layout)
+	}
+
+	/// The most layer-0 positions a proof opens: one aligned coset of the first fold's arity
+	/// per query. Hiding needs this plus the 128 ring-switch values to fit in the pad.
+	pub fn max_opened_positions(&self) -> usize {
+		let params = self.compiler();
+		calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate) << params.fri_params().fold_arities()[0]
 	}
 
 	/// First packed-element index of the pad block.
@@ -130,7 +143,7 @@ impl Layout {
 		bytes
 	}
 
-	pub(crate) fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
+	pub fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
 		let merkle = BinaryMerkleTreeScheme::<B128, StdHashSuite>::new();
 		let log_code_len = self.log_elems + self.log_inv_rate;
 		let arity = ConstantArityStrategy::with_optimal_arity::<B128, _>(&merkle, log_code_len).arity;
@@ -152,7 +165,7 @@ impl Layout {
 /// read the pad through an invertible interpolation matrix, so the opened message values are
 /// uniform whatever the rest of `T` holds. As multilinears, `T(e) = M(z)` with
 /// `z[k] = e[l - 1 - k] + HIGH_(l - 1 - k)`.
-pub(crate) const fn logical_index(log_elems: usize, i: usize) -> usize {
+pub const fn logical_index(log_elems: usize, i: usize) -> usize {
 	let high = ((1usize << log_elems) - 1) & !((1usize << LOG_PAD) - 1);
 	(i.reverse_bits() >> (usize::BITS as usize - log_elems)) ^ high
 }

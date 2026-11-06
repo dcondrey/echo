@@ -475,6 +475,19 @@ mod tests {
         }
     }
 
+    /// A violated bit on `D` reaches `R` through GF(2) subset sums of `eq(small, b)`,
+    /// `b` in `{0,1}^3`; soundness with the fixed small-field coordinates needs every nonempty
+    /// subset sum nonzero.
+    #[test]
+    fn the_fixed_zerocheck_weights_are_independent_over_gf2() {
+        let e = eq_table(&zerocheck_point(Vec::new(), 3));
+        assert_eq!(e.len(), 8);
+        for subset in 1..256usize {
+            let sum: B128 = (0..8).filter(|b| subset >> b & 1 == 1).map(|b| e[b]).sum();
+            assert_ne!(sum, B128::ZERO, "subset {subset:#010b}");
+        }
+    }
+
     #[test]
     fn a_false_and_rejects_or_breaks_the_final_claim() {
         // one changed univariate value must reject or break the final claim

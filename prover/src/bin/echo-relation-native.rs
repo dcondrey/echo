@@ -1,6 +1,7 @@
 //! End-to-end native proof of the exported packed-bit ECHO relation ([`relation`]).
 //!
-//! Usage: echo-relation-native EXPORT.json
+//! Usage: echo-relation-native EXPORT.json [--no-controls]
+//! (`--no-controls` proves and verifies once, so the process peak RSS is the honest proof's.)
 //! Prints one JSON line: sizes, prove and verify times, proof size, and two controls that must be
 //! rejected: one committed bit of `T` flipped in a column a relation reads (the AND-check still
 //! runs on the honest columns), one multiplicity bit flipped (read only by its lookup), an altered
@@ -25,6 +26,11 @@ fn main() -> Result<()> {
 	let t2 = Instant::now();
 	let phases = relation::verify_timed(&rel, proven.proof.clone())?;
 	let verify_s = t2.elapsed().as_secs_f64();
+	if std::env::args().any(|a| a == "--no-controls") {
+		println!("{}", serde_json::json!({"export": path, "log_elems": proven.log_elems, "prove_s": prove_s, "and_check_prove_s": proven.and_s,
+			"verify_s": verify_s, "proof_bytes": proven.proof.len()}));
+		return Ok(());
+	}
 	// control: flip row 1 of the first committed column a relation reads (columns read only by
 	// lookups are not bound yet)
 	let (layout, offsets, honest) = relation::place_for_test(&rel)?;

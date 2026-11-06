@@ -8,6 +8,7 @@
 //! `C_A` (p_A = C_A^-1 (y - C_B p_B)), the GF(2) map `p_B -> s(p)` reaches all of L^128. The screen
 //! checks that map's rank on 256 non-pivot pad cells: 32,768 input bits against 16,384 output bits.
 //! Control: a Boolean point z makes w a unit vector, so s sees one cell and the rank collapses.
+//! Cross-check: `omega_rank` is the equivalent L-rank criterion of Lemma O2 (target 128).
 //! Usage: echo-opening-screen LOG_ELEMS SETS
 use anyhow::{ensure, Result};
 use binius_compute::GlobalAllocator;
@@ -114,6 +115,27 @@ fn joint_rank(rref_c: &[Vec<B128>], pivots: &[usize], w: &[B128]) -> usize {
     gf2_rank(vectors)
 }
 
+/// L-rank criterion (Lemma O2): the joint map is onto iff the 128 rows Omega_b = (bit_b(w_k))_k
+/// are L-independent modulo the row space of C. Reduces each Omega row by the RREF pivots of C.
+fn omega_rank(rref_c: &[Vec<B128>], pivots: &[usize], w: &[B128]) -> usize {
+    let mut rows: Vec<Vec<B128>> = (0..128)
+        .map(|b| {
+            w.iter()
+                .map(|&x| if u128::from(x) >> b & 1 == 1 { B128::ONE } else { B128::ZERO })
+                .collect()
+        })
+        .collect();
+    for row in rows.iter_mut() {
+        for (r, &c) in pivots.iter().enumerate() {
+            let f = row[c];
+            if f != B128::ZERO {
+                row.iter_mut().zip(&rref_c[r]).for_each(|(a, &b)| *a += f * b);
+            }
+        }
+    }
+    rref(&mut rows).len()
+}
+
 fn main() -> Result<()> {
     let a: Vec<usize> = std::env::args()
         .skip(1)
@@ -193,7 +215,8 @@ fn main() -> Result<()> {
             "{}",
             serde_json::json!({"log_elems": l, "log_pad": LOG_PAD, "set": s, "queries": q, "arity": arity, "opened": opened,
 				"rank_C": pivots.len(), "joint_rank": joint_rank(&c, &pivots, &w), "target": 128 * 128,
-				"control_boolean_z_rank": joint_rank(&c, &pivots, &wb)})
+				"control_boolean_z_rank": joint_rank(&c, &pivots, &wb),
+				"omega_rank": omega_rank(&c, &pivots, &w), "control_boolean_z_omega_rank": omega_rank(&c, &pivots, &wb)})
         );
     }
     Ok(())

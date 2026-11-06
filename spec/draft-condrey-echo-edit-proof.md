@@ -145,22 +145,23 @@ signed checkpoints and is outside this relation.
 
 This is an experimental -00. It fixes the editing semantics, the piece-table
 encoding, the checkpoint binding and the relation, and it specifies the
-proof-system components and their composition. Two parts are not yet complete
-enough for an independent interoperable implementation:
+proof-system components, their composition, and the packed relation protocol
+({{packed}}) whose statement bytes ({{wire}}) name every committed column and
+relation. Two parts are not yet complete enough for an independent
+interoperable implementation:
 
-1. The arithmetization of the relation into the proof system's constraints
-   ({{arith}}) is specified as a constraint inventory, with a reference checker
-   that agrees with the relation on every tested mutant. Its encoding into
-   the proof system's committed columns is provisional. The proof system meets
-   its performance targets only with a packed-bit constraint phase that this
-   version does not yet specify.
-2. The Fiat-Shamir transcript is specified by reference to a pinned revision
-   of {{BINIUS64}}. A self-contained byte-level description is planned for a
-   later version.
+1. The checkpoint binding gadget ({{arith}}) is specified and enforced by the
+   reference checker at the relation level, but it is not yet part of the
+   proven constraints, and its arithmetization is provisional. The
+   constraint inventory of {{inventory}} is restated over committed bit
+   columns by a reference checker that agrees with the relation on every
+   tested mutant.
+2. The ring switch and the BaseFold opening of the Fiat-Shamir transcript are
+   specified by reference to a pinned revision of {{BINIUS64}}. A
+   self-contained byte-level description is planned for a later version.
 
-The test vectors in {{vectors}} exercise the complete composite proof system on
-a small statement. Vectors for the full relation will follow its
-arithmetization.
+The test vectors in {{vectors}} exercise the composite proof system on a small
+statement. Vectors for the packed relation will follow the binding gadget.
 
 # Conventions and Definitions
 
@@ -943,17 +944,29 @@ publication as an RFC.
 * the reference machine;
 * the constraint-inventory checker (`echo-wave61-air.py`);
 * a Rust implementation of the proof system (`experiments/wave61-native-prover`),
-  which uses the unmodified {{BINIUS64}} crates at commit ca91c46c24d8.
+  which uses the unmodified {{BINIUS64}} crates at commit ca91c46c24d8;
+* a clean-room verifier (`experiments/wave62-verifier`) written from this
+  document, sharing no code with the prover and depending only on the
+  verifier-side {{BINIUS64}} crates.
 
 The Rust implementation covers the oracle commitment and ring switch, claim
-batching, the masked product GKR, the masked zerocheck with next-row and
-public columns, and the composite protocol. Its 38 tests include tamper,
-truncation and statement-binding controls. It does not yet implement the full
-relation.
+batching, the masked product GKR, the masked zerocheck, the composite
+protocol, and the packed relation protocol of {{packed}} over the exported
+relation (all five row domains and six lookups, without the checkpoint
+gadget). Its 47 tests include tamper, truncation and statement-binding
+controls. The clean-room verifier accepts the prover's proofs for three
+fixtures and rejects a flipped byte early in the proof, a flipped byte in
+the opening, and an altered public input.
 
-Measured single-threaded on an Apple M4 at rate 1/2, the commitment, ring
-switch and batching of a 2^23-element oracle prove in 3.85 s. They verify in
-1.2 ms with a 567 KB proof.
+Measured on an Apple M4 (10 cores) at rate 1/2, as the minimum of three
+runs with the load average below 5 for the largest fixture:
+
+| Events | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
+|---|---|---|---|---|---|
+| 1 | 15 | 0.074 | 1.1 | 280,304 | 83 |
+| 1,820 | 18 | 0.165 | 1.4 | 427,616 | 221 |
+| 100,000 | 24 | 2.58 | 2.8 | 767,280 | 9,331 |
+{: title="Measured prover and verifier"}
 
 # Security Considerations {#security}
 

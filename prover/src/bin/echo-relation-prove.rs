@@ -104,6 +104,10 @@ fn main() -> Result<()> {
         "unexpected export format"
     );
     let domains = doc["domains"].as_object().context("domains")?;
+    let bin = match doc["words_file"].as_str() {
+        Some(f) => Some(std::fs::read(std::path::Path::new(&args[0]).with_file_name(f))?),
+        None => None,
+    };
     let chosen: Vec<String> = if args.len() > 1 {
         args[1..].to_vec()
     } else {
@@ -120,19 +124,21 @@ fn main() -> Result<()> {
         let d = domains
             .get(name)
             .ok_or_else(|| anyhow!("no domain {name}"))?;
-        for (c, (col, words)) in d["columns"]
-            .as_array()
-            .context("columns")?
-            .iter()
-            .zip(d["words"].as_array().context("words")?)
-            .enumerate()
-        {
-            let ws = words
-                .as_array()
-                .context("column words")?
-                .iter()
-                .map(parse_word)
-                .collect::<Result<Vec<_>>>()?;
+        let n_words = d["rows"].as_u64().context("rows")? as usize / 64;
+        for (c, col) in d["columns"].as_array().context("columns")?.iter().enumerate() {
+            let ws: Vec<Word> = match &bin {
+                Some(b) => {
+                    let off = d["word_offsets"][c].as_u64().context("word offset")? as usize;
+                    let bytes = b.get(off * 8..(off + n_words) * 8).context("words file too short")?;
+                    bytes.chunks_exact(8).map(|x| Word(u64::from_le_bytes(x.try_into().unwrap()))).collect()
+                }
+                None => d["words"][c]
+                    .as_array()
+                    .context("column words")?
+                    .iter()
+                    .map(parse_word)
+                    .collect::<Result<Vec<_>>>()?,
+            };
             let s = if col["transparent"].as_bool() == Some(true) {
                 let b = l.constants.len() as u32;
                 l.constants.extend(ws);

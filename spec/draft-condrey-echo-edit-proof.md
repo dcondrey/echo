@@ -29,6 +29,15 @@ normative:
     seriesinfo:
       FIPS: "180-4"
     target: https://doi.org/10.6028/NIST.FIPS.180-4
+  FIPS202:
+    title: "SHA-3 Standard: Permutation-Based Hash and Extendable-Output Functions"
+    author:
+      org: National Institute of Standards and Technology
+    date: 2015-08
+    seriesinfo:
+      FIPS: "202"
+    target: https://doi.org/10.6028/NIST.FIPS.202
+  TURBOSHAKE: RFC9861
   BINIUS64:
     title: "Binius64 reference implementation, commit ca91c46c24d8"
     author:
@@ -286,9 +295,10 @@ table, which the capture device and the prover MUST maintain identically.
 The content array starts with the initial document. For each replacement
 with nonempty `inserted`, the device appends `inserted` unless an identical
 byte string was appended earlier, in which case it reuses the earlier
-offset. Before the first event and before each event whose index is a
-checkpoint count ({{binding}}), the array is padded with zero bytes to a
-multiple of 64. The content class C is the smallest power of two that is at
+offset. Before the first event, before each event whose index is a
+checkpoint count ({{binding}}) and after the last event, the array is padded
+with zero bytes to a multiple of 168, the chain block length of {{binding}}.
+The content class C is the smallest power of two that is at
 least 64 and at least the array's length. The array is then padded with zero
 bytes to length C.
 
@@ -341,45 +351,52 @@ one byte pair.
 
 ## Event Records
 
-Each event has an 18-byte record:
+Each event has a record whose first byte gives its kind and its length:
 
-* observe: 18 zero bytes.
+* observe: the single byte 0x00.
 * replace: `0x01 || u32le(row) || u24le(k) || u24le(removed) ||
-  u32le(B) || u24le(L)`, where `(row, k)` is the canonical start position,
-  with row = 0xFFFFFFFF for HEAD.
+  u32le(B) || u24le(L)`, 18 bytes, where `(row, k)` is the canonical start
+  position, with row = 0xFFFFFFFF for HEAD.
 
 Timestamps and selections are not part of the record. {{binding}} explains why.
 
 # Checkpoint Binding {#binding}
 
-Let `H(tag, x1, ..., xk) = SHA-256("echo-bind-v1/" || tag || 0x00 || x1 ||
-... || xk)` {{FIPS180-4}}. For a 32-byte seed s and a byte string X of
-length a multiple of 64, `chain(s, X)` is the sequence
-`s_0 = s`, `s_{i+1} = H("block", s_i, X[64i : 64i+64])`.
+Let `K(M)` be the first 32 bytes of `TurboSHAKE128(M, D = 0x1F)`
+{{TURBOSHAKE}}: the sponge over the permutation Keccak-p\[1600, 12\]
+{{FIPS202}} with a 168-byte rate, which absorbs M in 168-byte blocks and
+then the padding block `0x1F || 0x00^166 || 0x80`. Let `Z(x)` be x followed
+by zero bytes to a length of 168. Quoted strings are ASCII.
 
 The capture device chooses a secret 32-byte blind and a nondecreasing list of
 checkpoint counts `0 = n_0 <= n_1 <= ... <= n_m = E`. It maintains:
 
 * the record stream: the concatenation of event records, zero-padded to a
-  multiple of 64 bytes at each checkpoint count n, that is, before record n,
+  multiple of 168 bytes at each checkpoint count n, that is, before record n,
   or at the end when n = E;
-* `h = chain(H("genesis", session, blind, u32le(L0)), record stream)`;
-* `g = chain(H("content", blind), content array)`.
+* the genesis block `G = Z("echo-bind-v2/genesis" || 0x00 || session ||
+  blind || u32le(L0))`, where session is the 32-byte session identifier;
+* the content block `Q = Z("echo-bind-v2/content" || 0x00 || blind)`.
 
-The checkpoint value for count n is `(h_a, g_b)`. Here `a` is the number of
-64-byte blocks of the record stream before record n, and
-`b = ceil(end_n / 64)`, where end_n is the largest `B + L` over the first n
-replacements, or L0 if larger. `g_b` thus covers every content byte that the
-first n events reference.
+The checkpoint value for count n is `(h, g)`, where
+
+* `h = K(G || S)`, with S the first `168 a` bytes of the record stream and
+  a the number of 168-byte blocks of the record stream before record n;
+* `g = K(Q || T)`, with T the first `168 b` bytes of the content array,
+  `b = ceil(end_n / 168)`, and end_n the largest `B + L` over the first n
+  replacements, or L0 if larger. `g` thus covers every content byte that the
+  first n events reference. The relation requires `168 b <= C`, which holds
+  for an honestly built content array ({{piece}}).
+
+Both messages are whole blocks, so the device keeps one sponge state per
+chain: absorbing a block is one permutation, and a checkpoint value costs
+one more permutation on a copy of the state. In the proof, every permutation
+is one row of the binding gadget ({{gadget}}).
 
 The device signs each checkpoint value. The signature format belongs to the
 capture system and is out of scope. The blind keeps checkpoint values from
 revealing low-entropy content. Timestamps and selections are excluded,
 because no proven output depends on them.
-
-This version uses SHA-256 in H. A later version is expected to replace it
-with a hash whose arithmetization is cheaper. That change will alter the
-profile identifier.
 
 # Statement, Witness and Relation {#relation}
 
@@ -440,7 +457,7 @@ interleaves the message with an equal-length random mask (compare {{D25}}):
 * Reed-Solomon rate 1/2;
 * a query count from upstream `calculate_n_test_queries(96, 1)`, which sets
   the proximity parameter to the unique decoding radius;
-* binary Merkle trees over SHA-256.
+* binary Merkle trees over SHA-256 {{FIPS180-4}}.
 
 Evaluation claims on T's bits are reduced to an evaluation of the packed
 oracle by ring switching {{DP24}}.
@@ -616,7 +633,7 @@ col^(s)(z, p) = sum_b eq(p, b) sum_(i<64) L_i(z) bit_i(word_b^(s))
 
 with `L_i` the Lagrange basis of the 64-point domain `D` below.
 
-### Masked AND-check
+### Masked AND-check {#andcheck}
 
 One AND-check proves a domain's relations; it runs for every domain with
 at least one relation, in domain order. `D || E` is the 128-point image in
@@ -772,51 +789,60 @@ and fuzz suites. The constraint encoding over bit columns, including widths
 and the packed-bit constraint phase needed for the performance targets, is
 left to a later version.
 
-### Checkpoint Binding Gadget
+### Checkpoint Binding Gadget {#gadget}
 
 This subsection is provisional. The reference checker enforces the
-checkpoint binding at the relation level, but the gadget below is neither
-implemented in the reference prover nor priced.
+checkpoint binding at the relation level, and the permutation protocol below
+is implemented and measured as a prototype, but the gadget is not yet part
+of the proven relation.
 
 The checkpoint counts are part of the witness, so the record-stream layout
 is private. The gadget adds three row domains:
 
-* RBLK: one row per 64-byte block of the record stream, at most
-  `ceil((18E + 63(m + 1)) / 64)` rows, with a committed active flag that is
-  1 on a prefix of the rows;
-* CBLK: one row per 64-byte block of the content array, `C / 64` rows at
-  public offsets;
-* HASH: the rows of every SHA-256 compression {{FIPS180-4}} that the chains
-  need.
+* RBLK: one row per 168-byte block of the record stream, at most
+  `ceil((18E + 167(m + 1)) / 168)` rows, with a committed active flag that
+  is 1 on a prefix of the rows;
+* CBLK: one row per 168-byte block of the content array, `floor(C / 168)`
+  rows at public offsets;
+* KECCAK: one row per permutation: the two first blocks G and Q, one row
+  per RBLK and CBLK row, and one padding block per checkpoint value.
 
-Each chain step `H("block", s_i, X)` hashes a 115-byte message, so it is two
-compressions from the standard initial value: the first takes the fixed
-19-byte prefix, `s_i` and the first 13 bytes of X, and the second takes the
-other 51 bytes of X and the fixed padding. A compression is checked round by
-round over 32-bit words. XOR and rotation are linear, and each modular
-addition commits only its carry bits, with one degree-2 constraint per bit.
+A KECCAK row commits the 1,600-bit input state and the 1,344-bit absorbed
+block; its output state is virtual. Consecutive rows of one chain satisfy
+`in(r + 1) = out(r) XOR (block(r + 1) || 0x00^32)`, a linear relation on
+committed columns, so a claim on an output state is a claim on the next
+input. The twelve rounds are proven by a layered GKR. A claim
+`sum_c kappa_c out_k[c](z, p) = V` on round k's output, with one coefficient
+per lane bit c, is reduced to a claim on round k's input by one masked
+sumcheck over the stacked index (c, b), the bit axis skipped univariately as
+in {{andcheck}}. Theta, rho, pi and the complement in chi are GF(2)-linear in
+the input bits and iota is a public constant, so round k is `out = L + A B`
+bitwise with L, A and B linear in the input; the sumcheck reveals masked
+evaluations of L, A and B at the bound point, and the next claim's
+coefficients follow from that wiring. Every round state stays virtual, and
+every revealed value is masked by a cell of T as in {{gkr}}, so a permutation
+costs its committed input and block plus twelve sumchecks over the rows.
 
 Each byte of an active RBLK row carries a stream cursor `(r, o)`: record r,
-offset o in 0 .. 17, or a padding marker. A transition rule advances the
-cursor through the bytes in order. After offset 17 the cursor moves to
-`(r + 1, 0)`. It enters a zero-padding run only when record r + 1 is at a
-checkpoint count, and the run ends at the next multiple of 64. Record bytes
-are looked up in a table of the EVENT rows keyed by `(r, o)`. Padding runs
-are looked up against the private list of checkpoint counts.
+offset o, or a padding marker. A transition rule advances the cursor through
+the bytes in order: an observe record ends at offset 0 and a replace record
+at offset 17, after which the cursor moves to `(r + 1, 0)`. It enters a
+zero-padding run only when record r + 1 is at a checkpoint count, and the
+run ends at the next multiple of 168. Record bytes are looked up in a table
+of the EVENT rows keyed by `(r, o)`. Padding runs are looked up against the
+private list of checkpoint counts.
 
 The chain values reach the statement as follows:
 
-* the RBLK row reached at checkpoint k has state `s_a`, and `(k, s_a)` is
-  looked up in the public list of `h` values;
+* the output state of the RBLK row reached at checkpoint k is the input of
+  a padding row, and the first 32 bytes of that row's output are looked up
+  with k in the public list of h values;
 * the EVENT domain carries a running maximum of `B + L` (at least L0), from
-  which each checkpoint k yields `b = ceil(end_n / 64)`;
-* `(k, g_b)` from the CBLK row b is looked up in the public list of `g`
-  values;
-* the two seeds `H("genesis", session, blind, u32le(L0))` and
-  `H("content", blind)` are two further hashes over the private blind and
-  L0 and the public session identifier.
-
-A later profile that replaces SHA-256 changes only the HASH domain.
+  which each checkpoint k yields `b = ceil(end_n / 168)`;
+* the padding row over CBLK row b is looked up with k in the public list of
+  g values;
+* the first blocks G and Q are rows whose input state is the block itself,
+  formed from the private blind and L0 and the public session identifier.
 
 # Proof Format {#wire}
 
@@ -1077,7 +1103,8 @@ draw fresh randomness for each proof.
 The statement reveals E, the content class C, the final text and
 selection, the session identifier and the checkpoint values. C reveals the
 size of the content array to within a factor of two. The checkpoint values
-are salted chain states and reveal nothing about content without the blind.
+are TurboSHAKE128 outputs of messages that begin with the blind, and reveal
+nothing about content without it.
 Deployments that need to hide E or C must pad them, for example by fixing
 them per deployment.
 
@@ -1170,7 +1197,7 @@ The file also lists the valid proof with single bytes flipped, all rejected.
 | final byte runs match live rows | lookup and count | FBYTE and FINAL |
 | final selection resolves to the public selection | lookup | FINAL |
 | record-stream cursor, padding at checkpoint counts, record-byte lookup | transition and lookup (provisional) | RBLK to EVENT |
-| chain steps: two SHA-256 compressions per block; seeds | per-row and transition (provisional) | HASH, RBLK, CBLK |
+| chain steps: one Keccak-p\[1600, 12\] permutation per block, first blocks, checkpoint paddings | layered GKR and linear chain relation (provisional) | KECCAK, RBLK, CBLK |
 | checkpoint states equal the public (h, g) list | lookup (provisional) | RBLK, CBLK, EVENT |
 {: title="Constraint inventory"}
 

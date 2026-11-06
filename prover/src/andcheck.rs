@@ -22,7 +22,7 @@ use binius_verifier::config::PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES;
 use anyhow::{anyhow, Result};
 
 use crate::{
-    batch::{eq, Claim, Term},
+    batch::{eq, Claim, EqIndex, Term},
     relation::lagrange_byte_tables,
     sumcheck::{self, Mask, RoundProver},
     B128, P,
@@ -143,23 +143,6 @@ fn fold(w: u64, tables: &[[B128; 256]; 8]) -> B128 {
         .sum()
 }
 
-/// `eq_table` filled in parallel, bit `k` of the index against `p[k]`.
-fn eq_table_par(p: &[B128]) -> Vec<B128> {
-    let mut t = vec![B128::ZERO; 1 << p.len()];
-    t[0] = B128::ONE;
-    for (k, &x) in p.iter().enumerate() {
-        let (lo, hi) = t[..2 << k].split_at_mut(1 << k);
-        lo.par_iter_mut()
-            .zip(hi.par_iter_mut())
-            .with_min_len(1 << 12)
-            .for_each(|(l, h)| {
-                *h = *l * x;
-                *l += *h;
-            });
-    }
-    t
-}
-
 fn add_arrays<const N: usize>(mut x: [B128; N], y: [B128; N]) -> [B128; N] {
     for (u, v) in x.iter_mut().zip(y) {
         *u += v;
@@ -177,8 +160,7 @@ struct Rounds<'a> {
     tables: [[B128; 256]; 8],
     /// `(A*, B*, C*)` per row after round 0.
     ops: Vec<[B128; 3]>,
-    /// `E_k`: `eq(r_(>k), .)`.
-    e: Vec<B128>,
+    log_n: usize,
     r: Vec<B128>,
     r_op: [B128; 3],
     mu: B128,
@@ -204,12 +186,14 @@ impl Rounds<'_> {
 impl RoundProver for Rounds<'_> {
     fn round(&mut self) -> Vec<B128> {
         let clock = std::time::Instant::now();
-        let e = &self.e;
+        // E_k = eq(r_(>k), .) as two half tables, one product per pair, never materialised
+        let e = EqIndex::new(&self.r[self.k + 1..]);
+        let n_pairs = 1usize << (self.log_n - 1 - self.k);
         let q: Vec<B128> = if self.k == 0 {
             let [ra, rb, rc] = self.r_op;
             let t = &self.tables;
             // P00, P01, P11, sum E a0, sum E b0, sum E alpha1, sum E beta1
-            let s = (0..e.len())
+            let s = (0..n_pairs)
                 .into_par_iter()
                 .with_min_len(1 << 12)
                 .fold(
@@ -220,7 +204,7 @@ impl RoundProver for Rounds<'_> {
                         let al = fold(a0w ^ a1w, t) + ra;
                         let be = fold(b0w ^ b1w, t) + rb;
                         let ga = fold(c0w ^ c1w, t) + rc;
-                        let w = e[i];
+                        let w = e.at(i);
                         add_arrays(
                             acc,
                             [
@@ -246,7 +230,7 @@ impl RoundProver for Rounds<'_> {
             ]
         } else {
             let o = &self.ops;
-            let s = (0..e.len())
+            let s = (0..n_pairs)
                 .into_par_iter()
                 .with_min_len(1 << 12)
                 .fold(
@@ -255,7 +239,7 @@ impl RoundProver for Rounds<'_> {
                         let [a0, b0, c0] = o[2 * i];
                         let [a1, b1, c1] = o[2 * i + 1];
                         let (da, db) = (a0 + a1, b0 + b1);
-                        let w = e[i];
+                        let w = e.at(i);
                         add_arrays(
                             acc,
                             [
@@ -288,7 +272,7 @@ impl RoundProver for Rounds<'_> {
         if self.k == 0 {
             let t = &self.tables;
             let kappa = self.r_op.map(|r| c * (B128::ONE + c) * r);
-            self.ops = (0..self.e.len())
+            self.ops = (0..1usize << (self.log_n - 1))
                 .into_par_iter()
                 .with_min_len(1 << 12)
                 .map(|i| {
@@ -304,14 +288,6 @@ impl RoundProver for Rounds<'_> {
                 .par_chunks_exact(2)
                 .with_min_len(1 << 12)
                 .map(|p| std::array::from_fn(|o| p[0][o] + c * (p[0][o] + p[1][o])))
-                .collect();
-        }
-        if self.e.len() > 1 {
-            self.e = self
-                .e
-                .par_chunks_exact(2)
-                .with_min_len(1 << 12)
-                .map(|p| p[0] + p[1])
                 .collect();
         }
         self.eqp *= B128::ONE + self.r[self.k] + c;
@@ -363,7 +339,7 @@ pub fn prove<C: IPProverChannel<B128>>(
         words: [a, b],
         tables: lagrange_byte_tables(&bit_weights(z)),
         ops: Vec::new(),
-        e: eq_table_par(&r[1..]),
+        log_n,
         r: r.clone(),
         r_op: std::array::from_fn(|o| oracle.get(cells.r(o))),
         mu,

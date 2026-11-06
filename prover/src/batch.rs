@@ -288,7 +288,9 @@ fn is_bit(x: B128) -> bool {
 /// subset-sum tables over the low seven coordinates and skip the 128-element chunks whose high
 /// weight is zero; blocks under one chunk and terms with four or more Boolean low coordinates
 /// (the word-crossing carry terms, which read every 2^t-th element) scatter over their nonzero
-/// weights instead.
+/// weights instead. Never inlined: its 66 KiB of tables must sit in one leaf frame, not in
+/// every level of rayon's splitting recursion (that overflowed the 2 MiB worker stacks).
+#[inline(never)]
 fn row_fold(oracle: &FieldBuffer<P>, block: &ClaimSpec, elem_point: &[B128], k: B128, s: &mut [B128]) {
     let lo_len = elem_point.len().min(LOG_PACKING);
     let fixed_lo = elem_point[..lo_len].iter().filter(|&&x| is_bit(x)).count();
@@ -318,6 +320,7 @@ fn row_fold(oracle: &FieldBuffer<P>, block: &ClaimSpec, elem_point: &[B128], k: 
 
 /// [`row_fold`] over the elements whose Boolean coordinates match, each weight added into the
 /// positions of the element's set bits.
+#[inline(never)]
 fn row_fold_scatter(oracle: &FieldBuffer<P>, block: &ClaimSpec, elem_point: &[B128], k: B128, s: &mut [B128]) {
     let (mut fixed, mut free, mut free_pos) = (0usize, Vec::new(), Vec::new());
     for (j, &x) in elem_point.iter().enumerate() {

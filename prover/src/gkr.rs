@@ -22,7 +22,7 @@ use binius_utils::rayon::prelude::*;
 
 use super::*;
 use crate::{
-    batch::{basis_table, eq, BitPart, Claim, ClaimSpec, Term},
+    batch::{EqIndex, basis_table, eq, BitPart, Claim, ClaimSpec, Term},
     sumcheck::{self, Mask, RoundProver},
 };
 
@@ -233,7 +233,10 @@ pub(crate) fn tree_layers(bottom: Vec<B128>, plus_one_last: bool) -> Vec<Vec<B12
 struct LayerProver {
     m: usize,
     has_w: bool,
-    e: Vec<B128>,
+    /// The layer's point (the `m` cube coordinates) and `prod eq(r_k, c_k)` over the bound ones;
+    /// `E_k` is never materialised.
+    point: Vec<B128>,
+    ec: B128,
     a: Vec<B128>,
     b: Vec<B128>,
     /// `S_(j+1)(0)`, `S_(j+1)(1)`.
@@ -253,8 +256,7 @@ impl RoundProver for LayerProver {
     fn round(&mut self) -> Vec<B128> {
         if self.k == self.m {
             // The w round, linear: (1 + w) E e0 e1 + eq0 Z_j(r) R_j(r_j, w).
-            let main =
-                self.e[0] * (self.a[0] + self.zp * self.s0) * (self.b[0] + self.zp * self.s1);
+            let main = self.ec * (self.a[0] + self.zp * self.s0) * (self.b[0] + self.zp * self.s1);
             let mask = self.eq0 * self.z_r;
             return vec![main + mask * self.r_lo, main + mask * self.r_hi];
         }
@@ -267,15 +269,18 @@ impl RoundProver for LayerProver {
         } else {
             (B128::ZERO, B128::ZERO)
         };
-        let (e, a, b) = (&self.e, &self.a, &self.b);
+        let (a, b) = (&self.a, &self.b);
+        let eqi = EqIndex::new(&self.point[self.k + 1..]);
+        let (c1, c0) = (self.ec, self.ec * (B128::ONE + self.point[self.k]));
         let zero = [B128::ZERO; 6];
-        let mut coeffs = (0..e.len() / 2)
+        let mut coeffs = (0..a.len() / 2)
             .into_par_iter()
             .with_min_len(1 << 12)
             .fold(
                 || zero,
                 |mut acc, i| {
-                    let (e0, e1) = (e[2 * i], e[2 * i] + e[2 * i + 1]);
+                    let w = eqi.at(i);
+                    let (e0, e1) = (c0 * w, c1 * w);
                     let (a0, a1) = (a[2 * i], a[2 * i] + a[2 * i + 1] + zs0);
                     let (b0, b1) = (b[2 * i], b[2 * i] + b[2 * i + 1] + zs1);
                     let p0 = e0 * a0;
@@ -303,7 +308,9 @@ impl RoundProver for LayerProver {
 
     fn bind(&mut self, r: B128) {
         if self.k < self.m {
-            for t in [&mut self.e, &mut self.a, &mut self.b] {
+            let p = self.point[self.k];
+            self.ec *= p * r + (B128::ONE + p) * (B128::ONE + r);
+            for t in [&mut self.a, &mut self.b] {
                 *t = t
                     .par_chunks_exact(2)
                     .with_min_len(1 << 12)
@@ -492,7 +499,8 @@ pub(crate) fn prove_tree<C: IPProverChannel<B128>>(
         let mut prover = LayerProver {
             m,
             has_w: j >= 1,
-            e: eq_scalars(&point),
+            point: point.clone(),
+            ec: B128::ONE,
             a: v[j + 1][..half].to_vec(),
             b: v[j + 1][half..].to_vec(),
             s0,

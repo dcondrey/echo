@@ -199,12 +199,14 @@ fn the_pad_weights_at_the_protocol_point_span_the_field() {
     assert!(gf2_rank(eq_scalars(&sub).into_iter().map(u128::from)) < 128);
 }
 
-fn rank(mut m: Vec<Vec<B128>>) -> usize {
+pub(crate) fn rank(mut m: Vec<Vec<B128>>) -> usize {
     use binius_field::arithmetic_traits::InvertOrZero;
     let cols = m.first().map_or(0, Vec::len);
     let mut r = 0;
     for c in 0..cols {
-        let Some(p) = (r..m.len()).find(|&i| m[i][c] != B128::ZERO) else { continue };
+        let Some(p) = (r..m.len()).find(|&i| m[i][c] != B128::ZERO) else {
+            continue;
+        };
         m.swap(r, p);
         let inv = m[r][c].invert_or_zero();
         let pivot: Vec<B128> = m[r].iter().map(|&x| x * inv).collect();
@@ -222,9 +224,15 @@ fn rank(mut m: Vec<Vec<B128>>) -> usize {
 
 /// The message half of each opened ZK leaf at `positions`, as linear functions of the logical
 /// cells `cells`, with `T` committed in commitment order or, for the control, as is.
-fn opened_rows(layout: &Layout, cells: &[usize], positions: &[usize], ordered: bool) -> Vec<Vec<B128>> {
+fn opened_rows(
+    layout: &Layout,
+    cells: &[usize],
+    positions: &[usize],
+    ordered: bool,
+) -> Vec<Vec<B128>> {
     let compiler = layout.compiler();
-    let ntt = NeighborsLastSingleThread::new(GaoMateerOnTheFly::generate(compiler.max_log_domain_size()));
+    let ntt =
+        NeighborsLastSingleThread::new(GaoMateerOnTheFly::generate(compiler.max_log_domain_size()));
     let n = 1usize << layout.log_elems;
     let cols: Vec<Vec<B128>> = cells
         .iter()
@@ -245,7 +253,9 @@ fn opened_rows(layout: &Layout, cells: &[usize], positions: &[usize], ordered: b
             positions.iter().map(|&x| vals[2 * x]).collect()
         })
         .collect();
-    (0..positions.len()).map(|r| cols.iter().map(|c| c[r]).collect()).collect()
+    (0..positions.len())
+        .map(|r| cols.iter().map(|c| c[r]).collect())
+        .collect()
 }
 
 /// A query count of distinct opened positions reads 2^8 pad cells through a full-rank matrix in

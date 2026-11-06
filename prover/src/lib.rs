@@ -75,7 +75,7 @@ pub fn rusage() -> (f64, f64) {
     (t(&ru.utime) + t(&ru.stime), ru.maxrss as f64 / 1048576.0)
 }
 pub type P = OptimalPackedB128;
-type Challenger = HasherChallenger<StdDigest>;
+pub type Challenger = HasherChallenger<StdDigest>;
 
 /// Base-2 log of the pad column's length in packed elements (Wave61b: failure at most ~2^-95).
 pub const LOG_PAD: usize = 12;
@@ -445,6 +445,7 @@ pub mod andcheck;
 pub mod batch;
 pub mod composite;
 pub mod gkr;
+pub mod keccak;
 pub mod lookup;
 pub mod relation;
 pub mod sumcheck;

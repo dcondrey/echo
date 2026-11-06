@@ -450,8 +450,10 @@ T is laid out in this order:
 1. the witness columns;
 2. a mask block holding the batching sumcheck's mask, aligned to a power of
    two;
-3. the extra cells of the sub-protocols, allocated in statement order:
-   each multiset instance's GKR cells, then each zerocheck's cells;
+3. the extra cells of the sub-protocols, allocated in statement order: for
+   the packed relation ({{packed}}) each lookup's tree cells, then each
+   constrained domain's AND-check cells; for the composite protocol each
+   multiset instance's GKR cells, then each zerocheck's cells;
 4. the pad: the top aligned 2^12 elements, filled with independent
    uniformly random elements.
 
@@ -497,7 +499,7 @@ rho is sampled. Each round message is the round polynomial's coefficients
 final claim `f(P) + rho*g(P)` becomes a claim on T plus a claim on the mask
 cells.
 
-## Claim Batching
+## Claim Batching {#batching}
 
 All claims produced by the sub-protocols are linear in T's bits: each is a
 sum of rank-one terms (a bit weighting on one aligned block times an
@@ -560,6 +562,162 @@ Z_1..Z_b runs in this order:
 4. For each Z_i: run the zerocheck.
 5. Run the claim batching over all claims from steps 3 and 4.
 6. Ring switch and BaseFold opening.
+
+## Packed Relation Protocol {#packed}
+
+The profile `echo-relation-native` proves the packed relation whose
+statement {{wire}} encodes. It uses the masked sumcheck and the claim
+batching above with two sub-protocols of its own, the masked AND-check and
+the masked lookup tree, in place of the zerocheck and the standalone
+multiset instance. The reference is `experiments/wave61-native-prover`
+({{ECHO-REPO}}): `relation.rs` drives the protocol, `andcheck.rs`,
+`lookup.rs`, `gkr.rs` and `batch.rs` hold the sub-protocols.
+
+### Domains, Columns and Forms
+
+A domain has `2^lb` word blocks of 64 rows; row `z` is bit `z mod 64` of
+word `floor(z / 64)`. A column is `2^lb` 64-bit words. A read `(c, s)` of
+column `c` at shift `s` is the column itself for `s = 0`; for `s = 1` its
+word `b` is `(word_b >> 1) XOR (word_(b+1) << 63)` with the word after the
+last taken as zero, so row `z` reads row `z + 1` and the last row reads 0.
+A form is a list of reads and a constant bit `k`: its word on block `b` is
+the XOR of its reads' words, XOR all ones when `k = 1`. A relation
+`(A, B, C)` of three forms holds when `A AND B = C` on every row.
+Constraint word `(j << lb) + b` is relation `j` on block `b`; a domain
+with `n_rel` relations has `2^log_n` constraint words,
+`log_n = ceil(log2(n_rel * 2^lb))`, the rest zero.
+
+Committed columns are placed in T largest `lb` first and, within a domain,
+in column order, each at the next free element: a column of `2^lb` words
+occupies `2^(lb - 1)` elements, word `2e` being the low and word `2e + 1`
+the high 64 bits of element `offset + e`. Public columns occupy no
+elements; the verifier evaluates them from the statement. The bit
+multilinear of a read at a bit-axis point `z` and a block point `p` of
+`lb` coordinates, low first, is
+
+~~~
+col^(s)(z, p) = sum_b eq(p, b) sum_(i<64) L_i(z) bit_i(word_b^(s))
+~~~
+
+with `L_i` the Lagrange basis of the 64-point domain `D` below.
+
+### Masked AND-check
+
+One AND-check proves a domain's relations; it runs for every domain with
+at least one relation, in domain order. `D || E` is the 128-point image in
+GF(2^128) of the 7-dimensional `Rijndael8b` subspace of {{BINIUS64}}
+(`BinarySubspace::<B8>::with_dim(7).isomorphic()`), `D` its first 64
+points and `E` the other 64. With `Op(X, w) = sum_i L_i(X) bit_i(Op_w)`
+over the constraint words and a point `r` of `log_n` coordinates,
+`R(X) = sum_w eq(r, w) (A B + C)(X, w)` vanishes on `D` for an honest
+witness. The mask cells of one AND-check are, in order, `M` (64 cells),
+`r_A, r_B, r_C`, and a staircase of `log_n` variables and degree 5.
+
+1. The verifier fixes `r`: its first `min(log_n, 3)` coordinates are the
+   `Rijndael8b` constants `0x02, 0x04, 0x10` embedded in GF(2^128)
+   (upstream `PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES`); the remaining
+   `max(log_n - 3, 0)` are sampled.
+2. The prover sends the 64 values `R(x) + M_x` for `x in E` (upstream's
+   `bitand` univariate skip on the extension domain, plus the mask).
+3. The verifier samples `z` and sets the claim to the degree-127
+   extrapolation at `z` of the 128 values that are 0 on `D` and the
+   received values on `E`. It equals `R(z) + mu` with
+   `mu = sum_(x in E) L128_x(z) M_x`, `L128_x` the 128-point Lagrange
+   basis.
+4. A masked sumcheck of degree 5 over `log_n` variables, `w_0` first,
+   proves `sum_w f(w) = R(z) + mu` for
+   `f(w) = eq(r, w) (A* B* + C*)(z, w) + mu * prod_i w_i` and
+   `Op* = Op + w_0 (1 + w_0) r_Op`.
+5. The prover sends `A*(z, p), B*(z, p), C*(z, p)` at the bound point `p`.
+6. The final check is the claim
+   `eq(r, p) (A* B* + C*) + (prod_i p_i) sum_x L128_x(z) M_x + rho g(p)
+   = final` on the cells.
+7. The verifier samples `lambda`. The wiring claim binds the revealed
+   operands to the columns. With `p_lo` the low `lb` coordinates of `p`,
+   `p_hi` the rest, `w_(j,o) = eq(p_hi, j) lambda^o` for relation `j` and
+   operand `o` (0, 1, 2 for A, B, C), and `k_(j,o)` the form's constant
+   bit:
+
+~~~
+sum_(j,o) w_(j,o) (k_(j,o) + sum_((c,s) in form) col_c^(s)(z, p_lo))
+  = sum_o lambda^o Op*_o(z, p) + p_0 (1 + p_0) sum_o lambda^o r_o
+~~~
+
+   Public reads are evaluated by the verifier; committed reads and the
+   three `r` cells are the claim's terms on T.
+
+### Masked Lookup Tree
+
+A lookup proves `prod_q F(q) = prod_t F(t)^(m_t)` for
+`F(x) = gamma + sum_i alpha^i x_i` over the coordinate bits, by one masked
+product tree ({{gkr}}) whose leaves are `1 + u v`:
+
+* a query row (side 0) has `u` its gate bit, 1 without a gate, and
+  `v = 1 + F(q)`;
+* a table block of twist `k` (side 1) has `u = m_(t,k)`, a committed
+  multiplicity bit, and `v = 1 + F(t)^(2^k)`, which is `F` under
+  `(gamma, alpha)^(2^k)` because the coordinates are bits;
+* a padding leaf has `u = v = 0`;
+* the last leaf of each side has `u = 1 + delta`, `v = 1`, `delta` the
+  lookup's first mask cell.
+
+A block's `2^a` leaves (its domain's rows, or the first `2^rows_log`) sit
+at an aligned offset of the side's `2^n` leaves, blocks placed largest
+first in block order; `n >= 1` is the least with `2^n` exceeding the leaves
+of either side. Public runs of side 1 stay out of the tree: the verifier
+computes `F_pub`, the product of `F` over the rows `a` in
+`[start, start + count)` of each run, whose coordinates are `value`, the
+bits of `a` at `addr` and the bits of `a + ts_offset` at `ts`.
+
+The tree has depth `N = n + 1` over `(s, z_1 .. z_n, c)`, bottom index
+`s + 2 z + 2^(n+1) c` (`u` at `c = 0`, `v` at `c = 1`); the lowest combine
+is `1 + u v`, every other a product. Its mask cells are, in order,
+`delta`, the staircases `g_0 .. g_(N-1)` (`v_j` variables, degree 5) and
+`R_1 .. R_N` (four cells `a, b, c, d` each, `R_j(u, w) = a + b u + c w +
+d u w`), with `v_0 = 1` and `v_j = j + 2` for `j >= 1`.
+
+1. The verifier samples `gamma`, `alpha`.
+2. The prover sends the two roots. The verifier rejects unless
+   `root_0 = root_1 * F_pub` and `root_0 != 0`, samples `r_0` and sets
+   the claim `root_0 + r_0 (root_0 + root_1)` at the point `(r_0)`.
+3. For each layer `j = 0 .. N - 1`: a masked sumcheck of degree 5 over
+   `v_j` variables (the `j + 1` child coordinates `c`, then for `j >= 1`
+   the mask variable `w`) on the claim, plus 1 for `j = N - 1`; the prover
+   sends `e_0, e_1`; the verifier samples `r`, sets the claim
+   `e_0 + r (e_0 + e_1)` and the point `c || r`. The layer claim on the
+   cells is `rho g_0(bound) = final + eq(r, c) e_0 e_1` for `j = 0` and
+   `Z_j(r) (prod_i (1 + c_i)) R_j(r_j, c_w) + rho g_j(bound) = final +
+   (1 + c_w) eq(r, c) e_0 e_1` otherwise, `Z_j(r) = prod_(i<j) r_i (1 +
+   r_i)` over the previous point.
+4. The prover sends `h_1`; the verifier samples `c_w` and forms
+   `h(c_w) = h_0 + c_w (h_0 + h_1)`, `h_0 = claim + h_1`. The leaf claim
+   `(1 + c_w) V_N(p) + Z_N(p) R_N(p_N, c_w) = h(c_w)` is affine in the
+   columns' bits, `delta` and `R_N`, `V_N` being the multilinear extension
+   of the bottom layer.
+
+### Batching, Ring Switch and Opening
+
+The claims are batched in this order: for each constrained domain its
+wiring claim then its AND-check claim; for each lookup its `N` layer claims
+then its leaf claim. Every claim is `<T_bits, w> = v` for a weight vector
+`w` over the `2^(l+7)` bit positions of T: a cell term of scale `k` weights
+bit `b` of its element by `k basis(b)`, so it equals `k` times the element;
+a committed read weights the bit holding row `z` of the column by
+`eq(p_lo, floor(z / 64)) L_(z mod 64)(z_axis)` times its coefficient, the
+shifted read one row up. The batching of {{batching}} needs `W(P)`,
+the multilinear extension of `sum_i mu^i w_i` at the bound point; any
+decomposition of the weight vectors into rank-one terms gives the same
+value.
+
+The ring switch is upstream's: the prover sends 128 values, the verifier
+samples 7, and the result is an evaluation claim on the packed oracle at
+the commitment-order point. Two relations are queued on the oracle, the
+ring-switch indicator with that claim and the batching mask's staircase
+weights with `beta`. The combined opening is upstream's `finish`: a
+batching challenge, one masked inner product, a masking challenge, a
+degree-2 sumcheck over `l` variables, the oracle's evaluation, then the
+BaseFold fold commitments, final message and query openings. Its byte-level
+form is that of {{BINIUS64}} at the pinned commit and is not restated.
 
 ## Arithmetization of the Relation {#arith}
 
@@ -718,17 +876,26 @@ relation's remaining public inputs ({{relation}}) that the packed relation
 does not yet carry (the session identifier and the checkpoint values) will
 be added when the binding gadget is arithmetized.
 
-The message order is:
+The message order of the packed relation protocol ({{packed}}) is given
+below. Values are field elements of 16 bytes; a root is 32 bytes. `l` is
+the oracle's log size, `log_n` a domain's constraint log, `v_j` a layer's
+variable count and `N` a lookup's depth.
 
-| Step | Messages |
-|---|---|
-| commit | Merkle root of T |
-| per multiset | two roots; per layer: G, rounds, two values; the final leaf value |
-| per zerocheck | G, rounds, one masked value per committed and per next-row column |
-| batch | the claims are implicit; G, l + 7 rounds, beta |
-| ring switch | s_hat (128 values) |
-| opening | BaseFold commitments, final values, query openings |
-{: title="Transcript message order"}
+| Step | Prover messages | Challenges |
+|---|---|---|
+| statement | none (observed) | none |
+| commit | root of T | none |
+| per constrained domain | 64 univariate values; G; log_n rounds of 5 (c0, c2..c5); A*, B*, C* | max(log_n - 3, 0) coordinates; z; rho; log_n round challenges; lambda |
+| per lookup | 2 roots; per layer j < N: G, v_j rounds of 5, e0, e1; h1 | gamma, alpha; r0; per layer: rho, v_j round challenges, r; c_w |
+| batch | G; l + 7 rounds of 2 (c0, c2); beta | mu; rho; l + 7 round challenges |
+| ring switch | 128 values | 7 |
+| opening | per {{BINIUS64}}: sigma, sumcheck, evaluation, fold roots, final message, queries | per {{BINIUS64}} |
+{: title="Transcript message order of the packed relation protocol"}
+
+The composite protocol of the standalone instruments sends, after the root,
+per multiset two roots then per layer G, rounds and two values and the leaf
+value; per zerocheck G, rounds and one masked value per committed and per
+next-row column; then the batch, ring switch and opening as above.
 
 A verifier MUST reject a proof that does not consume the transcript exactly:
 trailing or missing bytes are an error.
@@ -738,9 +905,14 @@ trailing or missing bytes are an error.
 The verifier:
 
 1. checks the checkpoint signatures (out of scope);
-2. recomputes the statement bytes;
-3. replays the transcript, checking each sumcheck's round consistency, the
-   GKR root conditions and the batching division;
+2. derives the placement and the layout from the statement alone and
+   recomputes the statement bytes, rejecting a description digest it does
+   not recognise;
+3. replays the transcript of {{packed}}: for each constrained domain the
+   univariate extrapolation, the sumcheck rounds and the wiring claim; for
+   each lookup the public factor, the root conditions, every layer's rounds
+   and the leaf claim; then the batching rounds and the division by `W(P)`,
+   rejecting `W(P) = 0`;
 4. checks the ring switch and the BaseFold opening; and
 5. accepts only if every check passes and the transcript is fully consumed.
 

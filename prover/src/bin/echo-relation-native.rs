@@ -3,7 +3,9 @@
 //! Usage: echo-relation-native EXPORT.json
 //! Prints one JSON line: sizes, prove and verify times, proof size, and two controls that must be
 //! rejected: one committed bit of `T` flipped in a column a relation reads (the AND-check still
-//! runs on the honest columns), and one multiplicity bit flipped (read only by its lookup).
+//! runs on the honest columns), one multiplicity bit flipped (read only by its lookup), an altered
+//! public init row, one bit of a sent AND-check univariate value and of a sent `A*(p)`; and a
+//! second mask seed must verify with different AND-check values.
 
 use std::{path::Path, time::Instant};
 
@@ -66,15 +68,33 @@ fn main() -> Result<()> {
 		v[mid] ^= true;
 		relation::verify(&altered, proven.proof.clone()).is_err()
 	});
-	let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "wiring_terms": proven.n_terms,
+	// controls: one bit of a sent univariate value and of a sent A*(p), located by value
+	let tamper = |v: B128| -> Option<bool> {
+		let needle = u128::from(v.val()).to_le_bytes();
+		let at = proven.proof.windows(16).position(|w| w == needle)?;
+		let mut p = proven.proof.clone();
+		p[at] ^= 1;
+		Some(relation::verify(&rel, p).is_err())
+	};
+	let [sent0, a_star] = proven.and_sent[0];
+	let (univariate_rejected, a_star_rejected) = (tamper(sent0), tamper(a_star));
+	// control: another mask seed proves the same witness with different revealed values
+	let other = relation::prove(&rel, StdRng::seed_from_u64(4))?;
+	let reseeded_verifies = relation::verify(&rel, other.proof.clone()).is_ok();
+	let reseeded_differs = other.and_sent.iter().zip(&proven.and_sent).all(|(a, b)| a[0] != b[0] && a[1] != b[1]);
+	let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
 		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,
 		"control_public_init_rejected": public_rejected,
+		"control_univariate_byte_rejected": univariate_rejected, "control_a_star_byte_rejected": a_star_rejected,
+		"control_reseeded_verifies": reseeded_verifies, "control_reseeded_and_values_differ": reseeded_differs,
 		"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>(),
 		"lookups": proven.lookup_s.iter().map(|(n, d, t)| serde_json::json!({"name": n, "leaf_log": d, "prove_s": t})).collect::<Vec<_>>()});
 	println!("{out}");
 	ensure!(control_rejected, "a flipped committed bit was accepted");
 	ensure!(mult_rejected != Some(false), "a flipped multiplicity bit was accepted");
 	ensure!(public_rejected != Some(false), "an altered public init row was accepted");
+	ensure!(univariate_rejected == Some(true) && a_star_rejected == Some(true), "a tampered AND-check value was accepted or not found");
+	ensure!(reseeded_verifies && reseeded_differs, "the reseeded proof failed or repeated an AND-check value");
 	Ok(())
 }

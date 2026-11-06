@@ -4,26 +4,25 @@
 //! Input is the export of `experiments/echo-wave62-export-bits.py --pow2`: per domain, columns of
 //! `2^lb` words (committed or transparent) and relations `A & B = C` over XOR-forms of
 //! (column, row shift 0 or 1) and a constant. Constraint `k = (j << lb) + b` is relation `j` on
-//! block `b`. The AND-check messages are not masked yet; `T` is a ZK BaseFold oracle with the pad.
+//! block `b`. The AND-check is masked ([`crate::andcheck`]); `T` is a ZK BaseFold oracle with the pad.
 
 use std::path::Path;
 
 use anyhow::{anyhow, ensure, Context, Result};
 use binius_compute::GlobalAllocator;
 use binius_core::word::Word;
-use binius_field::{Field, Rijndael8b as B8};
+use binius_field::Field;
 use binius_iop::channel::IOPVerifierChannel;
 use binius_iop_prover::{basefold::compiler::BaseFoldProverCompiler, channel::IOPProverChannel};
 use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
-use binius_math::{univariate::EvaluationDomain, BinarySubspace, FieldBuffer};
-use binius_prover::protocols::bitand;
+use binius_math::FieldBuffer;
 use binius_transcript::{ProverTranscript, VerifierTranscript};
-use binius_verifier::{protocols::bitand::AndCheckOutput, verify_bitand_reduction};
 use rand::CryptoRng;
 use serde_json::Value;
 
 use crate::{
+    andcheck::{self, AndCells, AndEnd},
     batch::{prove_claims, verify_claims, Claim, Term},
     gkr::{prove_tree, tree_layers, verify_tree, Cells},
     lookup::{self, Lookup},
@@ -248,7 +247,12 @@ fn placement(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
         .lookups
         .iter()
         .map(|lk| lk.n_cells(domains))
-        .sum::<usize>();
+        .sum::<usize>()
+        + domains
+            .iter()
+            .filter(|d| !d.rels.is_empty())
+            .map(|d| AndCells::count(log_constraints(d)))
+            .sum::<usize>();
     let mut log_elems = crate::LOG_PAD + 1;
     let layout = loop {
         // the mask cells must fit too, so a too-small layout is grown rather than an error
@@ -333,26 +337,18 @@ const fn log_constraints(d: &Domain) -> usize {
     (d.rels.len() << d.lb).next_power_of_two().trailing_zeros() as usize
 }
 
-fn skip_domain() -> BinarySubspace<B128> {
-    BinarySubspace::<B8>::with_dim(Word::LOG_BITS + 1).isomorphic::<B128>()
-}
-
-/// The domain's λ-combined wiring claim on `T`.
+/// The domain's λ-combined wiring claim on `T`: `Op(z, p) = Op*(p) + p_0 (1 + p_0) r_Op`.
 fn wiring_claim(
     d: &Domain,
     offs: &[Option<usize>],
-    out: &AndCheckOutput<B128>,
+    end: &AndEnd,
+    cells: AndCells,
     lambda: B128,
 ) -> Result<Claim> {
     let lb = d.lb;
-    let log_n = log_constraints(d);
-    let p = &out.rerand.eval_point;
-    ensure!(p.len() == log_n, "{}: eval point length", d.name);
-    let lag: [B128; 64] = skip_domain()
-        .reduce_dim(Word::LOG_BITS)
-        .lagrange_evals(&out.z_challenge)
-        .try_into()
-        .map_err(|_| anyhow!("64 Lagrange weights"))?;
+    let p = &end.point;
+    ensure!(p.len() == log_constraints(d), "{}: eval point length", d.name);
+    let lag = andcheck::bit_weights(end.z);
     let eq_hi = eq_table(&p[lb..]);
     let pows = [B128::ONE, lambda, lambda * lambda];
     let mut alpha = vec![[B128::ZERO; 2]; d.cols.len()];
@@ -369,11 +365,10 @@ fn wiring_claim(
         }
     }
     // sum_(b < 2^lb) eq(p_lo, b) = 1, so a constant contributes its weight
-    let value = (0..3)
-        .map(|o| pows[o] * out.rerand.bitand_evals[o])
-        .sum::<B128>()
-        + konst;
-    let (terms, transparent) = linear_terms(d, offs, &lag, &p[..lb], &alpha)?;
+    let value = (0..3).map(|o| pows[o] * end.evals[o]).sum::<B128>() + konst;
+    let (mut terms, transparent) = linear_terms(d, offs, &lag, &p[..lb], &alpha)?;
+    let q = p[0] * (B128::ONE + p[0]);
+    terms.extend((0..3).map(|o| Term::cell(cells.r(o), pows[o] * q)));
     Ok(Claim {
         terms,
         value: value + transparent,
@@ -487,6 +482,10 @@ pub struct Proven {
     pub n_terms: usize,
     /// Per lookup: name, leaf-space dimension, prover seconds.
     pub lookup_s: Vec<(String, usize, f64)>,
+    /// AND-check prover seconds, all domains.
+    pub and_s: f64,
+    /// Per AND-check, the first univariate value and `A*(p)` as sent (tamper controls).
+    pub and_sent: Vec<[B128; 2]>,
 }
 
 pub fn prove(rel: &Relation, mut rng: impl CryptoRng) -> Result<Proven> {
@@ -506,6 +505,22 @@ fn lookup_cells(layout: &Layout, rel: &Relation) -> Vec<Cells> {
             let c = Cells::new(base, n + 1);
             base += Cells::count(n + 1);
             c
+        })
+        .collect()
+}
+
+/// Each domain's AND-check cells, after the lookups' (none for a domain without relations).
+fn and_cells(layout: &Layout, rel: &Relation) -> Vec<Option<AndCells>> {
+    let mut base = layout.extra_offset()
+        + rel.lookups.iter().map(|lk| lk.n_cells(&rel.domains)).sum::<usize>();
+    rel.domains
+        .iter()
+        .map(|d| {
+            (!d.rels.is_empty()).then(|| {
+                let c = AndCells { base };
+                base += AndCells::count(log_constraints(d));
+                c
+            })
         })
         .collect()
 }
@@ -536,15 +551,19 @@ pub fn prove_with_oracle(
         );
     let handle = channel.send_oracle(commit_order(oracle).as_view());
     let mut claims = Vec::new();
-    for (d, offs) in domains.iter().zip(offsets) {
-        if d.rels.is_empty() {
-            continue;
-        }
+    let t_and = std::time::Instant::now();
+    let mut and_sent = Vec::new();
+    for ((d, offs), cells) in domains.iter().zip(offsets).zip(and_cells(layout, rel)) {
+        let Some(cells) = cells else { continue };
         let cols = operand_columns(d)?;
-        let out = bitand::prove::<_, B128, P, _, _>(cols, &[], &mut channel, &GlobalAllocator);
+        let end = andcheck::prove(&mut channel, oracle, cells, &cols);
+        drop(cols);
+        and_sent.push([end.sent0, end.evals[0]]);
         let lambda = IPProverChannel::sample(&mut channel);
-        claims.push(wiring_claim(d, offs, &out, lambda)?);
+        claims.push(wiring_claim(d, offs, &end, cells, lambda)?);
+        claims.push(end.claim);
     }
+    let and_s = t_and.elapsed().as_secs_f64();
     let n_terms = claims.iter().map(|c| c.terms.len()).sum();
     let mut lookup_s = Vec::new();
     for (lk, cells) in rel.lookups.iter().zip(lookup_cells(layout, rel)) {
@@ -571,6 +590,8 @@ pub fn prove_with_oracle(
         log_elems: layout.log_elems,
         n_terms,
         lookup_s,
+        and_s,
+        and_sent,
     })
 }
 
@@ -603,15 +624,13 @@ pub fn verify_timed(rel: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>
             .map_err(|e| anyhow!("oracle: {e}"))?;
         lap(&mut phases, "setup");
         let mut claims = Vec::new();
-        for (d, offs) in public.domains.iter().zip(&offsets) {
-            if d.rels.is_empty() {
-                continue;
-            }
-            let out =
-                verify_bitand_reduction(log_constraints(d), &skip_domain(), &[], &mut channel)
-                    .map_err(|e| anyhow!("{}: AND-check: {e}", d.name))?;
+        for ((d, offs), cells) in public.domains.iter().zip(&offsets).zip(and_cells(&layout, &public)) {
+            let Some(cells) = cells else { continue };
+            let end = andcheck::verify(&mut channel, cells, log_constraints(d))
+                .with_context(|| format!("{}: AND-check", d.name))?;
             let lambda = IPVerifierChannel::sample(&mut channel);
-            claims.push(wiring_claim(d, offs, &out, lambda)?);
+            claims.push(wiring_claim(d, offs, &end, cells, lambda)?);
+            claims.push(end.claim);
         }
         lap(&mut phases, "and-check");
         for (lk, cells) in public.lookups.iter().zip(lookup_cells(&layout, &public)) {

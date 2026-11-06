@@ -18,6 +18,7 @@ use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
 use binius_math::FieldBuffer;
 use binius_transcript::{ProverTranscript, VerifierTranscript};
+use binius_utils::rayon::prelude::*;
 use rand::CryptoRng;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -550,24 +551,30 @@ pub(crate) fn linear_terms(
 
 /// The A and B operand columns of a domain, constraint `(j << lb) + b`.
 fn operand_columns(d: &Domain) -> Result<[Vec<Word>; 2]> {
+    let nb = d.n_blocks();
     let n = d.rels.len() << d.lb;
     let (mut a, mut b) = (vec![Word(0); n], vec![Word(0); n]);
-    for (j, r) in d.rels.iter().enumerate() {
-        for blk in 0..d.n_blocks() {
-            let (av, bv, cv) = (
-                operand_word(d, &r[0], blk),
-                operand_word(d, &r[1], blk),
-                operand_word(d, &r[2], blk),
-            );
-            ensure!(
-                av & bv == cv,
-                "{}: relation {j} fails on block {blk}",
-                d.name
-            );
-            a[(j << d.lb) + blk] = Word(av);
-            b[(j << d.lb) + blk] = Word(bv);
-        }
-    }
+    a.par_chunks_exact_mut(nb)
+        .zip(b.par_chunks_exact_mut(nb))
+        .zip(d.rels.par_iter())
+        .enumerate()
+        .try_for_each(|(j, ((aj, bj), r))| {
+            for blk in 0..nb {
+                let (av, bv, cv) = (
+                    operand_word(d, &r[0], blk),
+                    operand_word(d, &r[1], blk),
+                    operand_word(d, &r[2], blk),
+                );
+                ensure!(
+                    av & bv == cv,
+                    "{}: relation {j} fails on block {blk}",
+                    d.name
+                );
+                aj[blk] = Word(av);
+                bj[blk] = Word(bv);
+            }
+            Ok(())
+        })?;
     Ok([a, b])
 }
 
@@ -678,8 +685,13 @@ pub fn prove_with_oracle(
     for ((d, offs), cells) in domains.iter().zip(offsets).zip(and_cells(layout, rel)) {
         let Some(cells) = cells else { continue };
         let cols = operand_columns(d)?;
+        lap(&mut phases, &mut clock, &format!("{}: operands", d.name));
         let end = andcheck::prove(&mut channel, oracle, cells, &cols);
         drop(cols);
+        for (step, secs) in &end.steps {
+            phases.push((format!("{}: and {step}", d.name), *secs, crate::rusage().1));
+        }
+        lap(&mut phases, &mut clock, &format!("{}: and-check", d.name));
         and_sent.push([end.sent0, end.evals[0]]);
         let lambda = IPProverChannel::sample(&mut channel);
         claims.push(wiring_claim(d, offs, &end, cells, lambda)?);

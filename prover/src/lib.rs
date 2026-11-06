@@ -232,13 +232,25 @@ pub const fn commit_index(log_elems: usize, i: usize) -> usize {
 
 /// `T` in commitment order, the vector [`IOPProverChannel::send_oracle`] commits.
 pub fn commit_order(oracle: &FieldBuffer<P>) -> FieldBuffer<P> {
+    use binius_field::PackedField;
     use binius_utils::rayon::prelude::*;
     let log_elems = oracle.log_len();
-    let values: Vec<B128> = (0..1usize << log_elems)
-        .into_par_iter()
-        .map(|i| oracle.get(logical_index(log_elems, i)))
-        .collect();
-    FieldBuffer::from_values_in(&GlobalAllocator, &values)
+    let mut out = FieldBuffer::<P>::zeros_in(&GlobalAllocator, log_elems);
+    out.as_mut()
+        .par_iter_mut()
+        .enumerate()
+        .with_min_len(1 << 10)
+        .for_each(|(j, w)| {
+            *w = P::from_fn(|k| {
+                let i = (j << P::LOG_WIDTH) | k;
+                if i < 1 << log_elems {
+                    oracle.get(logical_index(log_elems, i))
+                } else {
+                    B128::ZERO
+                }
+            });
+        });
+    out
 }
 
 /// The commitment-order coordinates of an element-index point of `T`.
@@ -408,11 +420,23 @@ pub fn evaluate_bits_reference(oracle: &FieldBuffer<P>, point: &[B128]) -> B128 
 
 /// `eq(point, x)` for every `x` in the cube, `x`'s bit `i` against `point[i]`.
 pub(crate) fn eq_scalars(point: &[B128]) -> Vec<B128> {
-    let mut out = vec![B128::ONE];
-    for &r in point {
-        let ones = out.iter().map(|&v| v * r).collect::<Vec<_>>();
-        out.iter_mut().for_each(|v| *v *= B128::ONE - r);
-        out.extend(ones);
+    use binius_utils::rayon::prelude::*;
+    let mut out = vec![B128::ZERO; 1 << point.len()];
+    out[0] = B128::ONE;
+    for (k, &r) in point.iter().enumerate() {
+        let (lo, hi) = out[..2 << k].split_at_mut(1 << k);
+        let step = |(l, h): (&mut B128, &mut B128)| {
+            *h = *l * r;
+            *l += *h;
+        };
+        if k < 12 {
+            lo.iter_mut().zip(hi.iter_mut()).for_each(step);
+        } else {
+            lo.par_iter_mut()
+                .zip(hi.par_iter_mut())
+                .with_min_len(1 << 12)
+                .for_each(step);
+        }
     }
     out
 }

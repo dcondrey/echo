@@ -16,7 +16,8 @@
 
 use std::ops::Range;
 
-use binius_field::{arithmetic_traits::InvertOrZero, BinaryField1b, ExtensionField};
+use binius_field::{arithmetic_traits::InvertOrZero, packed_extension, BinaryField1b, ExtensionField};
+use binius_prover::bit_matrix::{ColumnSums, RowFoldTables};
 use binius_iop::channel::IOPVerifierChannel;
 use binius_iop_prover::channel::IOPProverChannel;
 use binius_utils::rayon::prelude::*;
@@ -258,16 +259,87 @@ pub fn eq_index(point: &[B128], index: usize) -> B128 {
         .product()
 }
 
-/// `s[b] = sum_r eq(elem_point, r) * bit_b(block_r)` for each of the 128 bit positions.
-fn row_fold(block: &FieldBuffer<P>, elem_point: &[B128]) -> Vec<B128> {
-    let (lo, hi) = elem_point.split_at(elem_point.len().min(LOG_PACKING));
-    ring_switch::fold_1b_rows_for_b128_split(
-        block,
-        &FieldBuffer::from_values(&eq_scalars(lo)),
-        &FieldBuffer::from_values(&eq_scalars(hi)),
-    )
-    .iter_scalars()
-    .collect()
+/// `k eq(point, r)` for every `r`, bit `j` of `r` against `point[j]`.
+fn scaled_eq(point: &[B128], k: B128) -> Vec<B128> {
+    let mut out = vec![B128::ZERO; 1 << point.len()];
+    out[0] = k;
+    for (j, &r) in point.iter().enumerate() {
+        let (lo, hi) = out[..2 << j].split_at_mut(1 << j);
+        for (l, h) in lo.iter_mut().zip(hi.iter_mut()) {
+            *h = *l * r;
+            *l += *h;
+        }
+    }
+    out
+}
+
+/// Subset-sum tables per 128-element chunk: one per eight rows.
+const N_ROW_TABLES: usize = 1 << (LOG_PACKING - 3);
+
+/// A Boolean coordinate (0 or 1) restricts the elements a term reads to half.
+fn is_bit(x: B128) -> bool {
+    x == B128::ZERO || x == B128::ONE
+}
+
+/// `s[b] += k sum_r eq(elem_point, r) bit_b(block_r)` for the 128 bit positions, on one thread,
+/// so the pass over the terms parallelises without nesting (upstream's `fold_1b_rows_for_b128_split`
+/// is itself parallel and keeps 64 KiB of tables per frame: nested, it overflowed worker stacks;
+/// unnested, its 25,000 fork-joins stalled under load). Dense terms use upstream's sequential
+/// subset-sum tables over the low seven coordinates and skip the 128-element chunks whose high
+/// weight is zero; blocks under one chunk and terms with four or more Boolean low coordinates
+/// (the word-crossing carry terms, which read every 2^t-th element) scatter over their nonzero
+/// weights instead.
+fn row_fold(oracle: &FieldBuffer<P>, block: &ClaimSpec, elem_point: &[B128], k: B128, s: &mut [B128]) {
+    let lo_len = elem_point.len().min(LOG_PACKING);
+    let fixed_lo = elem_point[..lo_len].iter().filter(|&&x| is_bit(x)).count();
+    if block.log_len < LOG_PACKING || fixed_lo >= 4 {
+        return row_fold_scatter(oracle, block, elem_point, k, s);
+    }
+    let (lo, hi) = elem_point.split_at(lo_len);
+    let tables = RowFoldTables::<B128, N_ROW_TABLES>::new(&eq_scalars(lo));
+    let start = block.range().start;
+    for (c, w_hi) in scaled_eq(hi, k).into_iter().enumerate() {
+        if w_hi == B128::ZERO {
+            continue;
+        }
+        let base = start + (c << LOG_PACKING);
+        let mut sums = ColumnSums::zero();
+        tables.fold_into(
+            (0..N_ROW_TABLES).map(|g| {
+                std::array::from_fn(|j| {
+                    packed_extension::cast_base::<BinaryField1b, _>(oracle.get(base + 8 * g + j))
+                })
+            }),
+            &mut sums,
+        );
+        sums.add_scaled_to(w_hi, s);
+    }
+}
+
+/// [`row_fold`] over the elements whose Boolean coordinates match, each weight added into the
+/// positions of the element's set bits.
+fn row_fold_scatter(oracle: &FieldBuffer<P>, block: &ClaimSpec, elem_point: &[B128], k: B128, s: &mut [B128]) {
+    let (mut fixed, mut free, mut free_pos) = (0usize, Vec::new(), Vec::new());
+    for (j, &x) in elem_point.iter().enumerate() {
+        if x == B128::ONE {
+            fixed |= 1 << j;
+        } else if x != B128::ZERO {
+            free.push(x);
+            free_pos.push(j);
+        }
+    }
+    let start = block.range().start;
+    for (m, ke) in scaled_eq(&free, k).into_iter().enumerate() {
+        let e = free_pos
+            .iter()
+            .enumerate()
+            .fold(fixed, |e, (i, &j)| e | ((m >> i) & 1) << j);
+        let mut bits = u128::from(oracle.get(start + e));
+        while bits != 0 {
+            s[bits.trailing_zeros() as usize] += ke;
+            bits &= bits - 1;
+        }
+    }
 }
 
 /// `T'(r) = sum_b eq(r_bits, b) * bit_b(T_r)` for every element, by 16 byte-indexed tables.
@@ -297,6 +369,22 @@ fn fold_bits(oracle: &FieldBuffer<P>, r_bits: &[B128]) -> Vec<B128> {
         .collect()
 }
 
+/// Tables of at least this many elements fold and sum in parallel.
+const LOG_PAR: usize = 14;
+
+/// `(sum a0 b0, sum a1 b1, sum (a0 + a1)(b0 + b1))` over the pairs of `a` and `b`.
+fn product_sums(a: &[B128], b: &[B128]) -> [B128; 3] {
+    let (mut c0, mut p1, mut c2) = (B128::ZERO, B128::ZERO, B128::ZERO);
+    for (pa, pb) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+        c0 += pa[0] * pb[0];
+        p1 += pa[1] * pb[1];
+        c2 += (pa[0] + pa[1]) * (pb[0] + pb[1]);
+    }
+    [c0, p1, c2]
+}
+
+/// The oracle's `spec` block as an owned buffer (test reference).
+#[cfg(test)]
 pub(crate) fn block_buffer(oracle: &FieldBuffer<P>, spec: &ClaimSpec) -> FieldBuffer<P> {
     let values = spec.range().map(|i| oracle.get(i)).collect::<Vec<_>>();
     FieldBuffer::from_values(&values)
@@ -304,20 +392,28 @@ pub(crate) fn block_buffer(oracle: &FieldBuffer<P>, spec: &ClaimSpec) -> FieldBu
 
 /// `[c0, c1, c2]` of `sum_pairs (a0 + X(a0 + a1)) * (b0 + X(b0 + b1))`, binding the lowest variable.
 fn product_round(a: &[B128], b: &[B128]) -> [B128; 3] {
-    let (mut c0, mut c2, mut p1) = (B128::ZERO, B128::ZERO, B128::ZERO);
-    for (pa, pb) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
-        c0 += pa[0] * pb[0];
-        p1 += pa[1] * pb[1];
-        c2 += (pa[0] + pa[1]) * (pb[0] + pb[1]);
-    }
+    let [c0, p1, c2] = if a.len() < 1 << LOG_PAR {
+        product_sums(a, b)
+    } else {
+        a.par_chunks(1 << 12)
+            .zip(b.par_chunks(1 << 12))
+            .map(|(pa, pb)| product_sums(pa, pb))
+            .reduce(|| [B128::ZERO; 3], add3)
+    };
     [c0, c0 + c2 + p1, c2]
 }
 
+fn add3(a: [B128; 3], b: [B128; 3]) -> [B128; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
 fn fold_low(t: &mut Vec<B128>, r: B128) {
-    *t = t
-        .chunks_exact(2)
-        .map(|p| p[0] + r * (p[0] + p[1]))
-        .collect();
+    let f = |p: &[B128]| p[0] + r * (p[0] + p[1]);
+    *t = if t.len() < 1 << LOG_PAR {
+        t.chunks_exact(2).map(f).collect()
+    } else {
+        t.par_chunks_exact(2).with_min_len(1 << 12).map(f).collect()
+    };
 }
 
 /// The summand's tables, by phase.
@@ -358,12 +454,7 @@ impl<'a> BatchProver<'a> {
                 let a = t.bit.table().into_iter().map(|e| e * *w).collect();
                 let mut s = vec![B128::ZERO; 128];
                 for (block, k) in t.blocks() {
-                    for (x, y) in s
-                        .iter_mut()
-                        .zip(row_fold(&block_buffer(oracle, &block), &t.elem_point))
-                    {
-                        *x += k * y;
-                    }
+                    row_fold(oracle, &block, &t.elem_point, k, &mut s);
                 }
                 (a, s)
             })
@@ -414,12 +505,11 @@ impl<'a> BatchProver<'a> {
 
 impl RoundProver for BatchProver<'_> {
     fn round(&mut self) -> Vec<B128> {
-        let add = |a: [B128; 3], b: [B128; 3]| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
         match &self.tables {
             Tables::Bits { pairs, .. } => pairs
-                .iter()
+                .par_iter()
                 .map(|(a, s)| product_round(a, s))
-                .fold([B128::ZERO; 3], add)
+                .reduce(|| [B128::ZERO; 3], add3)
                 .to_vec(),
             Tables::Elems { t, w } => product_round(t, w).to_vec(),
             #[cfg(test)]
@@ -430,25 +520,15 @@ impl RoundProver for BatchProver<'_> {
     fn bind(&mut self, r: B128) {
         match &mut self.tables {
             Tables::Bits { pairs, bound } => {
-                for (a, s) in pairs.iter_mut() {
+                pairs.par_iter_mut().for_each(|(a, s)| {
                     fold_low(a, r);
                     fold_low(s, r);
-                }
+                });
                 bound.push(r);
                 if bound.len() == LOG_PACKING {
-                    let mut w = vec![B128::ZERO; 1 << self.layout.log_elems];
-                    for ((term, _), (a, _)) in self.terms.iter().zip(pairs.iter()) {
-                        let eqs = eq_scalars(&term.elem_point);
-                        for (block, k) in term.blocks() {
-                            let ak = a[0] * k;
-                            for (i, e) in block.range().zip(&eqs) {
-                                w[i] += ak * *e;
-                            }
-                        }
-                    }
                     self.tables = Tables::Elems {
                         t: fold_bits(self.oracle, bound),
-                        w,
+                        w: elem_weights(self.layout.log_elems, &self.terms, pairs),
                     };
                 }
             }
@@ -463,6 +543,46 @@ impl RoundProver for BatchProver<'_> {
             }
         }
     }
+}
+
+/// `W`'s element part once the bit variables are bound: at element `i`,
+/// `sum_terms a[0] k eq(elem_point, i - block start)` over the terms' blocks holding `i`.
+/// Built in parallel over chunks of `2^LOG_CHUNK` elements, each gathering the blocks that meet it.
+fn elem_weights(
+    log_elems: usize,
+    terms: &[(&Term, B128)],
+    pairs: &[(Vec<B128>, Vec<B128>)],
+) -> Vec<B128> {
+    const LOG_CHUNK: usize = 12;
+    let log_chunk = LOG_CHUNK.min(log_elems);
+    let eqs: Vec<EqIndex> = terms
+        .par_iter()
+        .map(|(t, _)| EqIndex::new(&t.elem_point))
+        .collect();
+    // per chunk: (term, block start, block end, a[0] k)
+    let mut buckets: Vec<Vec<(usize, usize, usize, B128)>> =
+        vec![Vec::new(); 1 << (log_elems - log_chunk)];
+    for (ti, ((t, _), (a, _))) in terms.iter().zip(pairs).enumerate() {
+        for (block, k) in t.blocks() {
+            let r = block.range();
+            for c in r.start >> log_chunk..=(r.end - 1) >> log_chunk {
+                buckets[c].push((ti, r.start, r.end, a[0] * k));
+            }
+        }
+    }
+    let mut w = vec![B128::ZERO; 1 << log_elems];
+    w.par_chunks_mut(1 << log_chunk)
+        .zip(buckets.par_iter())
+        .enumerate()
+        .for_each(|(c, (chunk, bucket))| {
+            let base = c << log_chunk;
+            for &(ti, start, end, ak) in bucket {
+                for i in start.max(base)..end.min(base + chunk.len()) {
+                    chunk[i - base] += ak * eqs[ti].at(i - start);
+                }
+            }
+        });
+    w
 }
 
 fn weighted_terms(claims: &[Claim], mu: B128) -> (Vec<(&Term, B128)>, B128) {

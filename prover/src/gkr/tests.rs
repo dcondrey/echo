@@ -1,4 +1,4 @@
-use rand::{RngExt, SeedableRng, rngs::StdRng};
+use rand::{rngs::StdRng, RngExt, SeedableRng};
 
 use super::*;
 
@@ -6,7 +6,10 @@ const N: usize = 8;
 
 fn shape() -> Shape {
     let col = |index| Column { index, log_bits: 5 };
-    Shape { n: N, sides: [vec![col(0), col(1)], vec![col(2), col(3)]] }
+    Shape {
+        n: N,
+        sides: [vec![col(0), col(1)], vec![col(2), col(3)]],
+    }
 }
 
 fn layout() -> Layout {
@@ -18,8 +21,24 @@ fn oracle(layout: &Layout, seed: u64, break_row: bool) -> FieldBuffer<P> {
     let shape = shape();
     let mut rng = StdRng::seed_from_u64(seed);
     let rows = 1usize << N;
-    let a: Vec<u128> = (0..rows).map(|z| if z == 0 { 0 } else { rng.random::<u32>() as u128 }).collect();
-    let b: Vec<u128> = (0..rows).map(|z| if z == 0 { 0 } else { rng.random::<u32>() as u128 }).collect();
+    let a: Vec<u128> = (0..rows)
+        .map(|z| {
+            if z == 0 {
+                0
+            } else {
+                rng.random::<u32>() as u128
+            }
+        })
+        .collect();
+    let b: Vec<u128> = (0..rows)
+        .map(|z| {
+            if z == 0 {
+                0
+            } else {
+                rng.random::<u32>() as u128
+            }
+        })
+        .collect();
     let mut perm: Vec<usize> = (1..rows).collect();
     for i in (1..perm.len()).rev() {
         perm.swap(i, rng.random_range(0..=i));
@@ -51,15 +70,27 @@ fn columns_round_trip_through_the_packing() {
     let mut rng = StdRng::seed_from_u64(1);
     for log_bits in [0, 3, 5, 7] {
         let col = Column { index: 1, log_bits };
-        let s = Shape { n: N, sides: [vec![col], vec![col]] };
+        let s = Shape {
+            n: N,
+            sides: [vec![col], vec![col]],
+        };
         let width = 1u32 << log_bits;
         let vals: Vec<u128> = (0..1 << N)
-            .map(|_| if width == 128 { rng.random::<u128>() } else { rng.random::<u128>() & ((1u128 << width) - 1) })
+            .map(|_| {
+                if width == 128 {
+                    rng.random::<u128>()
+                } else {
+                    rng.random::<u128>() & ((1u128 << width) - 1)
+                }
+            })
             .collect();
         let mut elems = vec![B128::ZERO; layout.witness_capacity()];
         place_column(&mut elems, &s, &col, &vals);
         let t = build_oracle(&layout, &elems, &mut rng).unwrap();
-        let back: Vec<u128> = read_column(&t, &s, &col).into_iter().map(u128::from).collect();
+        let back: Vec<u128> = read_column(&t, &s, &col)
+            .into_iter()
+            .map(u128::from)
+            .collect();
         assert_eq!(back, vals, "log_bits {log_bits}");
     }
     assert!(shape.check(&layout).is_ok());
@@ -86,7 +117,9 @@ fn a_permutation_is_accepted_and_every_claim_holds_on_t() {
 fn unequal_multisets_are_rejected() {
     let layout = layout();
     let t = oracle(&layout, 2, true);
-    let err = verify_multiset(&layout, &shape(), proof(&layout, &t)).unwrap_err().to_string();
+    let err = verify_multiset(&layout, &shape(), proof(&layout, &t))
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("unequal roots"), "{err}");
 }
 
@@ -98,7 +131,9 @@ fn a_zero_delta_is_rejected() {
     let mut values: Vec<B128> = t.iter_scalars().collect();
     values[cells.delta] = B128::ZERO;
     let t = FieldBuffer::from_values(&values);
-    let err = verify_multiset(&layout, &shape(), proof(&layout, &t)).unwrap_err().to_string();
+    let err = verify_multiset(&layout, &shape(), proof(&layout, &t))
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("zero root"), "{err}");
 }
 
@@ -107,7 +142,14 @@ fn forged_leaves_with_equal_roots_are_rejected() {
     // Unequal committed multisets, but the prover runs the GKR on side 0's leaves twice.
     let layout = layout();
     let t = oracle(&layout, 4, true);
-    let forged = prove_multiset_on(&layout, &t, &shape(), StdRng::seed_from_u64(3), Some(|l| [l[0].clone(), l[0].clone()])).unwrap();
+    let forged = prove_multiset_on(
+        &layout,
+        &t,
+        &shape(),
+        StdRng::seed_from_u64(3),
+        Some(|l| [l[0].clone(), l[0].clone()]),
+    )
+    .unwrap();
     assert!(verify_multiset(&layout, &shape(), forged).is_err());
 }
 
@@ -120,12 +162,24 @@ fn every_gkr_message_is_bound() {
     // Layer 0: mask sum, then one round of c0 + 4 coefficients, then e0, e1.
     let layer0_round = first_layer + 16;
     let layer0_e = layer0_round + 5 * 16;
-    for (what, at) in [("root", roots), ("mask sum", first_layer), ("round", layer0_round + 16), ("e0", layer0_e), ("e1", layer0_e + 16)] {
-        assert!(verify_multiset(&layout, &shape(), p_flip(&p, at)).is_err(), "{what} at {at}");
+    for (what, at) in [
+        ("root", roots),
+        ("mask sum", first_layer),
+        ("round", layer0_round + 16),
+        ("e0", layer0_e),
+        ("e1", layer0_e + 16),
+    ] {
+        assert!(
+            verify_multiset(&layout, &shape(), p_flip(&p, at)).is_err(),
+            "{what} at {at}"
+        );
     }
     let n = p.len();
     for at in [n / 3, n / 2] {
-        assert!(verify_multiset(&layout, &shape(), p_flip(&p, at)).is_err(), "byte {at}");
+        assert!(
+            verify_multiset(&layout, &shape(), p_flip(&p, at)).is_err(),
+            "byte {at}"
+        );
     }
 }
 

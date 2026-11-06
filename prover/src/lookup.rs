@@ -409,6 +409,7 @@ pub fn bottom(
     let n = pl.n;
     let half = 1usize << (n + 1);
     let mut out = vec![B128::ZERO; 2 * half];
+    let (u, v) = out.split_at_mut(half);
     for (set, (di, forms)) in lk.sets.iter().enumerate() {
         let d = &domains[*di];
         let mut f = fingerprint(d, forms, gamma, alpha);
@@ -429,27 +430,34 @@ pub fn bottom(
                 f.par_iter_mut().for_each(|x| *x = x.square());
                 twist += 1;
             }
-            let gate: Option<Vec<u64>> = b
-                .gate
-                .as_ref()
-                .map(|g| (0..d.n_blocks()).map(|w| operand_word(d, g, w)).collect());
+            let gate: Option<Vec<u64>> = b.gate.as_ref().map(|g| {
+                (0..d.n_blocks())
+                    .into_par_iter()
+                    .map(|w| operand_word(d, g, w))
+                    .collect()
+            });
             let off = pl.offsets[s][i];
-            let rows = 1usize << b.log_rows(domains, &lk.sets);
-            for (r, &fr) in f.iter().enumerate().take(rows) {
-                let at = s + 2 * (off + r);
-                out[at] = match &gate {
-                    None => B128::ONE,
-                    Some(g) if g[r / 64] >> (r % 64) & 1 == 1 => B128::ONE,
-                    Some(_) => B128::ZERO,
-                };
-                out[at + half] = B128::ONE + fr;
-            }
+            let rows = (1usize << b.log_rows(domains, &lk.sets)).min(f.len());
+            u[2 * off..2 * (off + rows)]
+                .par_chunks_exact_mut(2)
+                .zip(v[2 * off..2 * (off + rows)].par_chunks_exact_mut(2))
+                .zip(f[..rows].par_iter())
+                .enumerate()
+                .with_min_len(1 << 10)
+                .for_each(|(r, ((up, vp), &fr))| {
+                    up[s] = match &gate {
+                        None => B128::ONE,
+                        Some(g) if g[r / 64] >> (r % 64) & 1 == 1 => B128::ONE,
+                        Some(_) => B128::ZERO,
+                    };
+                    vp[s] = B128::ONE + fr;
+                });
         }
     }
     let last = (1usize << n) - 1;
     for s in 0..2 {
-        out[s + 2 * last] = B128::ONE + delta;
-        out[s + 2 * last + half] = B128::ONE;
+        u[s + 2 * last] = B128::ONE + delta;
+        v[s + 2 * last] = B128::ONE;
     }
     out
 }

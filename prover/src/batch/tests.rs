@@ -170,8 +170,9 @@ fn the_mask_block_holds_the_coefficients_and_its_relation_reads_only_them() {
     let transparent = mask_transparent(&layout, &point);
     assert!(layout.vanishes_on_pad(&transparent));
     let committed = mask_transparent_committed(&layout, &point);
-    assert!((0..1 << layout.log_elems)
-        .all(|i| committed.get(i) == commit_order(&transparent).get(i)));
+    assert!(
+        (0..1 << layout.log_elems).all(|i| committed.get(i) == commit_order(&transparent).get(i))
+    );
     assert!((0..layout.mask_offset()).all(|i| transparent.get(i) == B128::ZERO));
     let inner: B128 = (0..1 << layout.log_elems)
         .map(|i| t.get(i) * transparent.get(i))

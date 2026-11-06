@@ -66,6 +66,8 @@ pub struct AndEnd {
     pub claim: Claim,
     /// The first univariate value sent (tamper and fresh-mask controls).
     pub sent0: B128,
+    /// Prover wall seconds per step (empty on the verifier).
+    pub steps: Vec<(&'static str, f64)>,
 }
 
 pub(crate) fn skip_domain() -> BinarySubspace<B128> {
@@ -184,6 +186,8 @@ struct Rounds<'a> {
     prefix: B128,
     eqp: B128,
     k: usize,
+    /// Wall seconds of round 0 and its binding (the passes over the words).
+    t0: f64,
 }
 
 impl Rounds<'_> {
@@ -199,6 +203,7 @@ impl Rounds<'_> {
 
 impl RoundProver for Rounds<'_> {
     fn round(&mut self) -> Vec<B128> {
+        let clock = std::time::Instant::now();
         let e = &self.e;
         let q: Vec<B128> = if self.k == 0 {
             let [ra, rb, rc] = self.r_op;
@@ -272,10 +277,14 @@ impl RoundProver for Rounds<'_> {
             out[d + 1] += self.eqp * c;
         }
         out[1] += self.mu * self.prefix;
+        if self.k == 0 {
+            self.t0 += clock.elapsed().as_secs_f64();
+        }
         out
     }
 
     fn bind(&mut self, c: B128) {
+        let clock = std::time::Instant::now();
         if self.k == 0 {
             let t = &self.tables;
             let kappa = self.r_op.map(|r| c * (B128::ONE + c) * r);
@@ -307,6 +316,9 @@ impl RoundProver for Rounds<'_> {
         }
         self.eqp *= B128::ONE + self.r[self.k] + c;
         self.prefix *= c;
+        if self.k == 0 {
+            self.t0 += clock.elapsed().as_secs_f64();
+        }
         self.k += 1;
     }
 }
@@ -325,6 +337,12 @@ pub fn prove<C: IPProverChannel<B128>>(
     let [a, b] = ab;
     assert_eq!(a.len(), b.len());
     let log_n = a.len().next_power_of_two().trailing_zeros() as usize;
+    let mut steps = Vec::new();
+    let mut clock = std::time::Instant::now();
+    let mut lap = |name: &'static str| {
+        steps.push((name, clock.elapsed().as_secs_f64()));
+        clock = std::time::Instant::now();
+    };
     let big = channel.sample_many(n_big(log_n));
     let msg = univariate_round_message_extension_domain::<B128>(
         log_n,
@@ -337,6 +355,7 @@ pub fn prove<C: IPProverChannel<B128>>(
     let sent: Vec<B128> = msg.iter().zip(&m).map(|(&x, &y)| x + y).collect();
     channel.send_many(&sent);
     let z = channel.sample();
+    lap("univariate");
     let we = e_weights(z);
     let mu: B128 = we.iter().zip(&m).map(|(&w, &v)| w * v).sum();
     let r = zerocheck_point(big, log_n);
@@ -351,13 +370,18 @@ pub fn prove<C: IPProverChannel<B128>>(
         prefix: B128::ONE,
         eqp: B128::ONE,
         k: 0,
+        t0: 0.0,
     };
     let mask = Mask::from_cells(
         &cell_values(oracle, cells.g(), Mask::n_cells(log_n, DEGREE)),
         log_n,
         DEGREE,
     );
+    lap("setup");
     let bound = sumcheck::prove(channel, &mut rounds, &mask, log_n);
+    let t_rounds = clock.elapsed().as_secs_f64();
+    steps.push(("round 0", rounds.t0));
+    steps.push(("rounds 1..", t_rounds - rounds.t0));
     let evals = rounds.ops[0];
     channel.send_many(&evals);
     let claim = final_claim(
@@ -375,6 +399,7 @@ pub fn prove<C: IPProverChannel<B128>>(
         evals,
         claim,
         sent0: sent[0],
+        steps,
     }
 }
 
@@ -403,6 +428,7 @@ pub fn verify<C: IPVerifierChannel<B128, Elem = B128>>(
         evals,
         claim,
         sent0,
+        steps: Vec::new(),
     })
 }
 

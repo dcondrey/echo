@@ -321,6 +321,7 @@ pub mod composite;
 pub mod gkr;
 pub mod zerocheck;
 pub mod sumcheck;
+pub mod wiring;
 
 #[cfg(test)]
 mod tests;

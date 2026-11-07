@@ -21,6 +21,7 @@ author:
 
 normative:
   RFC3629:
+  RFC8032:
   FIPS180-4:
     title: "Secure Hash Standard (SHS)"
     author:
@@ -128,6 +129,15 @@ informative:
     date: 2017
     seriesinfo:
       DOI: 10.1007/978-3-319-70697-9_21
+  CGN20:
+    title: "Taming the Many EdDSAs"
+    author:
+      - name: Konstantinos Chalkias
+      - name: François Garillot
+      - name: Valeria Nikolaenko
+    date: 2020
+    seriesinfo:
+      DOI: 10.1007/978-3-030-64357-7_4
   ECHO-REPO:
     title: "ECHO research repository: reference machine, AIR checker and native prover"
     author:
@@ -165,7 +175,7 @@ about it without revealing it:
   text F with the public final selection; and
 * that history and the content it inserted are the ones committed to by
   checkpoint values that a capture device signed during the session
-  ({{binding}}).
+  ({{binding}}, {{signatures}}).
 
 The proof does not establish that a human typed the events, that the device
 was honest, or anything about the timing of the events. {{security}} explains
@@ -175,8 +185,8 @@ signed checkpoints and is outside this relation.
 ## Status of This Version
 
 This is an experimental -00. It fixes the editing semantics, the piece-table
-encoding, the checkpoint binding and the relation, and it specifies the
-proof-system components, their composition, and the packed relation protocol
+encoding, the checkpoint binding, the checkpoint signatures and the
+relation, and it specifies the proof-system components, their composition, and the packed relation protocol
 ({{packed}}) whose statement bytes ({{wire}}) name every committed column and
 relation, including the checkpoint binding gadget ({{gadget}}), whose two
 Keccak chains are proven by the layered GKR of that section. The constraint
@@ -250,8 +260,8 @@ the user edits. At checkpoints it computes the chain values of {{binding}} and
 signs them. Later the prover, which may be the same software, takes the
 history, content array and blind, and produces a proof for a statement naming
 the final text, the final selection, the event count, the content class and
-the signed checkpoint values. The verifier checks the checkpoint signatures,
-which is out of scope here, and then the proof.
+the signed checkpoint values and the device's public key. The verifier
+checks the checkpoint signatures ({{signatures}}) and then the proof.
 
 # Editing Histories {#history}
 
@@ -418,10 +428,52 @@ block is one permutation, and a checkpoint value is a copy of 32 bytes of
 the state. In the proof, every permutation is one row of the binding gadget
 ({{gadget}}).
 
-The device signs each checkpoint value. The signature format belongs to the
-capture system and is out of scope. The blind keeps checkpoint values from
-revealing low-entropy content. Timestamps and selections are excluded,
-because no proven output depends on them.
+The device signs each checkpoint value as {{signatures}} specifies. The
+blind keeps checkpoint values from revealing low-entropy content.
+Timestamps and selections are excluded, because no proven output depends
+on them.
+
+## Checkpoint Signatures {#signatures}
+
+The capture device holds an Ed25519 {{RFC8032}} key pair. Its 32-byte
+public key is part of the statement ({{relation}}) and of the statement
+bytes ({{wire}}), so a proof is bound to the key it names. For checkpoint
+k of the session's m + 1 checkpoints the device signs, with PureEdDSA
+(Ed25519, no prehash, no context),
+
+~~~
+"echo-bind-v2/checkpoint" || 0x00 || session || u32le(k) || u8(final)
+    || h_k || g_k
+~~~
+
+where `final` is 1 for the last checkpoint of the session and 0 otherwise.
+The 125-byte message is domain separated from every other object the key
+may sign and bound to the session, to the checkpoint's position and to
+both chain values. The index stops a reordering and the final flag stops
+a prefix: a verifier given checkpoints 0 .. m expects `final = 1` on
+checkpoint m and 0 on every other, so a list the device did not sign as a
+whole is rejected.
+
+A verifier MUST check one signature per listed checkpoint, in order, under
+the statement's key, by the verification of {{RFC8032}} Section 5.1.7 with
+the additional checks that the scalar `S` is below the group order and
+that neither the public key nor `R` is a point of small order (the strict
+verification of {{CGN20}}), and MUST reject the statement if any check
+fails or if the number of signatures differs from the number of
+checkpoints. Signature verification is independent of E and of the proof;
+its cost grows with m alone.
+
+The signatures establish that the holder of the key saw these checkpoint
+values at these positions in this session. How a relying party comes to
+trust the key, by a device certificate, a manufacturer attestation or the
+capture system's key hierarchy, is the Attester-to-Verifier trust of
+{{RFC9334}} and is outside this document; the key in the statement is the
+interface, and evidence about the key is evidence about the proof. The
+profile identifier fixes the algorithm. A profile using another signature
+scheme would carry its own identifier and key encoding. Timestamps are not
+signed here because no proven output depends on them; a capture system
+that needs timing evidence signs it in a separate object that this document
+does not define.
 
 # Statement, Witness and Relation {#relation}
 
@@ -433,7 +485,11 @@ The statement is:
 * the content class C;
 * the final text F;
 * the final selection `(anchor, focus, focused)`, as positions of F;
-* the checkpoint values `(h, g)` for counts n_0 .. n_m, in order.
+* the checkpoint values `(h, g)` for counts n_0 .. n_m, in order;
+* the device's Ed25519 public key ({{signatures}}).
+
+The checkpoint signatures accompany the statement as verification inputs.
+They are not part of the relation, and the proof does not depend on them.
 
 The witness is:
 
@@ -755,6 +811,89 @@ d u w`), with `v_0 = 1` and `v_j = j + 2` for `j >= 1`.
    columns' bits, `delta` and `R_N`, `V_N` being the multilinear extension
    of the bottom layer.
 
+### Chain Protocol {#chainproto}
+
+A chain domain ({{gadget}}) proves one Keccak-p\[1600, 12\] permutation per
+row, `out(r) = f(in(r))`, with `in(r + 1) = out(r) XOR (block(r + 1) ||
+0x00^32)` on every row but the last and `out` of the last row in the fin
+column. Lane bit `c = 64 (x + 5 y) + z` of a state is bit `z` of lane
+`(x, y)` in the numbering of {{FIPS202}}; the `in` run has the columns
+`in_0 .. in_1599` and the `block` run `block_0 .. block_1343`, in that
+order. The fin column holds state bit `c` on row `c`, that is at bit `c mod
+128` of element `floor(c / 128)`, and zero on every row from 1600; the
+protocol reads its first 13 elements.
+
+Round k (1 .. 12) is round `11 + k` of Keccak-f\[1600\]: over GF(2),
+`out[c] = L[c] + A[c] B[c]`, where with `abar` the state after theta, rho
+and pi, `L[c] = abar[c] + RC_(11+k)[c]` (the round constant on lane
+(0, 0), zero elsewhere), `A[c] = 1 + abar[(x + 1, y, z)]` and
+`B[c] = abar[(x + 2, y, z)]` for `c = (x, y, z)`. Each `abar[c]` is the
+XOR of eleven input bits: for `c = (x, y, z)` let `x' = (x + 3 y) mod 5`,
+`y' = x` and `z' = (z - rot(x', y')) mod 64`, with `rot` the rotation
+offsets of rho; the bits are `(x', y', z')`, `(x' - 1, j, z')` and
+`(x' + 1, j, z' - 1)` for `j = 0 .. 4`. Call this set `S(c)` and chi's
+operand positions `a(c) = (x + 1, y, z)` and `b(c) = (x + 2, y, z)`.
+
+A claim on round k's output is `sum_c kappa_c out_k[c](z, p) = v`, one
+coefficient per lane bit, `z` a bit-axis point and `p` a block point of
+`lb` coordinates, `out_k[c](z, p)` the bit multilinear of the virtual
+column as in {{packed}}. The round's mask cells are, in order, `M` (128
+cells), `r_L, r_A, r_B`, and a staircase of `11 + lb` variables and degree
+5. With the stacked index `y = (c, b)`, `b` the low `lb` bits and `c` the
+high 11, and the weight `w(y) = kappa_c eq(p, b)`, zero for `c >= 1600`:
+
+1. The prover sends the 128 values `(R + M)(x)` for `x in D || E`, where
+   `R(X) = sum_y w(y) (L + A B)(X, y)` and `Op(X, y) = sum_i L_i(X)
+   bit_i(Op_y)` over the 64 rows of word `y`. The D-side consistency is
+   the claim `sum_(x in D) L_x(z) M_x + corr = v + sum_(x in D) L_x(z)
+   (R + M)(x)` on the cells, `corr` the correction terms carried by the
+   claim: the top mask cell with coefficient 1 for round 12, and for every
+   other round the three `r` cells of the round above with the
+   coefficients of step 5.
+2. The verifier samples `z'` and sets the claim to the degree-127
+   extrapolation at `z'` of the 128 values; it equals `R(z') + mu` with
+   `mu = sum_(x in D || E) L128_x(z') M_x`.
+3. A masked sumcheck of degree 5 over the `11 + lb` variables, `b_0`
+   first, proves `sum_y f(y) = R(z') + mu` for
+   `f(y) = w(y) (L* + A* B*)(z', y) + mu prod_i y_i`, where
+   `Op* = Op + y_0 (1 + y_0) r_Op`.
+4. The prover sends `L*, A*, B*` at `(z', q)`, `q` the bound point. The
+   final check is the claim `w(q) (L* + A* B*) + (prod_i q_i) sum_x
+   L128_x(z') M_x + rho g(q) = final` on the cells, with
+   `w(q) = eq(p, q_b) sum_c kappa_c eq(q_c, c)`.
+5. The verifier samples `nu`. The next claim is on round k's input at
+   `(z', q_b)` with `kappa'_d = sum_(c < 1600) eq(q_c, c) ([d in S(c)] +
+   nu [d in S(a(c))] + nu^2 [d in S(b(c))])`, value `L* + nu A* + nu^2 B*
+   + (sum_(c: bit c of RC) eq(q_c, c) + nu sum_(c < 1600) eq(q_c, c))
+   sum_(x in D) L_x(z')`, and correction terms `(r_L, t), (r_A, t nu),
+   (r_B, t nu^2)` with `t = q_0 (1 + q_0)`.
+
+The chain is verified from the top. The verifier samples `z`, `p` (`lb`
+coordinates) and `lambda`, and sets `kappa_c = lambda^c`; the prover
+sends `v`, the claim's value plus the top mask cell. The top claim on T
+is `sum_(c < 1600) kappa_c in_c^(1)(z, p) + sum_(c < 1344) kappa_c
+block_c^(1)(z, p) + L_63(z) (prod_i p_i) sum_(c < 1664) lambda^c fin[c]
++ top cell = v`, the fin sum over the 13 elements (bits 1600 .. 1663 are
+zero in an honest fin column and are covered so that nothing is left
+unread). Rounds 12 down to 1 follow, each taking the claim of the one
+above. The bottom claim reads the committed inputs:
+`sum_c kappa_c in_c(z, p) + corr = v` with the final `(z, p, kappa, v,
+corr)`. A chain thus adds 26 claims to the batch: the top claim, two per
+round, and the bottom claim; the mask cells of round k start at
+`(12 - k)` times the round's cell count from the chain's first cell, and
+the top cell follows round 1's.
+
+### Row-0 Claim {#row0claim}
+
+When the description lists row-0 equations ({{gadget}}), the verifier
+samples `lambda` after the chains and the prover proves them as one
+claim: `sum_e lambda^e (k_e + sum_((d, c) in e) col_(d,c)(row 0)) = 0`,
+where the committed bits are read at the row point whose bit-axis weights
+select row 0 (`L_i = 1` for `i = 0`, else 0) and whose block point is all
+zeros, and the public bits and the constants `k_e` are evaluated by the
+verifier. No message is sent; the claim joins the batch after the chains'
+claims.
+
 ### Batching, Ring Switch and Opening
 
 The claims are batched in this order: for each constrained domain its
@@ -899,10 +1038,11 @@ they are, with `u64le` a little-endian 64-bit integer and `u8` one byte:
 layout      = "ECHO-wave61-native-step1" || u64le(l)
               || u64le(log_inv_rate) || u64le(12)
               || u64le(extra_cells)
-statement   = layout || description_digest || instance
+statement   = layout || description_digest || device_key || instance
 description_digest = SHA-256(description)
+device_key  = the 32-byte Ed25519 public key of the device
 
-description = "ECHO-wave62-packed-relation-4" || u64le(n_domains)
+description = "ECHO-wave62-packed-relation-5" || u64le(n_domains)
               || domain_description* || u64le(n_lookups)
               || lookup_description* || row0
 domain_description = u64le(len(name)) || name || u64le(n_columns)
@@ -955,11 +1095,22 @@ holds every value, at least 1. The one named constant is
 rejects) and byte `b` of the UTF-8 automaton of {{RFC3629}}; its field
 is `offset 0, upto 0, start 1` with the 4095 nonzero rows. A verifier
 derives every public column from these descriptions and MUST reject an
-export whose column words differ from its descriptor. The description is a
-protocol constant for a fixed profile; its digest is precomputed. The
+export whose column words differ from its descriptor. The description is
+determined by the profile and by the public sizes of the statement (E, C,
+the length of F and the checkpoint count), because the arithmetization of
+{{arith}} sizes its index fields to them; its digest therefore differs
+between statements of different sizes and is not one constant per
+profile. A verifier MUST NOT take the description from the prover: it
+MUST derive the description for the statement's sizes, or hold the
+digests of the size classes it accepts, and MUST reject any other digest.
+The digests of the three fixtures of {{status}} are listed there. The
 session identifier and the checkpoint values ({{relation}}) reach the
-statement as fields of the CKPT domain and as constants of the row-0
-equations ({{gadget}}). A row-0 equation `e` is the XOR of the listed row-0
+statement as the CKPT domain's fields `sess0 .. sess3`, `h0 .. h3` and
+`g0 .. g3`, each a list of little-endian 64-bit words of the 32-byte
+values (word i of checkpoint k is value k of field i), the checkpoint
+count m + 1 as the end of CKPT's VALID column, the row range `[0, m +
+1)`, and the session also as constants of the row-0 equations
+({{gadget}}). A row-0 equation `e` is the XOR of the listed row-0
 bits `(domain, column)` and of its constant, which is 1 when `e` is listed
 among the constants; a chain's `in` and `block` runs are the 1,600 and 1,344
 committed columns from the given first columns, and the fin domain has one
@@ -1002,10 +1153,11 @@ trailing or missing bytes are an error.
 
 The verifier:
 
-1. checks the checkpoint signatures (out of scope);
+1. checks the checkpoint signatures under the statement's device key
+   ({{signatures}});
 2. derives the placement and the layout from the statement alone and
    recomputes the statement bytes, rejecting a description digest it does
-   not recognise;
+   not recognise ({{wire}});
 3. replays the transcript of {{packed}}: for each constrained domain the
    univariate extrapolation, the sumcheck rounds and the wiring claim; for
    each chain domain the top claim on the shifted `in` and `block` columns
@@ -1017,7 +1169,7 @@ The verifier:
 4. checks the ring switch and the BaseFold opening; and
 5. accepts only if every check passes and the transcript is fully consumed.
 
-# Implementation Status
+# Implementation Status {#status}
 
 This section records the status of known implementations at the time of
 writing, as described in {{RFC7942}}. It is to be removed before
@@ -1031,28 +1183,49 @@ publication as an RFC.
   which uses the unmodified {{BINIUS64}} crates at commit ca91c46c24d8;
 * a clean-room verifier (`experiments/wave62-verifier`) written from this
   document, sharing no code with the prover and depending only on the
-  verifier-side {{BINIUS64}} crates.
+  verifier-side {{BINIUS64}} crates, an Ed25519 crate and SHA-256;
+* a signer for the fixtures (`echo-wave62-device-sign.py`), which stands
+  in for the capture device with a test key derived from the session.
 
 The Rust implementation covers the oracle commitment and ring switch, claim
 batching, the masked product GKR, the masked zerocheck, the composite
 protocol, and the packed relation protocol of {{packed}} over the exported
 relation: its twelve domains and twelve lookups, the two Keccak chains of
-the checkpoint binding gadget ({{gadget}}) as layered GKRs, and the row-0
-claim. Its 53 tests include tamper, truncation and statement-binding
-controls, and its end-to-end binary rejects thirteen altered witnesses and
-transcripts, eight of them against the chains, while accepting a re-masked
-proof with different revealed values. The clean-room verifier was written
-against the relation without the gadget (description tag
-`ECHO-wave62-packed-relation-3`): it accepts that prover's proofs for three
-fixtures and rejects a flipped byte early in the proof, a flipped byte in
-the opening, and an altered public input. It does not yet verify the chain
-protocol or the row-0 claim.
+the checkpoint binding gadget ({{gadget}}) by the chain protocol of
+{{chainproto}}, the row-0 claim, and the checkpoint signatures of
+{{signatures}}. Its 55 tests include tamper, truncation, statement-binding
+and signature controls, and its end-to-end binary rejects nineteen altered
+witnesses, transcripts and signature lists, eight of them against the
+chains and six against the signatures (a prefix, a reordering, a flipped
+signature byte, another session, another key, and a flipped checkpoint
+value), while accepting a re-masked proof with different revealed values.
+The clean-room verifier implements this document at description tag
+`ECHO-wave62-packed-relation-5`, chains, row-0 claim and signatures
+included; it was written with the Keccak wiring derived from {{FIPS202}}
+rather than copied, and its tests check that wiring against a reference
+round and the Keccak-f zero vector. It accepts the prover's proofs for the
+three fixtures below and rejects a flipped byte early in the proof, a
+flipped byte in the opening, an altered checkpoint value (at the signature
+step), a flipped signature byte, and a relation whose description it does
+not recognise. The description digests it recognises are those of the
+fixtures:
+
+~~~
+w1 (E = 1)
+  47969411166484697426d55a23e1459fd444260c1672050205e732d59b820df7
+mixed (E = 1,820)
+  a203ee360bdd93b835e00e8373269fb0cede115df5b5ed49853e08dbdb4940f6
+typing-100k (E = 100,000)
+  6e10c09a97b73f23e147f95c146dce565b14dfabacd1cde6a6e29dc0835f04da
+~~~
 
 Measured on an Apple M4 (10 cores) at rate 1/2, as wall-clock times with
 all cores, the minimum of three runs with the load average below 5 for the
 largest fixture (single-threaded, the largest proof took 22 s). The table
-was measured on the relation without the gadget; measurements with the
-gadget follow once taken on a quiet machine:
+was measured on the relation without the gadget and the signatures;
+measurements with them follow once taken on a quiet machine (the
+signature check adds about 0.08 ms per checkpoint and is reported
+separately from the proof):
 
 | Events | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
 |---|---|---|---|---|---|
@@ -1071,6 +1244,19 @@ input, or anything about timing. A party that controls the capture device
 can sign checkpoints for a fabricated history. The checkpoint signatures, and
 the device's own attestation, carry that trust. Relying parties MUST NOT treat
 a proof as evidence of human authorship on its own.
+
+The checkpoint signatures ({{signatures}}) bind the statement's list of
+checkpoint values, in order and in full, to the device key the statement
+names, and the statement bytes bind the proof to that key. They do not
+establish who holds the key or whether the device was honest; a relying
+party that has not established trust in the key has a proof about an
+unknown signer. Ed25519 is not secure against a quantum adversary. A proof
+whose evidentiary value must outlive that threat needs its checkpoint
+signatures countersigned or re-attested under a post-quantum scheme by a
+party trusted at that time; the proof system itself uses hash functions
+and binary-field arithmetic without a discrete-logarithm assumption, and
+its soundness and hiding are not affected beyond generic quantum
+speedups of the hash security levels.
 
 ## Soundness
 
@@ -1162,7 +1348,8 @@ draw fresh randomness for each proof.
 ## Public Parameters
 
 The statement reveals E, the content class C, the final text and
-selection, the session identifier and the checkpoint values. C reveals the
+selection, the session identifier, the checkpoint values and the device's
+public key. C reveals the
 size of the content array to within a factor of two. The checkpoint values
 are outputs of a keyed duplex whose key, the blind, is in its first block;
 without the blind they reveal nothing about content {{FSKD}}. A prover who
@@ -1189,8 +1376,12 @@ The history, intermediate documents, deletions, timestamps and selections
 are witness data and are not revealed by a proof. The statement is public by
 design. Because the final text is public, a proof concerns a document its
 author has chosen to publish. Session identifiers link proofs and checkpoint
-values from one session. Capture systems SHOULD NOT reuse session identifiers
-across documents whose linkage the author has not chosen to reveal.
+values from one session, and the device key in the statement links every
+proof signed under it. Capture systems SHOULD NOT reuse session identifiers
+across documents whose linkage the author has not chosen to reveal, and
+SHOULD sign checkpoints with a per-session key certified by a longer-lived
+device key that stays out of the statement when proofs of one device are
+not to be linkable.
 
 # IANA Considerations
 

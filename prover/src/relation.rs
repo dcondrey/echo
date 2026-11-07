@@ -28,6 +28,7 @@ use crate::{
     batch::{prove_claims_timed, verify_claims_timed, Claim, Term},
     build_oracle, commit_order,
     gkr::{prove_tree, tree_layers, verify_tree, Cells},
+    keccak::{self, LayerCells, FIN_ELEMS, RATE_BITS, ROUNDS, STATE_BITS},
     lookup::{self, Lookup},
     prover_ntt,
     transparent::{parse_fields, PublicField, RowPoint, Transparent},
@@ -35,10 +36,27 @@ use crate::{
     Challenger, Layout, StdHashSuite, B128, P,
 };
 
-const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-3";
+const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-4";
 
 /// An XOR-form: (column, row shift) terms and a constant bit.
 pub type Form = (Vec<(usize, u8)>, bool);
+
+/// A Keccak chain over a domain's rows ([`crate::keccak`]): the first columns of its `in` and
+/// `block` runs, and the domain whose single column is the fin block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainSpec {
+    pub inp: usize,
+    pub block: usize,
+    pub fin: usize,
+}
+
+/// GF(2) equations on row 0: equation `e` is the XOR of the listed `(domain, column, e)` bits and
+/// its constant (1 when `e` is in `konst`). All are proved as one random linear combination.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Row0 {
+    pub terms: Vec<(usize, usize, u32)>,
+    pub konst: Vec<u32>,
+}
 
 pub struct Domain {
     pub name: String,
@@ -49,6 +67,7 @@ pub struct Domain {
     pub transparent: Vec<Option<Transparent>>,
     pub fields: Vec<PublicField>,
     pub rels: Vec<[Form; 3]>,
+    pub chain: Option<ChainSpec>,
 }
 
 impl Domain {
@@ -65,33 +84,37 @@ impl Domain {
             transparent: self.transparent.clone(),
             fields: self.fields.clone(),
             rels: self.rels.clone(),
+            chain: self.chain.clone(),
         }
     }
 }
 
-/// The domains and the lookups between them.
+/// The domains, the lookups between them, and the row-0 equations.
 pub struct Relation {
     pub domains: Vec<Domain>,
     pub lookups: Vec<Lookup>,
+    pub row0: Row0,
     /// SHA-256 of [`description_bytes`], computed once; the statement carries it.
     pub description: [u8; 32],
 }
 
 impl Relation {
-    pub fn new(domains: Vec<Domain>, lookups: Vec<Lookup>) -> Self {
-        let description = Sha256::digest(description_bytes(&domains, &lookups)).into();
+    pub fn new(domains: Vec<Domain>, lookups: Vec<Lookup>, row0: Row0) -> Self {
+        let description = Sha256::digest(description_bytes(&domains, &lookups, &row0)).into();
         Self {
             domains,
             lookups,
+            row0,
             description,
         }
     }
 
-    /// The verifier's copy: forms, descriptors and lookups only.
+    /// The verifier's copy: forms, descriptors, lookups and equations only.
     pub fn public(&self) -> Self {
         Self {
             domains: self.domains.iter().map(Domain::public).collect(),
             lookups: self.lookups.clone(),
+            row0: self.row0.clone(),
             description: self.description,
         }
     }
@@ -183,10 +206,63 @@ pub fn load(path: &Path) -> Result<Relation> {
             transparent,
             fields,
             rels,
+            chain: None,
         });
     }
+    let names: Vec<String> = out.iter().map(|d| d.name.clone()).collect();
+    let index = |v: &Value| -> Result<usize> {
+        let name = v.as_str().context("domain name")?;
+        names
+            .iter()
+            .position(|n| n == name)
+            .with_context(|| format!("no domain {name}"))
+    };
+    let empty = Vec::new();
+    let mut chains = Vec::new();
+    for ch in doc["chains"].as_array().unwrap_or(&empty) {
+        let di = index(&ch["domain"])?;
+        let fin = index(&ch["fin"])?;
+        let d = &out[di];
+        let col = |k: &str| ch[k].as_u64().context("chain column").map(|c| c as usize);
+        let (inp, block) = (col("in")?, col("block")?);
+        let committed = |from: usize, n: usize| {
+            from + n <= d.cols.len() && d.transparent[from..from + n].iter().all(Option::is_none)
+        };
+        ensure!(
+            committed(inp, STATE_BITS) && committed(block, RATE_BITS),
+            "{}: chain columns",
+            d.name
+        );
+        let f = &out[fin];
+        ensure!(
+            fin != di
+                && f.cols.len() == 1
+                && f.transparent[0].is_none()
+                && f.rels.is_empty()
+                && (1usize << (f.lb - 1)) >= FIN_ELEMS,
+            "{}: fin domain {}",
+            d.name,
+            f.name
+        );
+        chains.push((di, ChainSpec { inp, block, fin }));
+    }
+    for (di, spec) in chains {
+        ensure!(out[di].chain.is_none(), "{}: two chains", out[di].name);
+        out[di].chain = Some(spec);
+    }
+    let mut row0 = Row0::default();
+    for t in doc["row0"]["terms"].as_array().unwrap_or(&empty) {
+        let di = index(&t[0])?;
+        let c = t[1].as_u64().context("row0 column")? as usize;
+        ensure!(c < out[di].cols.len(), "row0 column {c}");
+        row0.terms
+            .push((di, c, t[2].as_u64().context("row0 equation")? as u32));
+    }
+    for e in doc["row0"]["konst"].as_array().unwrap_or(&empty) {
+        row0.konst.push(e.as_u64().context("row0 constant")? as u32);
+    }
     let lookups = lookup::parse(&doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
-    Ok(Relation::new(out, lookups))
+    Ok(Relation::new(out, lookups, row0))
 }
 
 pub(crate) fn shifted(col: &[Word], b: usize, s: u8) -> u64 {
@@ -277,6 +353,11 @@ fn placement(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
             .iter()
             .filter(|d| !d.rels.is_empty())
             .map(|d| AndCells::count(log_constraints(d)))
+            .sum::<usize>()
+        + domains
+            .iter()
+            .filter(|d| d.chain.is_some())
+            .map(|d| chain_cell_count(d.lb))
             .sum::<usize>();
     let mut log_elems = crate::LOG_PAD + 1;
     let layout = loop {
@@ -321,8 +402,9 @@ fn push_len(b: &mut Vec<u8>, x: usize) {
 
 /// The relation's structure, a protocol constant whose digest the statement carries: the domain
 /// names and column counts, each column's kind (committed, range, or bit `i` of field `f`), which
-/// fields are named constants, the relations' forms and the lookups' structure.
-fn description_bytes(domains: &[Domain], lookups: &[Lookup]) -> Vec<u8> {
+/// fields are named constants, the relations' forms, the chains, the lookups' structure and the
+/// row-0 equations.
+fn description_bytes(domains: &[Domain], lookups: &[Lookup], row0: &Row0) -> Vec<u8> {
     let mut b = DOMAIN_RELATION.to_vec();
     push_len(&mut b, domains.len());
     for d in domains {
@@ -362,12 +444,115 @@ fn description_bytes(domains: &[Domain], lookups: &[Lookup]) -> Vec<u8> {
                 b.push(u8::from(*k));
             }
         }
+        match &d.chain {
+            None => b.push(0),
+            Some(ch) => {
+                b.push(1);
+                push_len(&mut b, ch.inp);
+                push_len(&mut b, ch.block);
+                push_len(&mut b, ch.fin);
+            }
+        }
     }
     push_len(&mut b, lookups.len());
     for lk in lookups {
         b.extend_from_slice(&lk.description_bytes());
     }
+    push_len(&mut b, row0.terms.len());
+    for &(d, c, e) in &row0.terms {
+        push_len(&mut b, d);
+        push_len(&mut b, c);
+        push_len(&mut b, e as usize);
+    }
+    push_len(&mut b, row0.konst.len());
+    for &e in &row0.konst {
+        push_len(&mut b, e as usize);
+    }
     b
+}
+
+const fn chain_cell_count(lb: usize) -> usize {
+    ROUNDS * LayerCells::count(lb) + 1
+}
+
+/// Each chain domain's first mask cell, after the lookups' and the AND-checks' cells.
+fn chain_cells(layout: &Layout, rel: &Relation) -> Vec<Option<usize>> {
+    let mut base = layout.extra_offset()
+        + rel
+            .lookups
+            .iter()
+            .map(|lk| lk.n_cells(&rel.domains))
+            .sum::<usize>()
+        + rel
+            .domains
+            .iter()
+            .filter(|d| !d.rels.is_empty())
+            .map(|d| AndCells::count(log_constraints(d)))
+            .sum::<usize>();
+    rel.domains
+        .iter()
+        .map(|d| {
+            d.chain.as_ref().map(|_| {
+                let c = base;
+                base += chain_cell_count(d.lb);
+                c
+            })
+        })
+        .collect()
+}
+
+/// The chain's column offsets in `T`.
+fn chain_columns(
+    rel: &Relation,
+    offsets: &[Vec<Option<usize>>],
+    di: usize,
+) -> Result<keccak::Columns> {
+    let d = &rel.domains[di];
+    let ch = d.chain.as_ref().context("no chain")?;
+    let off = |di: usize, c: usize| offsets[di][c].context("chain column without an offset");
+    Ok(keccak::Columns {
+        lb: d.lb,
+        inp: off(di, ch.inp)?,
+        block: off(di, ch.block)?,
+        fin: off(ch.fin, 0)?,
+    })
+}
+
+/// The row-0 equations as one claim: `sum_e lambda^e (XOR of equation e's bits + k_e) = 0`, the
+/// committed bits as terms at the row-0 point and the transparent bits and constants as the value.
+fn row0_claim(rel: &Relation, offsets: &[Vec<Option<usize>>], lambda: B128) -> Result<Claim> {
+    let r = &rel.row0;
+    let n_eq = r
+        .terms
+        .iter()
+        .map(|t| t.2)
+        .chain(r.konst.iter().copied())
+        .max()
+        .map_or(0, |m| m as usize + 1);
+    let mut pows = Vec::with_capacity(n_eq);
+    let mut x = B128::ONE;
+    for _ in 0..n_eq {
+        pows.push(x);
+        x *= lambda;
+    }
+    let mut lag = [B128::ZERO; 64];
+    lag[0] = B128::ONE;
+    let mut alphas: Vec<Option<Vec<[B128; 2]>>> = vec![None; rel.domains.len()];
+    for &(d, c, e) in &r.terms {
+        let a = alphas[d].get_or_insert_with(|| vec![[B128::ZERO; 2]; rel.domains[d].cols.len()]);
+        a[c][0] += pows[e as usize];
+    }
+    let mut terms = Vec::new();
+    let mut value: B128 = r.konst.iter().map(|&e| pows[e as usize]).sum();
+    for (di, a) in alphas.iter().enumerate() {
+        let Some(a) = a else { continue };
+        let d = &rel.domains[di];
+        let p = vec![B128::ZERO; d.lb];
+        let (t, transparent) = linear_terms(d, &offsets[di], &lag, &p, a)?;
+        terms.extend(t);
+        value += transparent;
+    }
+    Ok(Claim { terms, value })
 }
 
 /// The statement: the layout, the description digest, then per domain its size, the row ranges and
@@ -699,6 +884,39 @@ pub fn prove_with_oracle(
     }
     let and_s = t_and.elapsed().as_secs_f64();
     lap(&mut phases, &mut clock, "and-check");
+    for (di, base) in chain_cells(layout, rel).into_iter().enumerate() {
+        let Some(base) = base else { continue };
+        let d = &domains[di];
+        let ch = d.chain.as_ref().context("chain")?;
+        let cols = chain_columns(rel, offsets, di)?;
+        let words = (0..STATE_BITS)
+            .flat_map(|c| d.cols[ch.inp + c].iter().map(|w| w.0))
+            .collect();
+        let layers = keccak::layers_from(&keccak::Cols { lb: d.lb, words });
+        lap(&mut phases, &mut clock, &format!("{}: layers", d.name));
+        let (cl, steps) = keccak::prove(&mut channel, oracle, &cols, base, &layers);
+        drop(layers);
+        let mut by_step: Vec<(&str, f64)> = Vec::new();
+        for (step, secs) in steps {
+            match by_step.iter_mut().find(|(s, _)| *s == step) {
+                Some(e) => e.1 += secs,
+                None => by_step.push((step, secs)),
+            }
+        }
+        for (step, secs) in by_step {
+            phases.push((
+                format!("{}: keccak {step}", d.name),
+                secs,
+                crate::rusage().1,
+            ));
+        }
+        claims.extend(cl);
+        lap(&mut phases, &mut clock, &format!("{}: keccak", d.name));
+    }
+    if !rel.row0.terms.is_empty() {
+        let lambda = IPProverChannel::sample(&mut channel);
+        claims.push(row0_claim(rel, offsets, lambda)?);
+    }
     let n_terms = claims.iter().map(|c| c.terms.len()).sum();
     let mut lookup_s = Vec::new();
     for (lk, cells) in rel.lookups.iter().zip(lookup_cells(layout, rel)) {
@@ -791,6 +1009,18 @@ pub fn verify_timed(public: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f6
             claims.push(end.claim);
         }
         lap(&mut phases, "and-check");
+        for (di, base) in chain_cells(&layout, public).into_iter().enumerate() {
+            let Some(base) = base else { continue };
+            let cols = chain_columns(public, &offsets, di)?;
+            let cl = keccak::verify(&mut channel, &cols, base)
+                .with_context(|| format!("{}: keccak", public.domains[di].name))?;
+            claims.extend(cl);
+        }
+        if !public.row0.terms.is_empty() {
+            let lambda = IPVerifierChannel::sample(&mut channel);
+            claims.push(row0_claim(public, &offsets, lambda)?);
+        }
+        lap(&mut phases, "keccak and row 0");
         for (lk, cells) in public.lookups.iter().zip(lookup_cells(&layout, public)) {
             let gamma = IPVerifierChannel::sample(&mut channel);
             let alpha = IPVerifierChannel::sample(&mut channel);

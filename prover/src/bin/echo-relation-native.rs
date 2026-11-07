@@ -6,7 +6,9 @@
 //! rejected: one committed bit of `T` flipped in a column a relation reads (the AND-check still
 //! runs on the honest columns), one multiplicity bit flipped (read only by its lookup), an altered
 //! public init row, one bit of a sent AND-check univariate value and of a sent `A*(p)`; and a
-//! second mask seed must verify with different AND-check values.
+//! second mask seed must verify with different AND-check values. Per Keccak chain, four altered
+//! witnesses (an `in` bit and a `block` bit of row 1, a fin bit, a tag-row `block` bit) must be
+//! refused by the prover or rejected by the verifier (`control_chains_rejected`).
 
 use std::{path::Path, time::Instant};
 
@@ -127,7 +129,40 @@ fn main() -> Result<()> {
         .iter()
         .zip(&proven.and_sent)
         .all(|(a, b)| a[0] != b[0] && a[1] != b[1]);
+    // controls per Keccak chain: the prover's own columns altered in one bit (the chain link into
+    // row 1, a record or content bit of row 1's block, the fin block, a constant byte of the tag
+    // row); the prover must refuse the witness or the verifier must reject the proof
+    let consistent = |di: usize, c: usize, row: usize, seed: u64| -> Result<&'static str> {
+        let mut rel2 = relation::load(Path::new(&path))?;
+        rel2.domains[di].cols[c][row / 64].0 ^= 1 << (row % 64);
+        Ok(match relation::prove(&rel2, StdRng::seed_from_u64(seed)) {
+            Err(_) => "refused",
+            Ok(p) => match relation::verify(&rel2.public(), p.proof) {
+                Err(_) => "rejected",
+                Ok(()) => "accepted",
+            },
+        })
+    };
+    let mut chain_controls = Vec::new();
+    let mut chains_rejected = true;
+    for (di, d) in domains.iter().enumerate() {
+        let Some(ch) = &d.chain else { continue };
+        let r = [
+            ("in_row1", consistent(di, ch.inp + 7, 1, 10)?),
+            ("block_row1", consistent(di, ch.block + 20, 1, 11)?),
+            ("fin_bit5", consistent(ch.fin, 0, 5, 12)?),
+            ("tag_byte0", consistent(di, ch.block + 3, 0, 13)?),
+        ];
+        chains_rejected &= r.iter().all(|(_, v)| *v != "accepted");
+        let mut j = serde_json::Map::new();
+        j.insert("domain".into(), serde_json::json!(d.name));
+        for (k, v) in r {
+            j.insert(k.into(), serde_json::json!(v));
+        }
+        chain_controls.push(serde_json::Value::Object(j));
+    }
     let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
+		"control_chains_rejected": chain_controls,
 		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,
 		"control_public_init_rejected": public_rejected,
@@ -154,5 +189,6 @@ fn main() -> Result<()> {
         reseeded_verifies && reseeded_differs,
         "the reseeded proof failed or repeated an AND-check value"
     );
+    ensure!(chains_rejected, "an altered chain column was accepted");
     Ok(())
 }

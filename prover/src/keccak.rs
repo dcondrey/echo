@@ -31,7 +31,7 @@ use binius_utils::rayon::prelude::*;
 use crate::{
     B128, P,
     andcheck::{bit_weights, skip_domain},
-    batch::{Claim, Term, eq},
+    batch::{BitPart, Claim, ClaimSpec, Term, eq},
     eq_scalars,
     relation::lagrange_byte_tables,
     sumcheck::{self, Mask, RoundProver},
@@ -281,7 +281,12 @@ impl LayerCells {
     }
 }
 
-/// Element offsets of the committed column runs, each column `2^(lb - 1)` elements.
+/// Elements of the fin block: the last row's output, state bit `c` at bit `c % 128` of element
+/// `c / 128`, the rest zero.
+pub const FIN_ELEMS: usize = 16;
+
+/// Element offsets of the committed column runs `in` and `block`, each column `2^(lb - 1)`
+/// elements, and of the fin block.
 #[derive(Clone, Copy, Debug)]
 pub struct Columns {
     pub lb: usize,
@@ -301,7 +306,7 @@ impl Columns {
         }
     }
     pub const fn end(&self) -> usize {
-        self.fin + (STATE_BITS << (self.lb - 1))
+        self.fin + FIN_ELEMS
     }
 }
 
@@ -341,14 +346,10 @@ impl Chain {
         }
     }
 
-    /// The committed witness elements: `in`, `block` (rate columns) and `fin` (last row only).
+    /// The committed witness elements: `in`, `block` (rate columns) and the fin block.
     pub fn witness(&self) -> Vec<B128> {
-        let n = 64 << self.lb;
         let inp = Cols::from_states(&self.inputs, self.lb);
         let blocks = Cols::from_states(&self.blocks, self.lb);
-        let mut fin_states = vec![[0u64; 25]; n];
-        fin_states[n - 1] = self.fin;
-        let fin = Cols::from_states(&fin_states, self.lb);
         let mut elems = Vec::new();
         for c in 0..STATE_BITS {
             elems.extend(pack_words(inp.col(c)));
@@ -356,22 +357,28 @@ impl Chain {
         for c in 0..RATE_BITS {
             elems.extend(pack_words(blocks.col(c)));
         }
-        for c in 0..STATE_BITS {
-            elems.extend(pack_words(fin.col(c)));
-        }
+        let mut fin = vec![0u64; 2 * FIN_ELEMS];
+        fin[..25].copy_from_slice(&self.fin);
+        elems.extend(pack_words(&fin));
         elems
     }
 
     /// The input columns of every layer: `layers[k]` is the state after `k` rounds.
     pub fn layers(&self) -> Vec<Cols> {
-        let mut states = self.inputs.clone();
-        let mut out = vec![Cols::from_states(&states, self.lb)];
-        for k in 1..=ROUNDS {
-            states.par_iter_mut().for_each(|s| round(s, rc(k)));
-            out.push(Cols::from_states(&states, self.lb));
-        }
-        out
+        layers_from(&Cols::from_states(&self.inputs, self.lb))
     }
+}
+
+/// The input columns of every layer of the chain whose permutation inputs are `inp`: `layers[k]`
+/// is the state after `k` rounds.
+pub fn layers_from(inp: &Cols) -> Vec<Cols> {
+    let mut states = inp.to_states();
+    let mut out = vec![inp.clone()];
+    for k in 1..=ROUNDS {
+        states.par_iter_mut().for_each(|s| round(s, rc(k)));
+        out.push(Cols::from_states(&states, inp.lb));
+    }
+    out
 }
 
 /// The claim a layer reduces: `sum_c kappa[c] col_c(z, p) = v` on the layer's output columns.
@@ -768,8 +775,9 @@ fn verify_layer<C: IPVerifierChannel<B128, Elem = B128>>(
     Ok(next_claim(cells, k, z, &q, lb, nu, evals))
 }
 
-/// The top claim on the virtual `out_ROUNDS = in(r + 1) + block(r + 1) + fin(r)` as column terms
-/// plus its mask cell, whose sum is the sent value.
+/// The top claim on the virtual `out_ROUNDS = in(r + 1) + block(r + 1)`, with the last row's
+/// output (left out by the zero fill of the shifted columns) read from the fin block, as column
+/// terms plus its mask cell, whose sum is the sent value.
 fn top_claim(cols: &Columns, claim: &LayerClaim) -> Claim {
     let lag = bit_weights(claim.z);
     let mut terms = y_terms(cols.inp, cols.lb, &lag, &claim.p, &claim.kappa);
@@ -780,11 +788,29 @@ fn top_claim(cols: &Columns, claim: &LayerClaim) -> Claim {
         &claim.p,
         &claim.kappa[..RATE_BITS],
     ));
-    terms.push(x_term(cols.fin, cols.lb, &lag, &claim.p, &claim.kappa));
+    terms.push(fin_term(cols, &lag, &claim.p, &claim.kappa));
     terms.extend(claim.corr.iter().map(|&(cell, k)| Term::cell(cell, k)));
     Claim {
         terms,
         value: claim.v,
+    }
+}
+
+/// `w sum_c kappa[c] fin[c]` over the fin block, `w` the weight of the last row at the row point
+/// (`lag[63]` times `eq` of the all-ones block index). With `kappa[c] = lambda^c`, element `e`
+/// weighs `lambda^(128 e)` and bit position `beta` weighs `lambda^beta`.
+fn fin_term(cols: &Columns, lag: &[B128; 64], p: &[B128], kappa: &[B128]) -> Term {
+    let w = lag[63] * p.iter().copied().product::<B128>();
+    Term {
+        block: ClaimSpec {
+            log_len: 0,
+            index: cols.fin,
+        },
+        bit: BitPart::Table(kappa[..128].to_vec()),
+        elem_point: Vec::new(),
+        coeffs: (0..STATE_BITS.div_ceil(128))
+            .map(|e| w * kappa[128 * e])
+            .collect(),
     }
 }
 

@@ -1,5 +1,5 @@
 {
- "source": "experiments/echo-wave62-export-bits.py --binary --pow2 on build/wave59-floors/fixtures/typing-100000.json at step budget 5 (the typing profile); columns counted from the export's domains[*].columns (transparent = public), relations from domains[*].relations, log_n = ceil(log2(rows * relations / 64))",
+ "source": "experiments/echo-wave62-export-bits.py --binary --pow2 on typing-100000.json at step budget 5; columns counted from the export's domains[*].columns (transparent = public), relations from domains[*].relations, log_n = ceil(log2(rows * relations / 64))",
  "fixture": "typing-100000.json",
  "step_budget": 5,
  "n_domains": 12,
@@ -22,17 +22,17 @@
   {
    "domain": "STEP",
    "rows": 524288,
-   "committed": 1334,
+   "committed": 1330,
    "public": 24,
-   "relations": 2048,
+   "relations": 2045,
    "log_n": 24
   },
   {
    "domain": "EVENT",
    "rows": 131072,
-   "committed": 1241,
+   "committed": 1118,
    "public": 176,
-   "relations": 1213,
+   "relations": 1090,
    "log_n": 22
   },
   {

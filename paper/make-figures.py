@@ -33,12 +33,12 @@ os.makedirs(OUT, exist_ok=True)
 # (k = 5); the `Nine` keys are the same fixtures at the general bound k = 9.
 # ECHO_BIND_RUN names the run whose files the directory holds (dry runs only; the committed
 # directory holds one run). ECHO_BIND_RUN_K9_TYPING names the typing k = 9 run when it differs.
-RUN = os.environ.get("ECHO_BIND_RUN", "clean4b")
+RUN = os.environ.get("ECHO_BIND_RUN", "clean6")
 RUN_K9_TYPING = os.environ.get("ECHO_BIND_RUN_K9_TYPING", RUN)
 FIXTURES = [
     ("wOne", "w1", "worst, E=1, k=9", 9, f"{RUN}-w1", "w1", RUN),
-    ("mixedNine", None, "mixed, E=1000, k=9", 9, f"{RUN}-mixed", "mixed", RUN),
-    ("mixed", "mixed", "mixed, E=1000, k=5", 5, f"{RUN}-mixed-k5", "mixed-k5", RUN),
+    ("mixedNine", None, "mixed, E=1709, k=9", 9, f"{RUN}-mixed", "mixed", RUN),
+    ("mixed", "mixed", "mixed, E=1709, k=5", 5, f"{RUN}-mixed-k5", "mixed-k5", RUN),
     ("typingNine", None, "typing, E=100000, k=9", 9, f"{RUN_K9_TYPING}-typing-100k", "typing-100k", RUN),
     ("typing", "typing", "typing, E=100000, k=5", 5, f"{RUN}-typing-100k-k5", "typing-100k-k5", RUN),
 ]

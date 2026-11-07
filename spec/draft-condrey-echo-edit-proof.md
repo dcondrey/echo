@@ -248,7 +248,7 @@ Content Array:
 ~~~ ascii-art
  +----------------+  checkpoint values   +--------+
  | Capture Device |--------------------->| Signed |
- | (records the   |  (h, g), signed      | Check- |
+ | (records the   |  h_k and g, signed   | Check- |
  |  history)      |                      | points |
  +-------+--------+                      +---+----+
          | history, content array, blind     |
@@ -310,11 +310,21 @@ A history MUST satisfy these limits:
 
 | Quantity | Limit |
 |---|---|
-| events E | 100,000 |
+| canonical records E ({{records}}) | 100,000 |
 | document length at any time | 2^20 bytes |
 | total inserted bytes | 2^24 bytes |
-| timestamps | 2^63 - 1 |
+| timestamps (capture format only) | 2^63 - 1 |
 {: title="History limits"}
+
+E counts canonical records, not raw events: a raw replacement whose
+selection afterwards is not the collapsed caret at the end of its
+insertion contributes two records, and a capture whose initial selection
+is not the canonical one contributes one more, so a capture of N raw
+events has between N and 2N + 1 records. Every count in this document,
+the checkpoint schedule, the step budget kE + 3 and the measured
+statements, is in records. E = 0 is valid: F is then the initial text and
+the final selection is the canonical initial selection. Timestamps are
+outside the relation ({{records}}).
 
 # Piece-Table Encoding {#piece}
 
@@ -380,16 +390,34 @@ exactly when the removed bytes differ from the inserted bytes. The witness
 names the first differing index j, with 0 <= j < L, and the encoding checks
 one byte pair.
 
-## Event Records
+## Event Records {#records}
 
-Each event has an 18-byte record:
+Each event has an 18-byte record. Byte 0 is the tag: bit 0 is set for an
+observation, bit 1 for a replacement, bit 2 is the focused flag of the
+selection after the event, and the other bits are zero. A zero record is a
+padding record ({{binding}}) and never an event.
 
-* observe: 18 zero bytes.
-* replace: `0x01 || u32le(row) || u24le(k) || u24le(removed) ||
-  u32le(B) || u24le(L)`, where `(row, k)` is the canonical start position,
-  with row = 0xFFFFFFFF for HEAD.
+* observe: `tag || u32le(anchor_row) || u24le(anchor_k) ||
+  u32le(focus_row) || u24le(focus_k) || 0x00^3`, the observed selection as
+  canonical positions.
+* replace: `tag || u32le(row) || u24le(k) || u24le(removed) || u32le(B) ||
+  u24le(L)`, where `(row, k)` is the canonical start position. The
+  selection after a replacement is the collapsed caret at the end of the
+  insertion, position L of the inserted row when L > 0 and the start
+  position otherwise, with the tag's focused flag.
 
-Timestamps and selections are not part of the record. {{binding}} explains why.
+A row is encoded as 0xFFFFFFFF for HEAD. The initial selection is fixed:
+the focused collapsed caret at offset 0 of the initial document, the
+canonical position (HEAD, 0). A device whose initial selection differs
+records it as an observation, the first record, and a device that observes
+another selection after a replacement records it as an observation, the
+next record. E counts records: a capture's initial selection other than
+the canonical one contributes one, and a replacement whose post-event
+selection is not the collapsed caret contributes two. The records carry
+every input the replay consumes, so the record chain authenticates the
+history itself and not a projection of it. Timestamps are not part of the
+record or of the relation: no proven output depends on them, and
+{{binding}} says what a capture system that needs them does.
 
 # Checkpoint Binding {#binding}
 
@@ -409,19 +437,21 @@ checkpoint counts `0 = n_0 <= n_1 <= ... <= n_m = E`. It maintains:
   records in order followed by six zero bytes; at each checkpoint count n,
   that is, before record n, or at the end when n = E, the current block is
   completed with zero records;
-* the genesis block `G = Z("echo-bind-v2/genesis" || 0x00 || session ||
+* the genesis block `G = Z("echo-bind-v3/genesis" || 0x00 || session ||
   blind || u32le(L0))`, where session is the 32-byte session identifier;
-* the content block `Q = Z("echo-bind-v2/content" || 0x00 || blind)`.
+* the content block `Q = Z("echo-bind-v3/content" || 0x00 || blind)`.
 
-The checkpoint value for count n is `(h, g)`, where
-
-* `h = V(G, R_1 .. R_a)`, with `R_1 .. R_a` the blocks of the record stream
-  before record n;
-* `g = V(Q, T_1 .. T_b)`, with `T_1 .. T_b` the first b 168-byte blocks of
-  the content array, `b = ceil(end_n / 168)`, and end_n the largest `B + L`
-  over the first n replacements, or L0 if larger. `g` thus covers every
-  content byte that the first n events reference. The relation requires
-  `168 b <= C`, which holds for an honestly built content array ({{piece}}).
+The checkpoint value for count n is `h_n = V(G, R_1 .. R_a)`, with
+`R_1 .. R_a` the blocks of the record stream before record n. The final
+checkpoint, at count E, also has the content value `g = V(Q, T_1 .. T_b)`,
+with `T_1 .. T_b` the first b 168-byte blocks of the content array,
+`b = ceil(end / 168)`, and end the largest `B + L` over all replacements,
+or L0 if larger: g covers every content byte the history references. The
+relation requires `168 b <= C`, which holds for an honestly built content
+array ({{piece}}). No intermediate content value is published: equal
+content values at two checkpoints would reveal that nothing was inserted
+between them, whereas h advances at every checkpoint because the flush
+absorbs a block.
 
 Each chain is a keyed duplex {{DUPLEX}} {{FSKD}}: the blind in its first
 block keys it, every call absorbs one whole block, and a value is 256 bits
@@ -431,10 +461,11 @@ block is one permutation, and a checkpoint value is a copy of 32 bytes of
 the state. In the proof, every permutation is one row of the binding gadget
 ({{gadget}}).
 
-The device signs each checkpoint value as {{signatures}} specifies. The
-blind keeps checkpoint values from revealing low-entropy content.
-Timestamps and selections are excluded, because no proven output depends
-on them.
+The device signs each checkpoint value, and the content value with the
+last, as {{signatures}} specifies. The blind keeps the values from
+revealing low-entropy content. Timestamps are excluded because no proven
+output depends on them; selections are in the records because the replay
+consumes them and the final selection is a proven output.
 
 ## Checkpoint Signatures {#signatures}
 
@@ -445,15 +476,17 @@ k of the session's m + 1 checkpoints the device signs, with PureEdDSA
 (Ed25519, no prehash, no context),
 
 ~~~
-"echo-bind-v2/checkpoint" || 0x00 || session || u32le(k) || u8(final)
-    || h_k || g_k
+"echo-bind-v3/checkpoint" || 0x00 || session || u32le(k) || u8(final)
+    || h_k [|| g]
 ~~~
 
-where `final` is 1 for the last checkpoint of the session and 0 otherwise.
-The 125-byte message is domain separated from every other object the key
-may sign and bound to the session, to the checkpoint's position and to
-both chain values. The index stops a reordering and the final flag stops
-a prefix: a verifier given checkpoints 0 .. m expects `final = 1` on
+where `final` is 1 for the last checkpoint of the session and 0 otherwise,
+and the content value g is present exactly when `final` is 1. The 93-byte
+message (125 bytes for the final checkpoint) is domain separated from
+every other object the key may sign and bound to the session, to the
+checkpoint's position, to the record-chain value and, at the end, to the
+content value. The index stops a reordering and the final flag stops a
+prefix: a verifier given checkpoints 0 .. m expects `final = 1` on
 checkpoint m and 0 on every other, so a list the device did not sign as a
 whole is rejected.
 
@@ -489,7 +522,8 @@ The statement is:
 * the step budget k ({{arith}});
 * the final text F;
 * the final selection `(anchor, focus, focused)`, as positions of F;
-* the checkpoint values `(h, g)` for counts n_0 .. n_m, in order;
+* the checkpoint values `h_0 .. h_m` for counts n_0 .. n_m, in order, and
+  the final content value g;
 * the device's Ed25519 public key ({{signatures}}).
 
 The checkpoint signatures accompany the statement as verification inputs.
@@ -499,12 +533,10 @@ The witness is:
 
 * the content array of length C;
 * L0;
-* the initial selection, as canonical positions;
-* the session start time;
 * the blind;
 * the checkpoint counts;
-* for each event, its time delta and either the observed selection or
-  `(start position, removed, B, L, j, post-selection)`.
+* for each event, either the observed selection or
+  `(start position, removed, B, L, j, focused)`.
 
 The relation holds exactly when all of the following are true:
 
@@ -514,17 +546,38 @@ The relation holds exactly when all of the following are true:
    L0 > 0, satisfies every rule of {{history}}. The rules are: positions at
    scalar boundaries; removed ranges inside the document; insertion slices
    `[B, B+L)` inside the content array with scalar boundaries at both ends;
-   no empty or no-op replacement; no no-op observation; nondecreasing time
-   within the limit; and the length limits.
+   no empty or no-op replacement; no no-op observation; and the length
+   limits.
 3. The live rows reached from HEAD spell F, and the final selection's
    positions resolve to the public final selection.
-4. Recomputing the checkpoint values from the witness by {{binding}} yields
-   exactly the statement's list.
+4. Recomputing the checkpoint values and the final content value from the
+   witness by {{binding}} yields exactly the statement's.
 
 The reference machine `echo-wave60c-machine.py` {{ECHO-REPO}} implements this
 relation. Every history it accepts is decoded and checked against an
 independent replay of the {{history}} semantics. This held on all fixtures and
-mutants tested, including 100,000-event histories.
+mutants tested, including 100,000-event histories. Its control suite
+includes, besides the witness mutations with honest public values and the
+no-op controls, three observation controls: an observation whose anchor,
+focus or focus flag differs from the one the device signed, with the final
+text, the final selection, E and C unchanged, is rejected by the history
+binding alone and is accepted once its checkpoint values are recomputed.
+The same three cases are run at the proof level by
+`echo-wave62-forged-observation.py`: the altered history is exported with
+the honest public checkpoint values and the honest device signatures, a
+fresh proof is generated, and both the native and the clean-room verifier
+reject it at the checkpoint-value lookup. The public statement stays true,
+since the honest witness satisfies it; the control shows that a proof built
+from a witness inconsistent with the signed checkpoints is rejected. Each
+case has its matched positive: the same altered history under its own
+re-signed checkpoint values proves and verifies. Because the chain does not
+absorb the initial selection, a second control,
+`echo-wave62-initial-selection-control.py`, takes an empty history and
+substitutes a different private initial selection with the public final
+selection moved to match, under the same signed checkpoint: the reference
+machine, the constraint checker and the bit-level relation reject it, the
+only violated constraints being the initial-selection ones, and the prover
+refuses the witness.
 
 # Proof System {#proofsystem}
 
@@ -973,7 +1026,7 @@ machine reports "trace too short", and the application proves the history
 under a larger budget. The typing-100k fixture needs 3.03 steps per event and the mixed
 fixture 4.81; both are proved with k = 5, which halves the STEP domain
 against k = 9 at 100,000 events (2^19 rows instead of 2^20). The
-worst-case fixture w1 needs 9 steps for its one event and is proved with
+worst-case fixture w1 needs 9 steps for its edit and is proved with
 k = 9.
 
 Memory consistency uses offline memory checking {{BLUM91}} with one multiset
@@ -1019,11 +1072,12 @@ is private. The gadget adds five row domains:
   with zero blocks;
 * CBLK: the same for the content chain, whose blocks 1 .. b are the
   `floor(C / 168)` blocks of the content array;
-* CKPT: one row per checkpoint k, holding the private count `n_k`, the rows
-  `a_k` and `b_k` of the two chains that checkpoint k reaches, the running
-  maximum `end_k` of `B + L` over the first `n_k` events (at least L0),
-  `q_k` in 0 .. 167 with `168 b_k = end_k + q_k`, and the public values
-  `h_k` and `g_k` as fields;
+* CKPT: one row per checkpoint k, holding the private count `n_k`, the row
+  `a_k` of the record chain that checkpoint k reaches and the public value
+  `h_k` as a field; the last row, at `n_m = E`, also holds the row `b` of
+  the content chain, the running maximum `end` of `B + L` over all events
+  (at least L0), `q` in 0 .. 167 with `168 b = end + q`, and the public
+  content value `g`;
 * RFIN and CFIN: one committed column each, holding the output state of the
   last row of RBLK and of CBLK.
 
@@ -1057,8 +1111,9 @@ block column and an offset column that the gadget adds to CONTENT.
 
 The checkpoint values are bound by lookups between CKPT and the chain rows:
 `(a_k, n_k, h_k)` against the RBLK rows, whose chain value after row `a_k`
-must equal `h_k` (HCHK); `(b_k, g_k)` against the CBLK rows (GCHK); and
-`end_k` against the running maximum carried by the EVENT rows (ENDCK).
+must equal `h_k` (HCHK); the last row's `(b, g)` against the CBLK rows
+(GCHK); and the last row's `end` against the running maximum carried by
+the EVENT rows (ENDCK).
 
 The row-0 equations pin what the chains start from: row 0 of each chain has
 the zero input state, so its `in` is its `block` padded with zeros; the
@@ -1157,13 +1212,15 @@ names one instance layout, a deterministic function of the profile and of
 the public sizes E, the length of F, C, k and the checkpoint count. A
 verifier that accepts a description it neither derived nor recognises has
 checked that some relation holds, not this one.
-The digests of the five fixture statements of {{status}} are listed there. The
-session identifier and the checkpoint values ({{relation}}) reach the
-statement as the CKPT domain's fields `sess0 .. sess3`, `h0 .. h3` and
-`g0 .. g3`, each a list of little-endian 64-bit words of the 32-byte
-values (word i of checkpoint k is value k of field i), the checkpoint
-count m + 1 as the end of CKPT's VALID column, the row range `[0, m +
-1)`, and the session also as constants of the row-0 equations
+The digests of the five fixture statements of {{status}} are listed there,
+four of them distinct because the two mixed statements have the same sizes. The
+session identifier, the checkpoint values and the final content value
+({{relation}}) reach the statement as the CKPT domain's fields
+`sess0 .. sess3`, `h0 .. h3` and `g0 .. g3`, each a list of little-endian
+64-bit words of the 32-byte values: word i of checkpoint k is the value of
+field `hi` at row k, the content value sits at row m alone, and a verifier
+MUST reject a content value at an earlier row. The checkpoint count m + 1
+is the end of CKPT's VALID column, the row range `[0, m + 1)`, and the session also as constants of the row-0 equations
 ({{gadget}}). A row-0 equation `e` is the XOR of the listed row-0
 bits `(domain, column)` and of its constant, which is 1 when `e` is listed
 among the constants; a chain's `in` and `block` runs are the 1,600 and 1,344
@@ -1281,16 +1338,14 @@ recognises are those of the fixtures, at the step budgets they are proved
 with:
 
 ~~~
-w1 (E = 1, k = 9)
-  7a9eed96ad12d7ded7f8274e7e1f0211e7c11d4d8a6b9c393b55db3347d30d55
-mixed (E = 1,000, k = 9)
-  533cf597ff67f580946e5a90418c8adbf2cc8db3e1c1dcc7e07f976138edca9b
-mixed (E = 1,000, k = 5)
-  a34c2524cd61ef430bf26c2f4b4ffebf1d9491affd1e28adaab0c1ec53fed11e
+w1 (E = 2, k = 9)
+  c2e62f8b0b482bc5a76e5d9c8020e8c740fe8a893043e0dba6ab8c5da4ee84d2
+mixed (E = 1,709, k = 9 and k = 5; both budgets give the same sizes)
+  85b7d7bdc4b3fe4b4b0c0437179b16b98dd930572384adde285598d8c66a4174
 typing-100k (E = 100,000, k = 9)
-  d7f5400232c3efe308c7626fbfdc6bc98b2fe055674887951b173b7bd1962963
+  967595dfb07b40367c9b929e4b901bf7c63f900f9a55495c0699776dc06e9e16
 typing-100k (E = 100,000, k = 5)
-  d9521193cdf842057406a91a6918a9e868aa86e492cde166a9686089283222f2
+  c91b8a01af6156c4b15b130f56ec8da3864b2aefbbda130601b2308ace2fcd4e
 ~~~
 
 Measured on an Apple M4 (10 cores) at rate 1/2 on the relation with the
@@ -1300,36 +1355,66 @@ average below 5; peak RSS is the maximum over the single-threaded and the
 all-core runs; k is the statement's step budget. The signature check runs
 outside the proof and took 2.4 ms for the 101 typing checkpoints:
 
-| Events | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
-|---|---|---|---|---|---|
-| 1 | 15 | 0.074 | 1.1 | 280,304 | 83 |
-| 1,000 | 18 | 0.165 | 1.4 | 427,616 | 221 |
-| 100,000 | 24 | 2.58 | 2.8 | 767,280 | 9,331 |
+| E | k | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
+|---|---|---|---|---|---|---|
+| 2 | 9 | 16 | 0.074 | 2.7 | 447,776 | 205 |
+| 1,709 | 9 and 5 | 19 | 0.143 | 3.2 | 609,776 | 403 |
+| 100,000 | 9 | 24 | 2.74 | 5.2 | 964,544 | 8,085 |
+| 100,000 | 5 | 23 | 1.94 | 5.2 | 910,528 | 5,010 |
 {: title="Measured prover and verifier"}
 
 # Security Considerations {#security}
 
 ## What Is Proven
 
-A valid proof shows that some witness satisfies {{relation}}, and the
-argument is one of knowledge: with the error of the Soundness section, the
-committed oracle lies within the unique decoding radius of its code on both
-rows of the zero-knowledge channel, so an extractor that unique-decodes the
-rows obtains the oracle of {{layout}}, whose witness bits satisfy the
-relation; the Fiat-Shamir transformation preserves this in the random
-oracle model for a protocol whose every round is sound against state
-restoration {{BCS16}}. The extractor runs in the time of one unique
-decoding of `2^(l'+R)` elements. From knowledge, authenticated origin
-follows by composition. A verifier that accepts a proof and the checkpoint
-signatures under a key K holds a statement whose checkpoint values the
-extracted witness reproduces by {{binding}}; so either the holder of K
-signed exactly those values at those positions, or an Ed25519 forgery
-under K occurred; and an extracted history different from the one the
-device observed that reproduces the same values is a collision of the
-keyed chain, about 2^128 work. Under an honest capture device, acceptance
-therefore establishes that F is the replay of a history the device
-observed and whose checkpoints it signed, with error the sum of the
-knowledge error, the forgery advantage against K and the collision bound.
+A valid proof shows that some witness satisfies {{relation}}. What
+acceptance establishes about the capture device needs knowledge, not
+soundness alone, since for a valid key a signature exists for every
+message. The argument is stated in layers; none is a new result about the
+compilers:
+
+1. Knowledge of the interactive protocol. From a state in which either
+   channel row is farther than the unique decoding radius 1/4 from the
+   rate-1/2 code, or in which the unique decoding of the rows has witness
+   bits that fail the relation, every later round passes with at most its
+   error in the Soundness section. This is round-by-round knowledge
+   soundness, the extractor being the unique decoding of both rows.
+2. Compilation. The Fiat-Shamir and Merkle compilation in the random
+   oracle model preserves round-by-round knowledge soundness {{BCS16}}:
+   the extractor rebuilds the committed rows from the prover's hash
+   queries. Against a prover making Q queries the knowledge error is at
+   most Q times the largest per-round error plus the probability of
+   opening an unqueried leaf or finding a SHA-256 collision.
+3. Semantic refinement (assumed). A witness satisfying {{relation}}
+   encodes a blind, an initial length, a content array and a canonical
+   record stream whose replay yields F with the final selection and whose
+   chains give the statement's checkpoint values. The reference machine,
+   the constraint checker and their control suites are evidence for this,
+   not a proof.
+4. Chain binding (assumed). Two different tuples of blind, initial
+   length, record stream, checkpoint counts and content for one session
+   that give the same sequence of checkpoint values and the same content
+   value are a binding break of the keyed chain of {{binding}}. The blind
+   is inside this event, and the counts need not agree: a zero record is
+   padding and never an event, and padding occurs only at a checkpoint
+   count, so the blocks absorbed between two outputs determine the records
+   between two counts, and two different tuples absorb different inputs
+   with equal outputs. A generic attack costs about 2^128 work; that is a
+   work estimate, not a probability.
+5. Capture policy. The holder of K captures at most one record stream in a
+   session and signs, for that session, only the checkpoint messages of
+   that stream, at its own counts and under its own blind. The final flag
+   at index m then fixes which stream's values a statement carries.
+
+Under 3 to 5, if a verifier accepts a proof and the checkpoint signatures
+under K for a session, then except with probability at most the knowledge
+error plus the EUF-CMA advantage against K plus the chain-binding
+advantage, F with the final selection is the replay of a canonical record
+stream the holder of K captured in that session. The authenticated object
+is the canonical record stream of {{records}}, not the raw event sequence:
+the stream carries no times, and two raw captures that normalize to the
+same stream are not distinguished.
+
 The proof does not
 show that a person produced the events, that the capture device observed real
 input, or anything about timing. A party that controls the capture device
@@ -1663,7 +1748,7 @@ The file also lists the valid proof with single bytes flipped, all rejected.
 | final selection resolves to the public selection | lookup | FINAL |
 | record slots: slot j < m is record c + j and zero above m; m < 9 only at a checkpoint count; the last record row ends at E | lookup and transition | RBLK to EVENT and CKPT |
 | chain steps: one Keccak-p\[1600, 12\] permutation per block; zero initial state, tag bytes and shared blind on row 0; last output in the fin column | layered GKR, linear chain relation and row-0 claim | RBLK, CBLK, RFIN, CFIN |
-| checkpoint states equal the public (h, g) list; content end `168 b_k = end_k + q_k`; content block bytes | lookup | CKPT to RBLK, CBLK and EVENT; CBLK to CONTENT |
+| record-chain states equal the public h list and the final content state the public g; content end `168 b = end + q` on the last CKPT row; content block bytes | lookup | CKPT to RBLK, CBLK and EVENT; CBLK to CONTENT |
 {: title="Constraint inventory"}
 
 # Acknowledgments

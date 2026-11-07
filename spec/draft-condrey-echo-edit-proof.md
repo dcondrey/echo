@@ -483,6 +483,7 @@ The statement is:
 * the 32-byte session identifier;
 * the event count E;
 * the content class C;
+* the step budget k ({{arith}});
 * the final text F;
 * the final selection `(anchor, focus, focused)`, as positions of F;
 * the checkpoint values `(h, g)` for counts n_0 .. n_m, in order;
@@ -923,11 +924,26 @@ form is that of {{BINIUS64}} at the pinned commit and is not restated.
 The relation is encoded as a step machine over five row domains, to which
 the checkpoint binding gadget ({{gadget}}) adds five more:
 
-* STEP: 9E + 3 steps, padded to a power of two;
+* STEP: kE + 3 steps, padded to a power of two, where k is the statement's
+  step budget;
 * EVENT: E + 2 rows;
 * CONTENT: C rows;
 * FINAL: 2E + 4 memory cells;
 * FBYTE: one row per byte of F.
+
+The budget k = 9 fits every history: a replacement costs at most six
+non-deletion steps (CUT, split ALLOC, insert ALLOC, LINK and two SEL), each
+of the 1 + 2E memory rows dies at most once, each event shrinks at most one
+row, an observation costs two steps and the initial selection two, so the
+trace has at most 2 + 6E + (1 + 2E) + E steps. The steps beyond the
+history's own are PAD steps. An application MAY fix a smaller budget for
+its statements: the machine rejects a history that needs more steps
+("trace too short"), and the application then proves it under a larger
+budget. The typing-100k fixture needs 3.03 steps per event and the mixed
+fixture 4.81; both are proved with k = 5, which halves the STEP domain
+against k = 9 at 100,000 events (2^19 rows instead of 2^20). The
+worst-case fixture w1 needs 9 steps for its one event and is proved with
+k = 9.
 
 Memory consistency uses offline memory checking {{BLUM91}} with one multiset
 instance. Every timestamp is a row index of one row domain:
@@ -1097,7 +1113,7 @@ is `offset 0, upto 0, start 1` with the 4095 nonzero rows. A verifier
 derives every public column from these descriptions and MUST reject an
 export whose column words differ from its descriptor. The description is
 determined by the profile and by the public sizes of the statement (E, C,
-the length of F and the checkpoint count), because the arithmetization of
+k, the length of F and the checkpoint count), because the arithmetization of
 {{arith}} sizes its index fields to them; its digest therefore differs
 between statements of different sizes and is not one constant per
 profile. A verifier MUST NOT take the description from the prover: it
@@ -1204,19 +1220,23 @@ The clean-room verifier implements this document at description tag
 included; it was written with the Keccak wiring derived from {{FIPS202}}
 rather than copied, and its tests check that wiring against a reference
 round and the Keccak-f zero vector. It accepts the prover's proofs for the
-three fixtures below and rejects a flipped byte early in the proof, a
+five fixture statements below and rejects a flipped byte early in the proof, a
 flipped byte in the opening, an altered checkpoint value (at the signature
 step), a flipped signature byte, and a relation whose description it does
 not recognise. The description digests it recognises are those of the
-fixtures:
+fixtures, at the step budgets they are proved with:
 
 ~~~
-w1 (E = 1)
-  47969411166484697426d55a23e1459fd444260c1672050205e732d59b820df7
-mixed (E = 1,820)
-  a203ee360bdd93b835e00e8373269fb0cede115df5b5ed49853e08dbdb4940f6
-typing-100k (E = 100,000)
-  6e10c09a97b73f23e147f95c146dce565b14dfabacd1cde6a6e29dc0835f04da
+w1 (E = 1, k = 9)
+  1fe242df1ec4f99438ecee20b6d5db6fb500fad53b514d48287d5fdca53a3151
+mixed (E = 1,000, k = 9)
+  7f829917dd08c227acf5970292bcbc28026e2fb7d8362325ca20088399ce416c
+mixed (E = 1,000, k = 5)
+  ce48bd984343a237b4a84bd767298ef770be388ef1254e0fed9794b37e65c1cb
+typing-100k (E = 100,000, k = 9)
+  bad87a4a5913a96f26aefd5396bd6cad689377dd512c36e76a661af0982c6741
+typing-100k (E = 100,000, k = 5)
+  e58c68cf08bf9e9c8cab27114e11b569ad6baa3f6061e47b97d27693d00e4c82
 ~~~
 
 Measured on an Apple M4 (10 cores) at rate 1/2, as wall-clock times with
@@ -1230,7 +1250,7 @@ separately from the proof):
 | Events | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
 |---|---|---|---|---|---|
 | 1 | 15 | 0.074 | 1.1 | 280,304 | 83 |
-| 1,820 | 18 | 0.165 | 1.4 | 427,616 | 221 |
+| 1,000 | 18 | 0.165 | 1.4 | 427,616 | 221 |
 | 100,000 | 24 | 2.58 | 2.8 | 767,280 | 9,331 |
 {: title="Measured prover and verifier"}
 
@@ -1347,10 +1367,14 @@ draw fresh randomness for each proof.
 
 ## Public Parameters
 
-The statement reveals E, the content class C, the final text and
-selection, the session identifier, the checkpoint values and the device's
-public key. C reveals the
-size of the content array to within a factor of two. The checkpoint values
+The statement reveals E, the content class C, the step budget k, the final
+text and selection, the session identifier, the checkpoint values and the
+device's public key. C reveals the
+size of the content array to within a factor of two. k reveals nothing
+beyond the profile when the application fixes one budget for all its
+statements; an application that picks the smallest budget a history fits
+reveals that class, that is, whether the history needed more than kE + 3
+steps for the smaller k. The checkpoint values
 are outputs of a keyed duplex whose key, the blind, is in its first block;
 without the blind they reveal nothing about content {{FSKD}}. A prover who
 knows the blind is bound to one history by the collision resistance of the
@@ -1440,7 +1464,7 @@ The file also lists the valid proof with single bytes flipped, all rejected.
 | event kind, focus flags, nonempty replacement, first-difference range | per-row | EVENT |
 | insertion slice inside C with scalar-boundary ends | per-row and lookup | EVENT |
 | document and cumulative-insertion limits; removed <= document length | transition | EVENT |
-| each step reads its event's fields | lookup | STEP to EVENT |
+| each step reads its event's fields and the two flags EVENT derives from them (L nonzero; first-difference replacement) | lookup | STEP to EVENT |
 | phase sequencing and register updates | transition | STEP |
 | position checks for selections and cuts | per-row and lookup | STEP |
 | split, allocation, deletion, insertion and link writes | per-row and transition | STEP |

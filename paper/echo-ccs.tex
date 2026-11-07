@@ -137,7 +137,7 @@ The statement is the profile identifier, the session identifier, $E$, $C$, the f
 A reference machine implements this relation and agrees with an independent replay of the semantics on every fixture and mutant tested, including 100{,}000-event histories.
 
 \paragraph{Arithmetization}
-The relation is a step machine over row domains (Table~\ref{tab:domains}). STEP has $9E + 3$ steps, each a phase of one event's replay (cut, delete, insert, link, selection checks); EVENT has $E + 2$ rows of decoded event fields; CONTENT has $C$ rows with a 9-state UTF-8 DFA checked by lookup against a 4096-row public table; FINAL has $2E + 4$ memory cells for the final walk; FBYTE has one row per byte of $F$. Memory consistency is offline memory checking~\cite{blum1994}: every write and read of a piece-table cell is a $(\mathit{address}, \mathit{value}, \mathit{timestamp})$ tuple, and the read set plus final reads must equal the write set plus initial state as multisets, with each read's timestamp below the reader's row. 
+The relation is a step machine over row domains (Table~\ref{tab:domains}). STEP has $kE + 3$ steps for the statement's step budget $k$ ($k = 9$ fits every history; the typing profile fixes $k = 5$), each a phase of one event's replay (cut, delete, insert, link, selection checks); EVENT has $E + 2$ rows of decoded event fields; CONTENT has $C$ rows with a 9-state UTF-8 DFA checked by lookup against a 4096-row public table; FINAL has $2E + 4$ memory cells for the final walk; FBYTE has one row per byte of $F$. Memory consistency is offline memory checking~\cite{blum1994}: every write and read of a piece-table cell is a $(\mathit{address}, \mathit{value}, \mathit{timestamp})$ tuple, and the read set plus final reads must equal the write set plus initial state as multisets, with each read's timestamp below the reader's row. 
 
 Read-only lookups (STEP reads EVENT fields, FBYTE reads CONTENT and the final rows, CONTENT reads the DFA table) use the same technique with multiplicity counters. A constraint inventory of 20 check classes (Appendix~\ref{app:inventory}) is restated over bit columns by a reference checker that agrees with the machine on every mutant of its control and fuzz suites.
 
@@ -464,7 +464,7 @@ Verification is \ntypingVerify~ms, with the BaseFold opening (\ntypingVOpening~m
   xbar stacked, width=0.9\columnwidth, height=34mm,
   xmin=0, xmax=1, xtick={0,0.25,0.5,0.75,1}, xticklabels={0,25\%,50\%,75\%,100\%},
   ytick=data, symbolic y coords={w1,mixed,typing},
-  yticklabels={$E{=}1$ (\nwOneProve~s), $E{=}1820$ (\nmixedProve~s), $E{=}10^5$ (\ntypingProve~s)},
+  yticklabels={$E{=}1$ (\nwOneProve~s), $E{=}1000$ (\nmixedProve~s), $E{=}10^5$ (\ntypingProve~s)},
   y tick label style={font=\scriptsize}, x tick label style={font=\scriptsize},
   legend style={at={(0.5,1.02)}, anchor=south, legend columns=6, font=\scriptsize, draw=none, /tikz/every even column/.append style={column sep=3pt}},
   bar width=5.5mm, enlarge y limits=0.35, cycle list={{fill=black!85},{fill=black!65},{fill=black!45},{fill=black!30},{fill=black!15},{fill=white}},
@@ -481,7 +481,7 @@ Verification is \ntypingVerify~ms, with the BaseFold opening (\ntypingVOpening~m
   xbar stacked, width=0.9\columnwidth, height=34mm,
   xmin=0, xmax=1, xtick={0,0.25,0.5,0.75,1}, xticklabels={0,25\%,50\%,75\%,100\%},
   ytick=data, symbolic y coords={w1,mixed,typing},
-  yticklabels={$E{=}1$ (\nwOneVerify~ms), $E{=}1820$ (\nmixedVerify~ms), $E{=}10^5$ (\ntypingVerify~ms)},
+  yticklabels={$E{=}1$ (\nwOneVerify~ms), $E{=}1000$ (\nmixedVerify~ms), $E{=}10^5$ (\ntypingVerify~ms)},
   y tick label style={font=\scriptsize}, x tick label style={font=\scriptsize},
   legend style={at={(0.5,1.02)}, anchor=south, legend columns=6, font=\scriptsize, draw=none, /tikz/every even column/.append style={column sep=3pt}},
   bar width=5.5mm, enlarge y limits=0.35, cycle list={{fill=black!85},{fill=black!65},{fill=black!45},{fill=black!30},{fill=black!15},{fill=white}},

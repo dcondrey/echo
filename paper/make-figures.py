@@ -25,7 +25,7 @@ os.makedirs(OUT, exist_ok=True)
 
 FIXTURES = [
     ("w1", "worst, E=1", ["native-w1.json"], None),
-    ("mixed", "mixed, E=1820", ["native-mixed.json"], None),
+    ("mixed", "mixed, E=1000", ["native-mixed.json"], None),
     ("typing", "typing, E=100000", [f"native-typing-100k-eqfree-{i}.json" for i in (1, 2, 3)],
      "native-typing-100k-eqfree-min.txt"),
 ]

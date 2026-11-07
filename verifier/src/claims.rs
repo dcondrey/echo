@@ -21,12 +21,22 @@ pub struct Read {
     pub point: Rc<RowPoint>,
 }
 
+/// `coeffs[e] * bits[beta]` on bit `beta` of element `elem + e`: a block of whole elements read
+/// with one weight table per bit position (the fin block of a chain).
+pub struct ElemTable {
+    pub elem: usize,
+    pub coeffs: Vec<B128>,
+    /// 128 weights.
+    pub bits: Vec<B128>,
+}
+
 #[derive(Default)]
 pub struct Claim {
     pub value: B128,
     /// `(cell, scale)`: `scale` times the element.
     pub cells: Vec<(usize, B128)>,
     pub reads: Vec<Read>,
+    pub tables: Vec<ElemTable>,
 }
 
 impl Claim {
@@ -112,6 +122,17 @@ pub fn batched_weight(claims: &[Claim], mu: B128, point: &[B128], cols: &Columns
     for claim in claims {
         for &(cell, scale) in &claim.cells {
             total += weight * scale * xi * eq_index(elems, cell as u64);
+        }
+        for t in &claim.tables {
+            debug_assert_eq!(t.bits.len(), 1 << LOG_PACKING);
+            let bit_part: B128 = t.bits.iter().zip(&eq_bits).map(|(&w, &e)| w * e).sum();
+            let elem_part: B128 = t
+                .coeffs
+                .iter()
+                .enumerate()
+                .map(|(e, &c)| c * eq_index(elems, (t.elem + e) as u64))
+                .sum();
+            total += weight * bit_part * elem_part;
         }
         for r in &claim.reads {
             let d = &cols.rel.domains[r.domain];
@@ -202,10 +223,13 @@ mod tests {
             transparent: vec![None, None, None],
             fields: Vec::new(),
             rels: Vec::<[Form; 3]>::new(),
+            chain: None,
         };
         let rel = Relation {
             domains: vec![d],
             lookups: Vec::new(),
+            row0: Default::default(),
+            device: Default::default(),
         };
         let place = Placement {
             layout: Layout {
@@ -240,6 +264,8 @@ mod tests {
         let rel = Relation {
             domains: Vec::new(),
             lookups: Vec::new(),
+            row0: Default::default(),
+            device: Default::default(),
         };
         let place = Placement {
             layout: Layout {

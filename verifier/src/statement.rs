@@ -6,7 +6,7 @@ use crate::export::{Descriptor, Field, Form, Lookup, Relation};
 use crate::layout::Layout;
 
 const LAYOUT_TAG: &[u8] = b"ECHO-wave61-native-step1";
-const DESCRIPTION_TAG: &[u8] = b"ECHO-wave62-packed-relation-3";
+const DESCRIPTION_TAG: &[u8] = b"ECHO-wave62-packed-relation-5";
 const UTF8_DFA: &str = "UTF8-DFA-RFC3629";
 
 fn u64le(b: &mut Vec<u8>, x: u64) {
@@ -107,10 +107,29 @@ pub fn description_bytes(rel: &Relation) -> Vec<u8> {
                 form(&mut b, f);
             }
         }
+        match &d.chain {
+            None => b.push(0),
+            Some(ch) => {
+                b.push(1);
+                u64le(&mut b, ch.inp as u64);
+                u64le(&mut b, ch.block as u64);
+                u64le(&mut b, ch.fin as u64);
+            }
+        }
     }
     u64le(&mut b, rel.lookups.len() as u64);
     for lk in &rel.lookups {
         lookup_description(&mut b, lk);
+    }
+    u64le(&mut b, rel.row0.terms.len() as u64);
+    for &(d, c, e) in &rel.row0.terms {
+        u64le(&mut b, d as u64);
+        u64le(&mut b, c as u64);
+        u64le(&mut b, u64::from(e));
+    }
+    u64le(&mut b, rel.row0.konst.len() as u64);
+    for &e in &rel.row0.konst {
+        u64le(&mut b, u64::from(e));
     }
     b
 }
@@ -152,10 +171,11 @@ pub fn layout_bytes(layout: &Layout) -> Vec<u8> {
     b
 }
 
-/// `layout || SHA-256(description) || instance`.
+/// `layout || SHA-256(description) || device_key || instance`.
 pub fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
     let mut b = layout_bytes(layout);
     b.extend_from_slice(&Sha256::digest(description_bytes(rel)));
+    b.extend_from_slice(&rel.device.public_key);
     for d in &rel.domains {
         u64le(&mut b, d.lb as u64);
         for t in d.transparent.iter().flatten() {

@@ -7,7 +7,9 @@
 use binius_field::Field;
 
 pub mod andcheck;
+pub mod chain;
 pub mod claims;
+pub mod device;
 pub mod export;
 pub mod layout;
 pub mod lookup;

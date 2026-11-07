@@ -6,6 +6,8 @@ use std::path::Path;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 
+use crate::device::{self, Device};
+
 /// An XOR-form: `(column, shift)` reads and a constant bit.
 pub type Form = (Vec<(usize, u8)>, bool);
 
@@ -28,6 +30,23 @@ pub struct Field {
     pub values: Vec<u64>,
 }
 
+/// A Keccak chain over the domain's rows: the first columns of the 1,600 `in` and 1,344 `block`
+/// runs, and the domain whose one committed column is the fin block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chain {
+    pub inp: usize,
+    pub block: usize,
+    pub fin: usize,
+}
+
+/// The row-0 equations: equation `e` is the XOR of the listed `(domain, column)` bits of row 0
+/// and of its constant, 1 when `e` is in `konst`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Row0 {
+    pub terms: Vec<(usize, usize, u32)>,
+    pub konst: Vec<u32>,
+}
+
 pub struct Domain {
     pub name: String,
     /// `2^lb` word blocks of 64 rows.
@@ -38,6 +57,7 @@ pub struct Domain {
     /// In the statement's order (by name).
     pub fields: Vec<Field>,
     pub rels: Vec<[Form; 3]>,
+    pub chain: Option<Chain>,
 }
 
 impl Domain {
@@ -84,6 +104,9 @@ pub struct Relation {
     /// In the statement's order (by name).
     pub domains: Vec<Domain>,
     pub lookups: Vec<Lookup>,
+    pub row0: Row0,
+    /// The capture device's public key (in the statement) and checkpoint signatures.
+    pub device: Device,
 }
 
 fn u64_of(v: &Value, what: &str) -> Result<u64> {
@@ -209,10 +232,82 @@ pub fn load(path: &Path) -> Result<Relation> {
             transparent,
             fields,
             rels,
+            chain: None,
         });
     }
+    parse_chains(&doc, &mut domains)?;
+    let row0 = parse_row0(&doc, &domains)?;
     let lookups = parse_lookups(&doc, &domains)?;
-    Ok(Relation { domains, lookups })
+    let device = device::parse(&doc["device"])?;
+    Ok(Relation {
+        domains,
+        lookups,
+        row0,
+        device,
+    })
+}
+
+fn domain_index(domains: &[Domain], v: &Value) -> Result<usize> {
+    let name = v.as_str().context("domain name")?;
+    domains
+        .iter()
+        .position(|d| d.name == name)
+        .with_context(|| format!("no domain {name}"))
+}
+
+/// `chains: [{domain, in, block, fin}]`: committed `in` and `block` runs, a fin domain of one
+/// committed column, no relations and at least 2,048 rows, different from the chain's domain.
+fn parse_chains(doc: &Value, domains: &mut [Domain]) -> Result<()> {
+    let empty = Vec::new();
+    for ch in doc["chains"].as_array().unwrap_or(&empty) {
+        let di = domain_index(domains, &ch["domain"])?;
+        let fin = domain_index(domains, &ch["fin"])?;
+        let col = |k: &str| ch[k].as_u64().with_context(|| format!("chain {k}"));
+        let (inp, block) = (col("in")? as usize, col("block")? as usize);
+        let d = &domains[di];
+        let committed = |from: usize, n: usize| {
+            from + n <= d.n_cols && d.transparent[from..from + n].iter().all(Option::is_none)
+        };
+        ensure!(
+            committed(inp, crate::chain::STATE_BITS) && committed(block, crate::chain::RATE_BITS),
+            "{}: chain columns are not committed runs",
+            d.name
+        );
+        let f = &domains[fin];
+        ensure!(
+            fin != di
+                && f.n_cols == 1
+                && f.transparent[0].is_none()
+                && f.rels.is_empty()
+                && f.rows() >= 2048,
+            "{}: fin domain {} is not one committed column of 2,048 rows without relations",
+            d.name,
+            f.name
+        );
+        ensure!(domains[di].chain.is_none(), "{}: two chains", d.name);
+        domains[di].chain = Some(Chain { inp, block, fin });
+    }
+    Ok(())
+}
+
+/// `row0: {terms: [[domain, column, equation]], konst: [equation]}`.
+fn parse_row0(doc: &Value, domains: &[Domain]) -> Result<Row0> {
+    let empty = Vec::new();
+    let mut row0 = Row0::default();
+    for t in doc["row0"]["terms"].as_array().unwrap_or(&empty) {
+        let di = domain_index(domains, &t[0])?;
+        let c = u64_of(&t[1], "row0 column")? as usize;
+        ensure!(c < domains[di].n_cols, "row0: column {c} of {}", domains[di].name);
+        let e = u64_of(&t[2], "row0 equation")?;
+        ensure!(e < u64::from(u32::MAX), "row0: equation {e}");
+        row0.terms.push((di, c, e as u32));
+    }
+    for e in doc["row0"]["konst"].as_array().unwrap_or(&empty) {
+        let e = u64_of(e, "row0 constant")?;
+        ensure!(e < u64::from(u32::MAX), "row0: equation {e}");
+        row0.konst.push(e as u32);
+    }
+    Ok(row0)
 }
 
 fn parse_lookups(doc: &Value, domains: &[Domain]) -> Result<Vec<Lookup>> {

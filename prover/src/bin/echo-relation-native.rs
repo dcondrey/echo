@@ -12,8 +12,8 @@
 
 use std::{path::Path, time::Instant};
 
-use anyhow::{ensure, Result};
-use echo_wave61_native_prover::{build_oracle, relation, B128};
+use anyhow::{ensure, Context, Result};
+use echo_wave61_native_prover::{build_oracle, device, relation, B128};
 use rand::{rngs::StdRng, SeedableRng};
 
 fn hex(b: &[u8]) -> String {
@@ -28,6 +28,10 @@ fn main() -> Result<()> {
     let rel = relation::load(Path::new(&path))?;
     let domains = &rel.domains;
     let load_s = t0.elapsed().as_secs_f64();
+    // verification step 1: the device's checkpoint signatures, checked natively, outside the proof
+    let t_sig = Instant::now();
+    let n_checkpoints = device::verify(&rel).context("checkpoint signatures")?;
+    let signatures_s = t_sig.elapsed().as_secs_f64();
     let t1 = Instant::now();
     let proven = relation::prove(&rel, StdRng::seed_from_u64(1))?;
     let prove_s = t1.elapsed().as_secs_f64();
@@ -54,7 +58,8 @@ fn main() -> Result<()> {
             "{}",
             serde_json::json!({"export": path, "log_elems": proven.log_elems, "description_sha256": hex(&rel.description),
 			"statement_sha256": hex(&proven.statement), "prove_s": prove_s, "and_check_prove_s": proven.and_s,
-			"verify_s": verify_s, "proof_bytes": proven.proof.len(), "prove_phases": prove_phases,
+			"verify_s": verify_s, "checkpoints": n_checkpoints, "signatures_verify_s": signatures_s,
+			"proof_bytes": proven.proof.len(), "prove_phases": prove_phases,
 			"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>()})
         );
         return Ok(());
@@ -166,8 +171,33 @@ fn main() -> Result<()> {
         }
         chain_controls.push(serde_json::Value::Object(j));
     }
+    // controls on the checkpoint signatures (native, outside the proof): a list the device did not
+    // sign as a whole must be rejected
+    let (session, values) = device::checkpoints(&rel)?;
+    let (pk, sigs) = (&rel.device.public_key, &rel.device.signatures);
+    let ok = |pk: &[u8; 32], s: &[u8; 32], v: &[([u8; 32], [u8; 32])], g: &[[u8; 64]]| {
+        device::verify_list(pk, s, v, g).is_ok()
+    };
+    let n = values.len();
+    let mut swapped = values.clone();
+    swapped.swap(0, n - 1);
+    let mut flipped_sig = sigs.clone();
+    flipped_sig[0][3] ^= 1;
+    let mut other_session = session;
+    other_session[0] ^= 1;
+    let mut other_key = *pk;
+    other_key[0] ^= 1;
+    let sig_controls = serde_json::json!({
+        "honest_verifies": ok(pk, &session, &values, sigs),
+        "prefix_rejected": n >= 2 && !ok(pk, &session, &values[..n - 1], &sigs[..n - 1]),
+        "reordered_rejected": n >= 2 && !ok(pk, &session, &swapped, sigs),
+        "flipped_signature_rejected": !ok(pk, &session, &values, &flipped_sig),
+        "other_session_rejected": !ok(pk, &other_session, &values, sigs),
+        "other_key_rejected": !ok(&other_key, &session, &values, sigs),
+    });
     let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "description_sha256": hex(&rel.description),
 		"statement_sha256": hex(&proven.statement), "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
+		"checkpoints": n_checkpoints, "signatures_verify_s": signatures_s, "control_signatures": sig_controls,
 		"control_chains_rejected": chain_controls,
 		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,
@@ -178,6 +208,14 @@ fn main() -> Result<()> {
 		"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>(),
 		"lookups": proven.lookup_s.iter().map(|(n, d, t)| serde_json::json!({"name": n, "leaf_log": d, "prove_s": t})).collect::<Vec<_>>()});
     println!("{out}");
+    ensure!(
+        out["control_signatures"]
+            .as_object()
+            .expect("object")
+            .values()
+            .all(|v| v.as_bool() == Some(true)),
+        "a checkpoint-signature control failed"
+    );
     ensure!(control_rejected, "a flipped committed bit was accepted");
     ensure!(
         mult_rejected != Some(false),

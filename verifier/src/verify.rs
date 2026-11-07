@@ -8,11 +8,16 @@ use binius_ip::channel::IPVerifierChannel;
 use binius_transcript::{fiat_shamir::HasherChallenger, VerifierTranscript};
 use binius_verifier::ring_switch as rs_verify;
 
+use std::rc::Rc;
+
 use crate::andcheck;
+use crate::chain;
 use crate::claims::{batched_weight, Claim, Columns};
+use crate::device;
 use crate::export::Relation;
 use crate::layout::{and_cells, log_constraints, place, tree_cells};
 use crate::lookup;
+use crate::public::RowPoint;
 use crate::statement::{description_bytes, statement_bytes};
 use crate::sumcheck;
 use crate::tree::{verify_tree, TreeCells};
@@ -26,6 +31,49 @@ pub struct Report {
     pub statement_len: usize,
     pub n_claims: usize,
     pub description: [u8; 32],
+    /// Checkpoints whose signatures were verified (step 1).
+    pub checkpoints: usize,
+}
+
+/// The row-0 claim: `sum_e lambda^e (XOR of equation e's bits + k_e) = 0`, the committed bits
+/// read at row 0, the public bits and constants evaluated.
+fn row0_claim(cols: &Columns, lambda: B128) -> Claim {
+    let rel = cols.rel;
+    let n_eq = rel
+        .row0
+        .terms
+        .iter()
+        .map(|t| t.2)
+        .chain(rel.row0.konst.iter().copied())
+        .max()
+        .map_or(0, |m| m as usize + 1);
+    let mut pows = Vec::with_capacity(n_eq);
+    let mut x = B128::ONE;
+    for _ in 0..n_eq {
+        pows.push(x);
+        x *= lambda;
+    }
+    let mut coeff: Vec<Vec<B128>> = rel
+        .domains
+        .iter()
+        .map(|d| vec![B128::ZERO; d.n_cols])
+        .collect();
+    for &(d, c, e) in &rel.row0.terms {
+        coeff[d][c] += pows[e as usize];
+    }
+    let mut claim = Claim::new(rel.row0.konst.iter().map(|&e| pows[e as usize]).sum());
+    let mut bits = [B128::ZERO; 64];
+    bits[0] = B128::ONE;
+    for (di, d) in rel.domains.iter().enumerate() {
+        let point = Rc::new(RowPoint {
+            bits,
+            blocks: vec![B128::ZERO; d.lb],
+        });
+        for (c, &w) in coeff[di].iter().enumerate() {
+            cols.read(&mut claim, di, c, 0, w, &point);
+        }
+    }
+    claim
 }
 
 /// Commitment-order coordinates of an element-index point: `z[k] = e[l-1-k]`, plus one for the
@@ -52,7 +100,9 @@ fn flip_high(x: B128, logical_bit: usize) -> B128 {
 }
 
 pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
-    // extra cells: each lookup's tree, then each constrained domain's AND-check
+    // step 1: the device's checkpoint signatures
+    let checkpoints = device::verify(rel)?;
+    // extra cells: each lookup's tree, then each constrained domain's AND-check, then each chain
     let placements: Vec<lookup::Placement> = rel
         .lookups
         .iter()
@@ -67,6 +117,12 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
             .iter()
             .filter(|d| !d.rels.is_empty())
             .map(|d| and_cells(log_constraints(d)))
+            .sum::<usize>()
+        + rel
+            .domains
+            .iter()
+            .filter(|d| d.chain.is_some())
+            .map(|d| chain::chain_cells(d.lb))
             .sum::<usize>();
     let place = place(rel, extra)?;
     let layout = place.layout;
@@ -86,6 +142,17 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
             (!d.rels.is_empty()).then(|| {
                 let at = base;
                 base += and_cells(log_constraints(d));
+                at
+            })
+        })
+        .collect();
+    let chain_bases: Vec<Option<usize>> = rel
+        .domains
+        .iter()
+        .map(|d| {
+            d.chain.as_ref().map(|_| {
+                let at = base;
+                base += chain::chain_cells(d.lb);
                 at
             })
         })
@@ -115,6 +182,19 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
             let lambda = IPVerifierChannel::sample(&mut channel);
             claims.push(andcheck::wiring_claim(&cols, di, base, &end, lambda)?);
             claims.push(end.claim);
+        }
+        let wiring = chain::Wiring::new();
+        for (di, d) in rel.domains.iter().enumerate() {
+            let (Some(ch), Some(base)) = (&d.chain, chain_bases[di]) else {
+                continue;
+            };
+            let cl = chain::verify(&mut channel, &wiring, &cols, di, ch, base)
+                .map_err(|e| anyhow!("{}: chain: {e}", d.name))?;
+            claims.extend(cl);
+        }
+        if !rel.row0.terms.is_empty() {
+            let lambda = IPVerifierChannel::sample(&mut channel);
+            claims.push(row0_claim(&cols, lambda));
         }
         for ((lk, pl), cells) in rel.lookups.iter().zip(&placements).zip(&tree_cells) {
             let gamma = IPVerifierChannel::sample(&mut channel);
@@ -194,6 +274,7 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
             statement_len: statement.len(),
             n_claims: claims.len(),
             description,
+            checkpoints,
         })
     }
 }

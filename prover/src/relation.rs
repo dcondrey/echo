@@ -27,6 +27,7 @@ use crate::{
     andcheck::{self, AndCells, AndEnd},
     batch::{prove_claims_timed, verify_claims_timed, Claim, Term},
     build_oracle, commit_order,
+    device::Device,
     gkr::{prove_tree, tree_layers, verify_tree, Cells},
     keccak::{self, LayerCells, FIN_ELEMS, RATE_BITS, ROUNDS, STATE_BITS},
     lookup::{self, Lookup},
@@ -36,7 +37,7 @@ use crate::{
     Challenger, Layout, StdHashSuite, B128, P,
 };
 
-const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-4";
+const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-5";
 
 /// An XOR-form: (column, row shift) terms and a constant bit.
 pub type Form = (Vec<(usize, u8)>, bool);
@@ -66,6 +67,8 @@ pub struct Domain {
     /// Per column, its descriptor if transparent.
     pub transparent: Vec<Option<Transparent>>,
     pub fields: Vec<PublicField>,
+    /// The fields' names, in the same (statement) order.
+    pub field_names: Vec<String>,
     pub rels: Vec<[Form; 3]>,
     pub chain: Option<ChainSpec>,
 }
@@ -83,6 +86,7 @@ impl Domain {
             cols: vec![Vec::new(); self.cols.len()],
             transparent: self.transparent.clone(),
             fields: self.fields.clone(),
+            field_names: self.field_names.clone(),
             rels: self.rels.clone(),
             chain: self.chain.clone(),
         }
@@ -96,16 +100,20 @@ pub struct Relation {
     pub row0: Row0,
     /// SHA-256 of [`description_bytes`], computed once; the statement carries it.
     pub description: [u8; 32],
+    /// The capture device's public key, carried by the statement, and its checkpoint signatures,
+    /// checked natively ([`crate::device`]).
+    pub device: Device,
 }
 
 impl Relation {
-    pub fn new(domains: Vec<Domain>, lookups: Vec<Lookup>, row0: Row0) -> Self {
+    pub fn new(domains: Vec<Domain>, lookups: Vec<Lookup>, row0: Row0, device: Device) -> Self {
         let description = Sha256::digest(description_bytes(&domains, &lookups, &row0)).into();
         Self {
             domains,
             lookups,
             row0,
             description,
+            device,
         }
     }
 
@@ -116,6 +124,7 @@ impl Relation {
             lookups: self.lookups.clone(),
             row0: self.row0.clone(),
             description: self.description,
+            device: self.device.clone(),
         }
     }
 }
@@ -183,7 +192,7 @@ pub fn load(path: &Path) -> Result<Relation> {
                     .with_context(|| format!("{name}: column {c}"))
             })
             .collect::<Result<Vec<_>>>()?;
-        let fields: Vec<PublicField> = named.into_iter().map(|(_, f)| f).collect();
+        let (field_names, fields): (Vec<String>, Vec<PublicField>) = named.into_iter().unzip();
         for (c, t) in transparent.iter().enumerate() {
             if let Some(t) = t {
                 ensure!(
@@ -205,6 +214,7 @@ pub fn load(path: &Path) -> Result<Relation> {
             cols,
             transparent,
             fields,
+            field_names,
             rels,
             chain: None,
         });
@@ -262,7 +272,8 @@ pub fn load(path: &Path) -> Result<Relation> {
         row0.konst.push(e.as_u64().context("row0 constant")? as u32);
     }
     let lookups = lookup::parse(&doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
-    Ok(Relation::new(out, lookups, row0))
+    let device = Device::parse(&doc["device"])?;
+    Ok(Relation::new(out, lookups, row0, device))
 }
 
 pub(crate) fn shifted(col: &[Word], b: usize, s: u8) -> u64 {
@@ -555,11 +566,13 @@ fn row0_claim(rel: &Relation, offsets: &[Vec<Option<usize>>], lambda: B128) -> R
     Ok(Claim { terms, value })
 }
 
-/// The statement: the layout, the description digest, then per domain its size, the row ranges and
-/// the fields that are not named constants, and per lookup its block sizes and public runs.
+/// The statement: the layout, the description digest, the device's public key, then per domain
+/// its size, the row ranges and the fields that are not named constants, and per lookup its block
+/// sizes and public runs.
 fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
     let mut b = layout.statement_bytes();
     b.extend_from_slice(&rel.description);
+    b.extend_from_slice(&rel.device.public_key);
     for d in &rel.domains {
         push_len(&mut b, d.lb);
         for t in d.transparent.iter().flatten() {

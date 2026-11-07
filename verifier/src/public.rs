@@ -109,6 +109,7 @@ mod tests {
             transparent: Vec::new(),
             fields,
             rels: Vec::<[Form; 3]>::new(),
+            chain: None,
         }
     }
 

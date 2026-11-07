@@ -444,6 +444,7 @@ pub(crate) fn eq_scalars(point: &[B128]) -> Vec<B128> {
 pub mod andcheck;
 pub mod batch;
 pub mod composite;
+pub mod device;
 pub mod gkr;
 pub mod keccak;
 pub mod lookup;

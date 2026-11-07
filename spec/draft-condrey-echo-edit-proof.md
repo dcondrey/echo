@@ -201,9 +201,12 @@ The test vectors in {{vectors}} exercise the composite proof system on a small
 statement. Vectors for the packed relation will follow in the next revision
 of this version.
 
-A later version is expected to commit T as several oracles so that prover
-memory stays bounded at large E. That changes the statement bytes and the
-transcript, so the wire format of this version should not be assumed stable.
+The prover of this version holds the committed oracle, its codeword and its
+Merkle tree in memory, about 7.8 GiB at 100,000 events ({{status}}). A
+later version is expected to stream the commitment and the opening on the
+prover side; whether that leaves the wire format unchanged is not yet
+established, so the wire format of this version should not be assumed
+stable.
 
 # Conventions and Definitions
 
@@ -548,7 +551,7 @@ An implementation MUST use a single zero-knowledge oracle. A transcript
 with more than one zero-knowledge oracle needs a separate hiding analysis
 that this document does not provide.
 
-## Oracle Layout
+## Oracle Layout {#layout}
 
 T is laid out in this order:
 
@@ -935,11 +938,20 @@ The budget k = 9 fits every history: a replacement costs at most six
 non-deletion steps (CUT, split ALLOC, insert ALLOC, LINK and two SEL), each
 of the 1 + 2E memory rows dies at most once, each event shrinks at most one
 row, an observation costs two steps and the initial selection two, so the
-trace has at most 2 + 6E + (1 + 2E) + E steps. The steps beyond the
-history's own are PAD steps. An application MAY fix a smaller budget for
-its statements: the machine rejects a history that needs more steps
-("trace too short"), and the application then proves it under a larger
-budget. The typing-100k fixture needs 3.03 steps per event and the mixed
+trace has at most 2 + 6E + (1 + 2E) + E steps. This bound counts every
+transition of every event class, including the kills and shrinks that
+later events cause, and does not depend on payload sizes, which the
+content array absorbs; it is an upper bound, and a history is accepted
+under a budget exactly when its own trace fits. The steps beyond the
+history's own are PAD steps, idle steps of the machine and not events. An
+application MAY fix a smaller budget for its statements. An exhausted
+budget fails closed: the relation requires the last step to be a PAD step
+with the event counter at E + 1 (the `last PAD` and `last e` relations of
+the STEP checker in {{ECHO-REPO}}), and a history whose trace does not fit leaves the last
+step in another phase or the counter below E + 1, so no event is
+truncated, no suffix dropped and no partial state accepted; the reference
+machine reports "trace too short", and the application proves the history
+under a larger budget. The typing-100k fixture needs 3.03 steps per event and the mixed
 fixture 4.81; both are proved with k = 5, which halves the STEP domain
 against k = 9 at 100,000 events (2^19 rows instead of 2^20). The
 worst-case fixture w1 needs 9 steps for its one event and is proved with
@@ -1119,7 +1131,14 @@ between statements of different sizes and is not one constant per
 profile. A verifier MUST NOT take the description from the prover: it
 MUST derive the description for the statement's sizes, or hold the
 digests of the size classes it accepts, and MUST reject any other digest.
-The digests of the three fixtures of {{status}} are listed there. The
+Two identifiers are therefore in play: the profile identifier names the
+family (the semantics of {{history}} and {{piece}}, the binding, the proof
+system and the layout rules of this document), and the description digest
+names one instance layout, a deterministic function of the profile and of
+the public sizes E, the length of F, C, k and the checkpoint count. A
+verifier that accepts a description it neither derived nor recognises has
+checked that some relation holds, not this one.
+The digests of the five fixture statements of {{status}} are listed there. The
 session identifier and the checkpoint values ({{relation}}) reach the
 statement as the CKPT domain's fields `sess0 .. sess3`, `h0 .. h3` and
 `g0 .. g3`, each a list of little-endian 64-bit words of the 32-byte
@@ -1215,6 +1234,15 @@ witnesses, transcripts and signature lists, eight of them against the
 chains and six against the signatures (a prefix, a reordering, a flipped
 signature byte, another session, another key, and a flipped checkpoint
 value), while accepting a re-masked proof with different revealed values.
+Two kinds of control are distinguished: the altered-witness controls (a
+flipped committed bit, a flipped multiplicity bit, the eight chain
+alterations, and a final text with bit 0 of its middle byte flipped, its
+public columns regenerated from the altered statement) re-run the prover on
+the altered witness and require the prover to refuse it or the verifier to
+reject the fresh proof, so they test the relation (the final-text proof is
+rejected); the transcript controls (a sent univariate value, a
+sent operand, a public init row against the honest proof) alter a finished
+proof or its statement and test the transcript binding only.
 The clean-room verifier implements this document at description tag
 `ECHO-wave62-packed-relation-5`, chains, row-0 claim and signatures
 included; it was written with the Keccak wiring derived from {{FIPS202}}
@@ -1223,8 +1251,13 @@ round and the Keccak-f zero vector. It accepts the prover's proofs for the
 five fixture statements below and rejects a flipped byte early in the proof, a
 flipped byte in the opening, an altered checkpoint value (at the signature
 step), a flipped signature byte, and a relation whose description it does
-not recognise. The description digests it recognises are those of the
-fixtures, at the step budgets they are proved with:
+not recognise. It bounds the untrusted description before sizing anything
+from it: an export of at most 2^28 bytes, at most 2^30 rows and 2^16
+columns per domain, 2^20 relations per domain, 256 domains, 256 lookups
+and 2^36 column cells in all, each limit tested by a unit test; the
+100,000-event layouts have about 2^31 cells. The description digests it
+recognises are those of the fixtures, at the step budgets they are proved
+with:
 
 ~~~
 w1 (E = 1, k = 9)
@@ -1239,13 +1272,12 @@ typing-100k (E = 100,000, k = 5)
   e58c68cf08bf9e9c8cab27114e11b569ad6baa3f6061e47b97d27693d00e4c82
 ~~~
 
-Measured on an Apple M4 (10 cores) at rate 1/2, as wall-clock times with
-all cores, the minimum of three runs with the load average below 5 for the
-largest fixture (single-threaded, the largest proof took 22 s). The table
-was measured on the relation without the gadget and the signatures;
-measurements with them follow once taken on a quiet machine (the
-signature check adds about 0.08 ms per checkpoint and is reported
-separately from the proof):
+Measured on an Apple M4 (10 cores) at rate 1/2 on the relation with the
+checkpoint binding gadget and the signed checkpoints, as wall-clock times
+with all cores, each the minimum of three runs with the one-minute load
+average below 5; peak RSS is the maximum over the single-threaded and the
+all-core runs; k is the statement's step budget. The signature check runs
+outside the proof and took 2.4 ms for the 101 typing checkpoints:
 
 | Events | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
 |---|---|---|---|---|---|
@@ -1258,7 +1290,26 @@ separately from the proof):
 
 ## What Is Proven
 
-A valid proof shows that some witness satisfies {{relation}}. It does not
+A valid proof shows that some witness satisfies {{relation}}, and the
+argument is one of knowledge: with the error of the Soundness section, the
+committed oracle lies within the unique decoding radius of its code on both
+rows of the zero-knowledge channel, so an extractor that unique-decodes the
+rows obtains the oracle of {{layout}}, whose witness bits satisfy the
+relation; the Fiat-Shamir transformation preserves this in the random
+oracle model for a protocol whose every round is sound against state
+restoration {{BCS16}}. The extractor runs in the time of one unique
+decoding of `2^(l'+R)` elements. From knowledge, authenticated origin
+follows by composition. A verifier that accepts a proof and the checkpoint
+signatures under a key K holds a statement whose checkpoint values the
+extracted witness reproduces by {{binding}}; so either the holder of K
+signed exactly those values at those positions, or an Ed25519 forgery
+under K occurred; and an extracted history different from the one the
+device observed that reproduces the same values is a collision of the
+keyed chain, about 2^128 work. Under an honest capture device, acceptance
+therefore establishes that F is the replay of a history the device
+observed and whose checkpoints it signed, with error the sum of the
+knowledge error, the forgery advantage against K and the collision bound.
+The proof does not
 show that a person produced the events, that the capture device observed real
 input, or anything about timing. A party that controls the capture device
 can sign checkpoints for a fabricated history. The checkpoint signatures, and
@@ -1307,6 +1358,18 @@ algebraic sum of about 2^-102. The query phase therefore dominates, the
 total is about 2^-95.98, and the target is 96 bits. The algebraic terms cap
 what more queries can buy at about 102 bits; a 2^24-element layout lowers
 the cap by about one bit.
+
+The query count is the smallest q with `((1 + rho)/2)^q <= 2^-96` at
+rate rho, 232 at rate 1/2: a committed word at relative distance at least
+`(1 - rho)/2` from the code, the unique decoding radius, fails each query
+with probability at least `(1 - rho)/2`. The query bound therefore rests on
+the proximity of Reed-Solomon codewords up to the unique decoding radius
+and uses no list-decoding conjecture; a list-decoding analysis would
+reduce the count, at the price of a conjecture this document does not
+make. The algebraic terms above are per sumcheck, batching step, layer,
+fingerprint and fold; their number at a given layout is fixed by the
+description, and the sums quoted for the 100,000-event layouts count every
+term of those layouts.
 
 Each prover message precedes the challenge that depends on it. The
 non-interactive bound against an adversary making Q hash queries is
@@ -1362,8 +1425,53 @@ Three caveats apply:
 * an implementation that reuses mask cells or randomness across
   sub-protocols or proofs loses hiding.
 
+Each step of the argument has one of four statuses: proved in this
+document or in the repository's simulator note {{ECHO-REPO}} (the staircase
+lemma, the coverage of every revealed block, the composition and the
+bad-challenge bound); inherited from a cited result whose hypotheses were
+checked (the Fiat-Shamir lift, from {{BCS16}}; the hiding of the opened
+codeword positions, from the mask row of the channel, {{D25}} as implemented
+in {{BINIUS64}}); conjectured and supported by experiment (the joint
+uniformity of the ring-switch values with the opened message values, O2,
+and the undetermined siblings, O4, whose rank screens are exact at the
+sizes run and say nothing about other sizes or query patterns); and not
+yet attempted (a proof of O2 and O4 for every size, which is the stated
+open problem). No experiment is treated as a lemma. The condition the
+screens test is the image inclusion `A_c (w - w') in im(B_c)` for two
+valid witnesses w, w' of one statement, where the revealed values are
+`A_c w + B_c r` for the mask and pad cells r and the challenges c; the
+planned complement is a search for a functional u with `u^T B_c = 0` that
+separates two valid witnesses, which would turn a rank defect into an
+explicit leak.
+
 Implementations MUST allocate disjoint cells to each sub-protocol and MUST
 draw fresh randomness for each proof.
+
+## The Verifier's View
+
+The verifier sees, and the simulator above takes as input, exactly:
+
+* the statement of {{relation}} and the statement bytes of {{wire}}: the
+  profile, the session identifier, E, C, k, F, the final selection, the
+  checkpoint values, the device key, and the description of the instance
+  layout, which is a function of the profile and the public sizes;
+* the checkpoint signatures, which it verifies and the relation does not
+  read;
+* the proof bytes of {{wire}}, in transcript order: the oracle root; per
+  sub-protocol the sent sumcheck coefficients, the AND-check's univariate
+  values and revealed operands, each chain round's 128 values, each tree's
+  roots and layer values, the batching and ring-switch values; the folding
+  roots and folded values of the opening; and the opened cells of both
+  channel rows, `q 2^theta` positions, with their authentication paths.
+
+It sees no timestamp, selection, intermediate text, blind, checkpoint
+count other than m, or event. The simulator produces the third item from
+the first two; the two conjectured steps concern the opening part of the
+third. The checkpoint values are keyed by the blind, so a verifier holding
+candidate histories cannot test them against the values: without the
+blind the values are indistinguishable from random {{FSKD}}, and the
+values, the session identifier and the key link proofs only as the
+Privacy Considerations state.
 
 ## Public Parameters
 
@@ -1380,8 +1488,39 @@ without the blind they reveal nothing about content {{FSKD}}. A prover who
 knows the blind is bound to one history by the collision resistance of the
 chain: a different stream with the same value needs an inner-state
 collision or a 256-bit output collision, each about 2^128 work.
-Deployments that need to hide E or C must pad them, for example by fixing
-them per deployment.
+Deployments that need to hide E or C must pad at capture. The PAD steps of
+the STEP domain are idle machine steps, not events: the device signs the
+events it observed and nothing else, so a hidden event count needs a
+profile under which the capture device records and signs padding events
+up to a public capacity, with rules that keep the count out of every other
+public value. This document defines no such profile; fixing E and C per
+deployment is the alternative.
+
+## Freshness and Capture Attestation
+
+The signatures and the proof establish possession of an authenticated
+history, not when its events happened. Five properties are distinct and
+need distinct mechanisms, none supplied by this document: a fresh
+presentation (a challenge bound to the act of presenting the proof); a
+signature made after a challenge (the challenge inside the signed
+material, for example a relying party's nonce chosen as the session
+identifier at genesis, which dates the signing and not the editing);
+existence of the history by a time (an external timestamp or anchor over
+a checkpoint value); capture during an interval (a capture policy the
+device enforces and attests); and evidence that predates a key compromise
+(anchoring or key evolution). A nonce at genesis is stronger than one
+added later, and still an old event list can be replayed under it; what
+such a replay means is for the capture system's policy to say.
+
+An attested key authenticates capture only if the attestation binds the
+key's use to the capture code and to its signing policy, that the device
+signs nothing but the checkpoint messages of {{signatures}} for sessions
+it captured: a protected key that signs caller-supplied digests signs
+fabricated histories faithfully. These are Evidence and Appraisal Policy
+in the terms of {{RFC9334}}. A verifier SHOULD report proof validity,
+signature validity and description recognition as separate results, and
+leave the appraisal of the key to the relying party, so that one verdict
+does not merge claims with different foundations.
 
 ## Implementation Pitfalls
 
@@ -1393,6 +1532,15 @@ The verifier MUST:
 
 Arithmetic on offsets and lengths MUST be checked against the limits of
 {{history}} before use.
+
+A statement MUST be canonical: a field that bit columns of its domain read
+MUST carry no bit above the highest bit read (a byte field's values are
+below 256), and a verifier MUST reject a field value that does. Otherwise
+two statements with the same columns, hence the same relation, have
+different bytes, and a proof of one is a proof of a statement whose text
+form a reader cannot reconstruct. The verifier MUST also bound every size
+of the description before allocating from it ({{status}} lists one
+implementation's limits).
 
 # Privacy Considerations
 

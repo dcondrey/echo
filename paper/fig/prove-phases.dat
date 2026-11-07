@@ -1,4 +1,4 @@
-fixture label setup commit and-check lookups batch opening total
-w1 {worst, E=1} 0.0000 0.0030 0.0010 0.0150 0.0520 0.0020 0.0743
-mixed {mixed, E=1820} 0.0020 0.0140 0.0140 0.0430 0.0880 0.0040 0.1647
-typing {typing, E=100000} 0.0910 0.8210 0.3600 0.7130 0.3410 0.1610 2.5814
+fixture label setup commit and-check lookups chain batch opening total
+w1 {worst, E=1, k=9} 0.0020 0.0100 0.0000 0.0510 0.0500 0.0570 0.0040 0.1819
+mixed {mixed, E=1000, k=5} 0.0030 0.0260 0.0070 0.0820 0.0350 0.0620 0.0080 0.2387
+typing {typing, E=100000, k=5} 0.0640 0.6990 0.4860 2.9340 0.3560 0.3970 0.3380 5.7014

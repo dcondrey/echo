@@ -100,9 +100,9 @@ The relation is large: a 100{,}000-event history unrolls into about $2^{20}$ mac
 \end{enumerate}
 
 \paragraph{Contributions}
-(i) A relation for plain-text editing histories with a canonical piece table, a blind-salted checkpoint binding and explicit limits, and its arithmetization into five bit-packed row domains with offline memory checking (Section~\ref{sec:relation}). (ii) A single-oracle masked protocol: staircase-masked sumchecks, a masked AND-check with univariate skip, masked lookup trees with $1 + uv$ leaves, claim batching, and a pad-protected ring switch and opening (Section~\ref{sec:protocol}). (iii) A hiding analysis: Lemma~\ref{lem:staircase}, the coverage of every revealed block, a composition theorem with an explicit bad-challenge table, and four opening-phase lemmas of which two are proved, one is reduced to a rank criterion and screened at three oracle sizes, and one is reduced to a generic-position statement (Section~\ref{sec:hiding}). (iv) A byte-level specification from which a second implementation, sharing no prover code, accepts the prover's proofs and rejects tampered ones, with measurements at 1, 1{,}820 and 100{,}000 events (Section~\ref{sec:eval}).
+(i) A relation for plain-text editing histories with a canonical piece table, a blind-salted checkpoint binding and explicit limits, and its arithmetization into ten bit-packed row domains with offline memory checking, the binding as two Keccak-p[1600,\,12] chains proven by layered GKR (Section~\ref{sec:relation}). (ii) A single-oracle masked protocol: staircase-masked sumchecks, a masked AND-check with univariate skip, masked lookup trees with $1 + uv$ leaves, claim batching, and a pad-protected ring switch and opening (Section~\ref{sec:protocol}). (iii) A hiding analysis: Lemma~\ref{lem:staircase}, the coverage of every revealed block, a composition theorem with an explicit bad-challenge table, and four opening-phase lemmas of which two are proved, one is reduced to a rank criterion and screened at three oracle sizes, and one is reduced to a generic-position statement (Section~\ref{sec:hiding}). (iv) A byte-level specification from which a second implementation, sharing no prover code, accepts the prover's proofs for the relation without the binding gadget and rejects tampered ones, with measurements at 1, 1{,}820 and 100{,}000 events (Section~\ref{sec:eval}).
 
-We state what is not done. Two opening-phase steps are screened, not proved. The checkpoint gadget is specified and checked at the relation level, and its Keccak permutation protocol is implemented and measured, but neither is yet in the prover's constraints. The prover's memory at 100{,}000 events is \ntypingRss~MiB, far above our 256~MiB target, and we size what a streamed prover would need.
+We state what is not done. Two opening-phase steps are screened, not proved. The checkpoint gadget is in the prover's constraints, but the clean-room verifier does not yet cover it. The prover's memory at 100{,}000 events is \ntypingRss~MiB, far above our 256~MiB target, and we size what a streamed prover would need.
 
 \section{Background}
 \label{sec:background}
@@ -150,16 +150,20 @@ Read-only lookups (STEP reads EVENT fields, FBYTE reads CONTENT and the final ro
 Domain & Rows & $lb$ & Columns (public) & Relations & $\log n$ \\
 \midrule
 STEP & $2^{20}$ & 14 & 1{,}406 (24) & 2{,}122 & 26 \\
-EVENT & $2^{17}$ & 11 & 1{,}104 (23) & 1{,}048 & 22 \\
+EVENT & $2^{17}$ & 11 & 1{,}242 (176) & 1{,}213 & 22 \\
 FINAL & $2^{18}$ & 12 & 294 (24) & 406 & 21 \\
 FBYTE & $2^{18}$ & 12 & 129 (37) & 178 & 20 \\
-CONTENT & $2^{18}$ & 12 & 36 (28) & 9 & 16 \\
+CONTENT & $2^{18}$ & 12 & 81 (28) & 79 & 19 \\
+RBLK & $2^{14}$ & 8 & 3{,}016 (15) & 1{,}398 & 19 \\
+CBLK & $2^{10}$ & 4 & 2{,}952 (12) & 0 & -- \\
+CKPT & $128$ & 1 & 175 (771) & 164 & 9 \\
+RFIN, CFIN & $2^{11}$ & 5 & 1 (0) & 0 & -- \\
 DFA & $4096$ & 6 & 19 (17) & 0 & -- \\
 \bottomrule
 \end{tabular*}
 \end{table}
 
-The checkpoint gadget adds three domains, RBLK, CBLK and KECCAK, with one Keccak-p[1600,\,12] permutation per 168-byte chain block, a stream cursor that advances through record bytes and enters zero padding only at checkpoint counts, and lookups of the reached chain states against the public $(h, g)$ list. A permutation commits only its input state and absorbed block; its twelve rounds are proven by a layered GKR whose round states stay virtual. The GKR is implemented and measured: $2^{14}$ chained permutations prove in about 0.7~s single-threaded and 0.2~s on ten cores. The gadget is specified and enforced by the reference checker at the relation level but not yet part of the prover's constraints; at 100{,}000 events the record stream is about 1.9~MB, and the two chains take some 11{,}900 permutations with the flushes and the 780 content blocks.
+The checkpoint gadget adds the domains RBLK, CBLK, CKPT, RFIN and CFIN. An RBLK or CBLK row is one Keccak-p[1600,\,12] permutation of its chain: row 0 absorbs the tag block into the zero state, the following rows absorb the 168-byte blocks of the record stream or of the content array, a terminal row follows, and the rows up to the power of two continue the chain with zero blocks. A row commits only its 1{,}600-bit input state and its 1{,}344-bit absorbed block; its output is the next row's input XOR block, the last row's output is the fin column, and the twelve rounds are proven by a layered GKR whose round states stay virtual, one masked sumcheck per round over the stacked (bit, row) index with the univariate skip of the AND-check. An RBLK row carries the record cursor $c$ and a slot count $m \le 9$: slot $j < m$ is record $c + j$, looked up in EVENT, the slots above $m$ are zero, and $m < 9$ only when $c + m$ is a checkpoint count, looked up in CKPT. CKPT row $k$ holds the private count $n_k$, the chain rows $a_k$ and $b_k$ it reaches, the running maximum $\mathit{end}_k$ of the content end with $168\, b_k = \mathit{end}_k + q_k$, $q_k \le 167$, and the public $(h_k, g_k)$ as public columns; lookups tie $(a_k, n_k, h_k)$ and $(b_k, g_k)$ to the chain rows and CBLK's bytes to CONTENT. The zero initial states, the public tag bytes and the shared blind are $\mathrm{GF}(2)$ equations on row 0, proven as one random linear combination. At 100{,}000 events the record stream is about 1.9~MB, and the two chains take some 11{,}900 permutations with the flushes and the 780 content blocks.
 
 \section{The Protocol}
 \label{sec:protocol}
@@ -554,7 +558,7 @@ Longfellow~\cite{longfellow2026} specifies Ligero~\cite{ligero2017} plus sumchec
 \section{Limitations}
 \label{sec:limits}
 
-The proof shows that some valid history bound to the checkpoints produced the text; the device's honesty and the human origin of the events remain attestation claims. Two hiding steps are conditional. The checkpoint gadget is not yet in the prover. Memory at 100{,}000 events is 36$\times$ over target. The statement reveals $E$, $C$ to within a factor of two, and the final text; deployments that need to hide $E$ or $C$ must pad them. The transcript is specified by reference to a pinned upstream revision for the opening; a self-contained duplex transcript~\cite{fiatshamir2026} is planned. SHA-256 in the binding will be replaced by a hash with a cheaper arithmetization, changing the profile identifier.
+The proof shows that some valid history bound to the checkpoints produced the text; the device's honesty and the human origin of the events remain attestation claims. Two hiding steps are conditional. The clean-room verifier does not yet cover the checkpoint gadget. Memory at 100{,}000 events is 36$\times$ over target. The statement reveals $E$, $C$ to within a factor of two, and the final text; deployments that need to hide $E$ or $C$ must pad them. The transcript is specified by reference to a pinned upstream revision for the opening; a self-contained duplex transcript~\cite{fiatshamir2026} is planned. SHA-256 in the binding will be replaced by a hash with a cheaper arithmetization, changing the profile identifier.
 
 \begin{acks}
 Withheld for review.
@@ -569,7 +573,7 @@ Withheld for review.
 \label{app:inventory}
 
 \begin{table}[H]
-\caption{Checks of the relation by class. Provisional rows belong to the checkpoint gadget.}
+\caption{Checks of the relation by class.}
 \small
 \begin{tabular}{@{}p{38mm}p{22mm}p{16mm}@{}}
 \toprule
@@ -593,9 +597,9 @@ rank chain, live-row eligibility, length total & lookup, per-row, transition & F
 final bytes: flags, address steps, content lookup & per-row, transition, lookup & FBYTE \\
 final byte runs match live rows & lookup, count & FBYTE, FINAL \\
 final selection resolves to the public one & lookup & FINAL \\
-record cursor, padding at checkpoints, record bytes & transition, lookup (prov.) & RBLK--EVENT \\
-chain steps, one permutation per block; first blocks & layered GKR, linear (prov.) & KECCAK, RBLK, CBLK \\
-checkpoint states equal the public list & lookup (prov.) & RBLK, CBLK, EVENT \\
+record slots: slot $j < m$ is record $c + j$, zero above $m$; $m < 9$ only at a checkpoint count; last row ends at $E$ & lookup, transition & RBLK--EVENT, CKPT \\
+chain steps, one permutation per block; zero state, tag bytes and blind on row 0; last output in the fin column & layered GKR, linear, row 0 & RBLK, CBLK, RFIN, CFIN \\
+checkpoint states equal the public list; content end; content block bytes & lookup & CKPT--RBLK, CBLK, EVENT; CBLK--CONTENT \\
 \bottomrule
 \end{tabular}
 \end{table}

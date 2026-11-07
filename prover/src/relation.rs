@@ -775,6 +775,8 @@ pub struct Proven {
     pub and_sent: Vec<[B128; 2]>,
     /// Per prover phase: name, wall seconds, and the process's peak RSS (MiB) at its end.
     pub phases: Vec<(String, f64, f64)>,
+    /// SHA-256 of the statement bytes the transcript observed.
+    pub statement: [u8; 32],
 }
 
 fn lap(phases: &mut Vec<(String, f64, f64)>, clock: &mut std::time::Instant, name: &str) {
@@ -851,9 +853,8 @@ pub fn prove_with_oracle(
         prover_ntt(compiler.max_log_domain_size()),
     );
     let mut transcript = ProverTranscript::new(Challenger::default());
-    transcript
-        .observe()
-        .write_bytes(&statement_bytes(layout, rel));
+    let statement = statement_bytes(layout, rel);
+    transcript.observe().write_bytes(&statement);
     let mut channel = prover_compiler
         .create_channel_from_transcript::<StdHashSuite, Challenger, _, _>(
             &mut transcript,
@@ -959,6 +960,7 @@ pub fn prove_with_oracle(
         and_s,
         and_sent,
         phases,
+        statement: Sha256::digest(&statement).into(),
     })
 }
 

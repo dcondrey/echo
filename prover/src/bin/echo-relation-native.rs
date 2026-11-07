@@ -16,6 +16,10 @@ use anyhow::{ensure, Result};
 use echo_wave61_native_prover::{build_oracle, relation, B128};
 use rand::{rngs::StdRng, SeedableRng};
 
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 fn main() -> Result<()> {
     let path = std::env::args()
         .nth(1)
@@ -48,7 +52,8 @@ fn main() -> Result<()> {
     if std::env::args().any(|a| a == "--no-controls") {
         println!(
             "{}",
-            serde_json::json!({"export": path, "log_elems": proven.log_elems, "prove_s": prove_s, "and_check_prove_s": proven.and_s,
+            serde_json::json!({"export": path, "log_elems": proven.log_elems, "description_sha256": hex(&rel.description),
+			"statement_sha256": hex(&proven.statement), "prove_s": prove_s, "and_check_prove_s": proven.and_s,
 			"verify_s": verify_s, "proof_bytes": proven.proof.len(), "prove_phases": prove_phases,
 			"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>()})
         );
@@ -161,7 +166,8 @@ fn main() -> Result<()> {
         }
         chain_controls.push(serde_json::Value::Object(j));
     }
-    let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
+    let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "description_sha256": hex(&rel.description),
+		"statement_sha256": hex(&proven.statement), "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
 		"control_chains_rejected": chain_controls,
 		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,

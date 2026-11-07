@@ -145,8 +145,9 @@ beyond the public statement. The document defines the editing semantics, a
 canonical piece-table encoding of a history, the checkpoint binding, the
 relation being proven, and a proof system built from masked sumcheck
 arguments over GF(2^128) with a zero-knowledge BaseFold polynomial
-commitment. This version fixes the relation and the proof-system components.
-Their arithmetization is provisional and expected to change.
+commitment. This version fixes the relation, the proof-system components and
+their arithmetization as one packed relation; the wire format is expected to
+change.
 
 --- middle
 
@@ -177,26 +178,22 @@ This is an experimental -00. It fixes the editing semantics, the piece-table
 encoding, the checkpoint binding and the relation, and it specifies the
 proof-system components, their composition, and the packed relation protocol
 ({{packed}}) whose statement bytes ({{wire}}) name every committed column and
-relation. Two parts are not yet complete enough for an independent
-interoperable implementation:
-
-1. The checkpoint binding gadget ({{arith}}) is specified and enforced by the
-   reference checker at the relation level, but it is not yet part of the
-   proven constraints, and its arithmetization is provisional. The
-   constraint inventory of {{inventory}} is restated over committed bit
-   columns by a reference checker that agrees with the relation on every
-   tested mutant.
-2. The ring switch and the BaseFold opening of the Fiat-Shamir transcript are
-   specified by reference to a pinned revision of {{BINIUS64}}. A
-   self-contained byte-level description is planned for a later version.
+relation, including the checkpoint binding gadget ({{gadget}}), whose two
+Keccak chains are proven by the layered GKR of that section. The constraint
+inventory of {{inventory}} is restated over committed bit columns by a
+reference checker that agrees with the relation on every tested mutant. One
+part is not yet complete enough for an independent interoperable
+implementation: the ring switch and the BaseFold opening of the Fiat-Shamir
+transcript are specified by reference to a pinned revision of {{BINIUS64}}.
+A self-contained byte-level description is planned for a later version.
 
 The test vectors in {{vectors}} exercise the composite proof system on a small
-statement. Vectors for the packed relation will follow the binding gadget.
+statement. Vectors for the packed relation will follow in the next revision
+of this version.
 
-A later version is expected to add the binding gadget to the proven
-constraints and to commit T as several oracles so that prover memory stays
-bounded at large E. Both change the statement bytes and the transcript, so
-the wire format of this version should not be assumed stable.
+A later version is expected to commit T as several oracles so that prover
+memory stays bounded at large E. That changes the statement bytes and the
+transcript, so the wire format of this version should not be assumed stable.
 
 # Conventions and Definitions
 
@@ -506,7 +503,10 @@ T is laid out in this order:
    `((2^l - 2^12) >> b) - 1) << b` for `b` that block's log size;
 3. the extra cells of the sub-protocols, allocated in statement order: for
    the packed relation ({{packed}}) each lookup's tree cells, then each
-   constrained domain's AND-check cells; for the composite protocol each
+   constrained domain's AND-check cells, then each chain domain's cells:
+   per round from the top, the 128 message masks, the three reveal masks
+   and the staircase cells of a sumcheck over `11 + lb` variables at degree
+   5, then the top claim's one mask cell; for the composite protocol each
    multiset instance's GKR cells, then each zerocheck's cells;
 4. the pad: the top aligned 2^12 elements, filled with independent
    uniformly random elements.
@@ -781,9 +781,8 @@ form is that of {{BINIUS64}} at the pinned commit and is not restated.
 
 ## Arithmetization of the Relation {#arith}
 
-This section is provisional.
-
-The relation is encoded as a step machine over five row domains:
+The relation is encoded as a step machine over five row domains, to which
+the checkpoint binding gadget ({{gadget}}) adds five more:
 
 * STEP: 9E + 3 steps, padded to a power of two;
 * EVENT: E + 2 rows;
@@ -819,28 +818,37 @@ left to a later version.
 
 ### Checkpoint Binding Gadget {#gadget}
 
-This subsection is provisional. The reference checker enforces the
-checkpoint binding at the relation level, and the permutation protocol below
-is implemented and measured as a prototype, but the gadget is not yet part
-of the proven relation.
+The gadget is part of the proven relation: the reference checker enforces
+the checkpoint binding at the relation level, and the packed relation
+protocol proves it over the domains below with the chain protocol of this
+subsection, six lookups and the row-0 claim.
 
 The checkpoint counts are part of the witness, so the record-stream layout
-is private. The gadget adds three row domains:
+is private. The gadget adds five row domains:
 
-* RBLK: one row per block of the record stream, at most
-  `ceil(E / 9) + m + 1` rows, with a committed active flag that is 1 on a
-  prefix of the rows;
-* CBLK: one row per 168-byte block of the content array, `floor(C / 168)`
-  rows at public offsets;
-* KECCAK: one row per permutation: the two first blocks G and Q, one row
-  per RBLK and CBLK row, and one terminal row per chain, whose output no
-  constraint reads.
+* RBLK: one row per permutation of the record chain. Row 0 absorbs the tag
+  block into the zero state, rows 1 .. n absorb the 168-byte blocks of the
+  record stream, row n + 1 is the terminal row whose output no constraint
+  reads, and the remaining rows, up to a power of two, continue the chain
+  with zero blocks;
+* CBLK: the same for the content chain, whose blocks 1 .. b are the
+  `floor(C / 168)` blocks of the content array;
+* CKPT: one row per checkpoint k, holding the private count `n_k`, the rows
+  `a_k` and `b_k` of the two chains that checkpoint k reaches, the running
+  maximum `end_k` of `B + L` over the first `n_k` events (at least L0),
+  `q_k` in 0 .. 167 with `168 b_k = end_k + q_k`, and the public values
+  `h_k` and `g_k` as fields;
+* RFIN and CFIN: one committed column each, holding the output state of the
+  last row of RBLK and of CBLK.
 
-A KECCAK row commits the 1,600-bit input state and the 1,344-bit absorbed
-block; its output state is virtual. Consecutive rows of one chain satisfy
-`in(r + 1) = out(r) XOR (block(r + 1) || 0x00^32)`, a linear relation on
-committed columns, so a claim on an output state is a claim on the next
-input. The twelve rounds are proven by a layered GKR. A claim
+An RBLK or CBLK row commits the 1,600-bit input state `in` and the
+1,344-bit absorbed block `block`; its output state is virtual. Consecutive
+rows of one chain satisfy `in(r + 1) = out(r) XOR (block(r + 1) || 0x00^32)`,
+a linear relation on committed columns, so a claim on an output state is a
+claim on the next row's input and block, and a claim on the last row's
+output is a claim on the fin column. The chain value after block a is the
+first 256 bits of the output of row a. The twelve rounds are proven by a
+layered GKR. A claim
 `sum_c kappa_c out_k[c](z, p) = V` on round k's output, with one coefficient
 per lane bit c, is reduced to a claim on round k's input by one masked
 sumcheck over the stacked index (c, b), the bit axis skipped univariately as
@@ -852,25 +860,27 @@ coefficients follow from that wiring. Every round state stays virtual, and
 every revealed value is masked by a cell of T as in {{gkr}}, so a permutation
 costs its committed input and block plus twelve sumchecks over the rows.
 
-An active RBLK row carries the index c of its first record and a count m in
+An RBLK row carries the index c of its first record and a count m in
 0 .. 9. Its block holds nine 18-byte slots and six zero bytes: slot `j < m`
-is record `c + j`, looked up with its index in a table of the EVENT rows,
-and slot `j >= m` is zero. The next active row has first record `c + m`,
-and `m < 9` only when `c + m` is a checkpoint count, looked up in the
-private list of checkpoint counts; the last active row ends at E.
+is record `c + j`, looked up with its slot position in a table of the EVENT
+rows (lookup REC), and slot `j >= m` is zero. The next row has first record
+`c + m`, and `m < 9` only when `c + m` is a checkpoint count, looked up in
+CKPT (FLUSH); the last record row ends at E. The bytes of a CBLK block are
+looked up in CONTENT by block index, offset and value (CBYTE), through a
+block column and an offset column that the gadget adds to CONTENT.
 
-The chain values reach the statement as follows:
+The checkpoint values are bound by lookups between CKPT and the chain rows:
+`(a_k, n_k, h_k)` against the RBLK rows, whose chain value after row `a_k`
+must equal `h_k` (HCHK); `(b_k, g_k)` against the CBLK rows (GCHK); and
+`end_k` against the running maximum carried by the EVENT rows (ENDCK).
 
-* the first 32 bytes of the output state of the RBLK row reached at
-  checkpoint k, read as the next row's input XOR its block, are looked up
-  with k in the public list of h values;
-* the EVENT domain carries a running maximum of `B + L` (at least L0), from
-  which each checkpoint k yields `b = ceil(end_n / 168)`;
-* the first 32 bytes of the output state of CBLK row b, read the same way,
-  are looked up with k in the public list of g values;
-* the first blocks G and Q are rows whose input state is zero, with the
-  block formed from the private blind and L0 and the public session
-  identifier; the public bytes of each are checked against the statement.
+The row-0 equations pin what the chains start from: row 0 of each chain has
+the zero input state, so its `in` is its `block` padded with zeros; the
+public bytes of the two tag blocks are the session identifier, taken from
+the fields of CKPT, and L0 from EVENT row 0; and the two tag blocks share
+the private blind. Each is one GF(2) equation over bits of row 0 of the named
+columns and a constant, and the prover proves all of them as one random
+linear combination ({{wire}}).
 
 # Proof Format {#wire}
 
@@ -892,12 +902,18 @@ layout      = "ECHO-wave61-native-step1" || u64le(l)
 statement   = layout || description_digest || instance
 description_digest = SHA-256(description)
 
-description = "ECHO-wave62-packed-relation-3" || u64le(n_domains)
+description = "ECHO-wave62-packed-relation-4" || u64le(n_domains)
               || domain_description* || u64le(n_lookups)
-              || lookup_description*
+              || lookup_description* || row0
 domain_description = u64le(len(name)) || name || u64le(n_columns)
               || column_kind* || u64le(n_fields) || field_kind*
-              || u64le(n_relations) || relation*
+              || u64le(n_relations) || relation* || chain
+chain       = u8(0)                            ; no chain
+            | u8(1) || u64le(in) || u64le(block) || u64le(fin_domain)
+              ; first `in` and `block` column, fin column's domain
+row0        = u64le(n_terms) || (u64le(domain) || u64le(column)
+              || u64le(equation))* || u64le(n_constants)
+              || u64le(equation)*  ; equations with constant 1
 column_kind = u8(0)                            ; committed
             | u8(1)                            ; row range
             | u8(2) || u8(bit) || u64le(field) ; bit of a field
@@ -941,9 +957,13 @@ is `offset 0, upto 0, start 1` with the 4095 nonzero rows. A verifier
 derives every public column from these descriptions and MUST reject an
 export whose column words differ from its descriptor. The description is a
 protocol constant for a fixed profile; its digest is precomputed. The
-relation's remaining public inputs ({{relation}}) that the packed relation
-does not yet carry (the session identifier and the checkpoint values) will
-be added when the binding gadget is arithmetized.
+session identifier and the checkpoint values ({{relation}}) reach the
+statement as fields of the CKPT domain and as constants of the row-0
+equations ({{gadget}}). A row-0 equation `e` is the XOR of the listed row-0
+bits `(domain, column)` and of its constant, which is 1 when `e` is listed
+among the constants; a chain's `in` and `block` runs are the 1,600 and 1,344
+committed columns from the given first columns, and the fin domain has one
+committed column of at least 2,048 rows and no relations.
 
 Domains appear in the byte order of their names, and a domain's fields
 likewise; columns, relations, lookups and public runs keep the export's
@@ -962,6 +982,8 @@ variable count and `N` a lookup's depth.
 | statement | none (observed) | none |
 | commit | root of T | none |
 | per constrained domain | 64 univariate values; G; log_n rounds of 5 (c0, c2..c5); A*, B*, C* | max(log_n - 3, 0) coordinates; z; rho; log_n round challenges; lambda |
+| per chain domain | 1 value (top claim); per round 12 .. 1: 128 values, G, 11 + lb rounds of 5 (c0, c2..c5), L*, A*, B* | z; lb coordinates; lambda; per round: z, rho, 11 + lb round challenges, nu |
+| row 0 | none | lambda, if the description has row-0 terms |
 | per lookup | 2 roots; per layer j < N: G, v_j rounds of 5, e0, e1; h1 | gamma, alpha; r0; per layer: rho, v_j round challenges, r; c_w |
 | batch | G; l + 7 rounds of 2 (c0, c2); beta | mu; rho; l + 7 round challenges |
 | ring switch | 128 values | 7 |
@@ -986,9 +1008,12 @@ The verifier:
    not recognise;
 3. replays the transcript of {{packed}}: for each constrained domain the
    univariate extrapolation, the sumcheck rounds and the wiring claim; for
-   each lookup the public factor, the root conditions, every layer's rounds
-   and the leaf claim; then the batching rounds and the division by `W(P)`,
-   rejecting `W(P) = 0`;
+   each chain domain the top claim on the shifted `in` and `block` columns
+   and the fin column, then per round the 128 sent values, the sumcheck and
+   the three revealed operands, down to a claim on the committed `in`
+   columns; the row-0 claim; for each lookup the public factor, the root
+   conditions, every layer's rounds and the leaf claim; then the batching
+   rounds and the division by `W(P)`, rejecting `W(P) = 0`;
 4. checks the ring switch and the BaseFold opening; and
 5. accepts only if every check passes and the transcript is fully consumed.
 
@@ -1011,15 +1036,23 @@ publication as an RFC.
 The Rust implementation covers the oracle commitment and ring switch, claim
 batching, the masked product GKR, the masked zerocheck, the composite
 protocol, and the packed relation protocol of {{packed}} over the exported
-relation (all five row domains and six lookups, without the checkpoint
-gadget). Its 47 tests include tamper, truncation and statement-binding
-controls. The clean-room verifier accepts the prover's proofs for three
+relation: its twelve domains and twelve lookups, the two Keccak chains of
+the checkpoint binding gadget ({{gadget}}) as layered GKRs, and the row-0
+claim. Its 53 tests include tamper, truncation and statement-binding
+controls, and its end-to-end binary rejects thirteen altered witnesses and
+transcripts, eight of them against the chains, while accepting a re-masked
+proof with different revealed values. The clean-room verifier was written
+against the relation without the gadget (description tag
+`ECHO-wave62-packed-relation-3`): it accepts that prover's proofs for three
 fixtures and rejects a flipped byte early in the proof, a flipped byte in
-the opening, and an altered public input.
+the opening, and an altered public input. It does not yet verify the chain
+protocol or the row-0 claim.
 
 Measured on an Apple M4 (10 cores) at rate 1/2, as wall-clock times with
 all cores, the minimum of three runs with the load average below 5 for the
-largest fixture (single-threaded, the largest proof took 22 s):
+largest fixture (single-threaded, the largest proof took 22 s). The table
+was measured on the relation without the gadget; measurements with the
+gadget follow once taken on a quiet machine:
 
 | Events | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
 |---|---|---|---|---|---|
@@ -1227,9 +1260,9 @@ The file also lists the valid proof with single bytes flipped, all rejected.
 | final bytes: flags, address steps, content lookup against F | per-row, transition, lookup | FBYTE |
 | final byte runs match live rows | lookup and count | FBYTE and FINAL |
 | final selection resolves to the public selection | lookup | FINAL |
-| record-stream cursor, padding at checkpoint counts, record-byte lookup | transition and lookup (provisional) | RBLK to EVENT |
-| chain steps: one Keccak-p\[1600, 12\] permutation per block, first blocks, checkpoint paddings | layered GKR and linear chain relation (provisional) | KECCAK, RBLK, CBLK |
-| checkpoint states equal the public (h, g) list | lookup (provisional) | RBLK, CBLK, EVENT |
+| record slots: slot j < m is record c + j and zero above m; m < 9 only at a checkpoint count; the last record row ends at E | lookup and transition | RBLK to EVENT and CKPT |
+| chain steps: one Keccak-p\[1600, 12\] permutation per block; zero initial state, tag bytes and shared blind on row 0; last output in the fin column | layered GKR, linear chain relation and row-0 claim | RBLK, CBLK, RFIN, CFIN |
+| checkpoint states equal the public (h, g) list; content end `168 b_k = end_k + q_k`; content block bytes | lookup | CKPT to RBLK, CBLK and EVENT; CBLK to CONTENT |
 {: title="Constraint inventory"}
 
 # Acknowledgments

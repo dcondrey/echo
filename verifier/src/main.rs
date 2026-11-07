@@ -14,16 +14,23 @@ use sha2::{Digest, Sha256};
 
 /// Description digests (tag `ECHO-wave62-packed-relation-5`) of the published fixtures: the
 /// worst-case single event (w1), the mixed fixture and the 100,000-event typing fixture.
-const RECOGNISED: [&str; 3] = [
-    "47969411166484697426d55a23e1459fd444260c1672050205e732d59b820df7",
-    "a203ee360bdd93b835e00e8373269fb0cede115df5b5ed49853e08dbdb4940f6",
-    "6e10c09a97b73f23e147f95c146dce565b14dfabacd1cde6a6e29dc0835f04da",
+const RECOGNISED: [&str; 5] = [
+    // w1 (E = 1, k = 9)
+    "1fe242df1ec4f99438ecee20b6d5db6fb500fad53b514d48287d5fdca53a3151",
+    // mixed (E = 1,000, k = 9)
+    "7f829917dd08c227acf5970292bcbc28026e2fb7d8362325ca20088399ce416c",
+    // mixed (E = 1,000, k = 5)
+    "ce48bd984343a237b4a84bd767298ef770be388ef1254e0fed9794b37e65c1cb",
+    // typing-100k (E = 100,000, k = 9)
+    "bad87a4a5913a96f26aefd5396bd6cad689377dd512c36e76a661af0982c6741",
+    // typing-100k (E = 100,000, k = 5)
+    "e58c68cf08bf9e9c8cab27114e11b569ad6baa3f6061e47b97d27693d00e4c82",
 ];
 
 fn run() -> Result<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        bail!("usage: echo-wave62-verify EXPORT.json PROOF.bin [--flip BYTE]");
+        bail!("usage: echo-wave62-verifier EXPORT.json PROOF.bin [--flip BYTE] [--any-description]");
     }
     let rel = export::load(Path::new(&args[1])).context("export")?;
     let mut proof = std::fs::read(&args[2]).context("proof")?;

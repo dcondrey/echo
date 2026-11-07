@@ -209,7 +209,7 @@ pub fn toy_statement() -> Statement {
 }
 
 pub fn toy_layout() -> Result<Layout> {
-    Layout::with_extra_cells(LOG_PAD + 1, 1, toy_statement().extra_cells())
+    Layout::with_extra_cells(LOG_SLICE + 1, 1, toy_statement().extra_cells())
 }
 
 /// What a toy witness breaks, if anything.

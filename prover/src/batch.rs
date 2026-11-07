@@ -3,16 +3,17 @@
 //! A claim is a sum of rank-one terms, each `a(x_bits) * eq(elem_point, x_elem - offset)` on one
 //! aligned block of elements and zero elsewhere, with a public value. Column evaluations, field
 //! elements stored in cells (masks, `delta`) and plain bit evaluations all have this shape.
-//! [`check_terms`] keeps every block below the batching mask, so no batched transparent reads
-//! the batching mask or the pad. With `mu^i` weights the batch is
+//! [`check_terms`] keeps every block below the top slice, so no batched transparent reads the
+//! batching mask or the pad on the cube; off the cube the summand meets the slice only through one
+//! functional (see the crate documentation). With `mu^i` weights the batch is
 //! `S = sum_x T_bits(x) * W(x)` over the `ell + 7` bit variables.
 //!
 //! The sumcheck binds the 7 bit coordinates first, low to high, from one 128-entry row fold per
 //! term. `T` is then folded once to `T'(r) = T_bits(r_bits, r)` and the element rounds run on `T'`
 //! and the element part of `W`; no table over the whole bit cube is built. Its staircase mask
-//! ([`crate::sumcheck`]) sits in the first cells of the mask block. The verifier derives
+//! ([`crate::sumcheck`]) sits in the first cells of the batch block. The verifier derives
 //! `T_bits(P) = (final - rho * beta) / W(P)` and checks it with one ring-switch; `beta = g(P)` is a
-//! second, L-linear relation on the mask block. Both go to the one ZK BaseFold opening.
+//! second, L-linear relation on the batch block. Both go to the one ZK BaseFold opening.
 
 use std::ops::Range;
 
@@ -204,11 +205,10 @@ pub fn check_terms(layout: &Layout, claims: &[Claim]) -> Result<()> {
     Ok(())
 }
 
-/// The batching mask over `n_bit_vars` variables, in the first cells of the mask block.
+/// The batching mask over `n_bit_vars` variables, in the first cells of the batch block.
 pub fn batch_mask(layout: &Layout, oracle: &FieldBuffer<P>) -> Mask {
-    let n = Mask::n_cells(layout.n_bit_vars(), MASK_DEGREE);
-    let cells: Vec<B128> = (0..n)
-        .map(|j| oracle.get(layout.mask_offset() + j))
+    let cells: Vec<B128> = (0..layout.n_batch())
+        .map(|j| oracle.get(layout.batch_offset() + j))
         .collect();
     Mask::from_cells(&cells, layout.n_bit_vars(), MASK_DEGREE)
 }
@@ -605,7 +605,7 @@ fn weighted_terms(claims: &[Claim], mu: B128) -> (Vec<(&Term, B128)>, B128) {
 pub(crate) fn mask_transparent(layout: &Layout, point: &[B128]) -> FieldBuffer<P> {
     let mut values = vec![B128::ZERO; 1 << layout.log_elems];
     for (j, w) in Mask::weights(point, MASK_DEGREE).into_iter().enumerate() {
-        values[layout.mask_offset() + j] = w;
+        values[layout.batch_offset() + j] = w;
     }
     FieldBuffer::from_values_in(&GlobalAllocator, &values)
 }
@@ -614,7 +614,7 @@ pub(crate) fn mask_transparent(layout: &Layout, point: &[B128]) -> FieldBuffer<P
 pub(crate) fn mask_transparent_committed(layout: &Layout, point: &[B128]) -> FieldBuffer<P> {
     let mut values = vec![B128::ZERO; 1 << layout.log_elems];
     for (j, w) in Mask::weights(point, MASK_DEGREE).into_iter().enumerate() {
-        values[commit_index(layout.log_elems, layout.mask_offset() + j)] = w;
+        values[commit_index(layout.log_elems, layout.batch_offset() + j)] = w;
     }
     FieldBuffer::from_values_in(&GlobalAllocator, &values)
 }
@@ -801,10 +801,7 @@ pub fn verify_claims_timed<C: IOPVerifierChannel<B128, Elem = B128>>(
         )
         .map_err(|e| anyhow!("ring-switch relation: {e}"))?;
 
-    let (log_block, block) = (
-        layout.log_mask_block(),
-        layout.mask_offset() >> layout.log_mask_block(),
-    );
+    let (log_block, block) = (LOG_PAD, layout.batch_offset() >> LOG_PAD);
     let weights = Mask::weights(&point, MASK_DEGREE);
     channel
         .verify_oracle_relation(

@@ -6,7 +6,7 @@ use crate::export::{Descriptor, Field, Form, Lookup, Relation};
 use crate::layout::Layout;
 
 const LAYOUT_TAG: &[u8] = b"ECHO-wave61-native-step1";
-const DESCRIPTION_TAG: &[u8] = b"ECHO-wave62-packed-relation-5";
+const DESCRIPTION_TAG: &[u8] = b"ECHO-wave62-packed-relation-6";
 const UTF8_DFA: &str = "UTF8-DFA-RFC3629";
 
 fn u64le(b: &mut Vec<u8>, x: u64) {
@@ -167,6 +167,7 @@ pub fn layout_bytes(layout: &Layout) -> Vec<u8> {
     u64le(&mut b, layout.log_elems as u64);
     u64le(&mut b, layout.log_inv_rate as u64);
     u64le(&mut b, crate::LOG_PAD as u64);
+    u64le(&mut b, crate::LOG_SLICE as u64);
     u64le(&mut b, layout.extra_cells as u64);
     b
 }

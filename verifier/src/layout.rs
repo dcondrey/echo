@@ -11,13 +11,13 @@ use binius_iop::{
 };
 
 use crate::export::{Domain, Relation};
-use crate::{mask_cells, B128, DEGREE_2, DEGREE_5, LOG_PACKING, LOG_PAD, SECURITY_BITS};
+use crate::{mask_cells, B128, DEGREE_2, DEGREE_5, LOG_PACKING, LOG_PAD, LOG_SLICE, SECURITY_BITS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
     pub log_elems: usize,
     pub log_inv_rate: usize,
-    /// Mask cells of the sub-protocols after the batching mask.
+    /// Mask cells of the sub-protocols, in the mask block below the top slice.
     pub extra_cells: usize,
 }
 
@@ -27,27 +27,40 @@ impl Layout {
         self.log_elems + LOG_PACKING
     }
 
-    /// The batching mask's cells, then the extra cells.
-    pub const fn n_mask(&self) -> usize {
-        mask_cells(self.n_bit_vars(), DEGREE_2) + self.extra_cells
+    /// The batching mask's cells, at the start of the batch block.
+    pub const fn n_batch(&self) -> usize {
+        mask_cells(self.n_bit_vars(), DEGREE_2)
     }
 
     pub const fn pad_offset(&self) -> usize {
         (1 << self.log_elems) - (1 << LOG_PAD)
     }
 
-    /// The mask block is the aligned power-of-two block that holds the mask cells.
-    pub const fn log_mask_block(&self) -> usize {
-        (usize::BITS - (self.n_mask() - 1).leading_zeros()) as usize
+    /// The batch block: the aligned `2^LOG_PAD` block right below the pad.
+    pub const fn batch_offset(&self) -> usize {
+        (1 << self.log_elems) - (1 << LOG_SLICE)
     }
 
-    /// The highest aligned mask block below the pad.
+    /// The mask block is the aligned power-of-two block that holds the extra cells.
+    pub const fn log_mask_block(&self) -> usize {
+        if self.extra_cells <= 1 {
+            0
+        } else {
+            (usize::BITS - (self.extra_cells - 1).leading_zeros()) as usize
+        }
+    }
+
+    /// The highest aligned mask block below the batch slice (the slice itself without extra cells).
     pub const fn mask_offset(&self) -> usize {
-        ((self.pad_offset() >> self.log_mask_block()) - 1) << self.log_mask_block()
+        if self.extra_cells == 0 {
+            self.batch_offset()
+        } else {
+            ((self.batch_offset() >> self.log_mask_block()) - 1) << self.log_mask_block()
+        }
     }
 
     pub const fn extra_offset(&self) -> usize {
-        self.mask_offset() + mask_cells(self.n_bit_vars(), DEGREE_2)
+        self.mask_offset()
     }
 
     pub fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
@@ -67,13 +80,13 @@ impl Layout {
     /// Whether the layout is valid: the pad covers every opened position plus the 128 ring-switch
     /// values, and the mask block takes at most a quarter of T.
     fn valid(&self) -> bool {
-        if self.log_elems <= LOG_PAD || self.log_elems > 26 {
+        if self.log_elems <= LOG_SLICE || self.log_elems > 26 {
             return false;
         }
         let compiler = self.compiler();
         let opened = calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate)
             << compiler.fri_params().fold_arities()[0];
-        opened + 128 <= 1 << LOG_PAD && self.n_mask() <= 1 << (self.log_elems - 2)
+        opened + 128 <= 1 << LOG_PAD && self.extra_cells <= 1 << (self.log_elems - 2)
     }
 }
 
@@ -131,7 +144,7 @@ pub fn place(rel: &Relation, extra_cells: usize) -> Result<Placement> {
             })
             .collect();
     }
-    let mut log_elems = LOG_PAD + 1;
+    let mut log_elems = LOG_SLICE + 1;
     let layout = loop {
         let layout = Layout {
             log_elems,
@@ -156,19 +169,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_mask_block_sits_right_below_the_pad() {
+    fn the_mask_block_sits_right_below_the_batch_slice() {
         let layout = Layout {
             log_elems: 16,
             log_inv_rate: 1,
             extra_cells: 500,
         };
-        let n = layout.n_mask();
+        let n = layout.extra_cells;
         assert!(1 << layout.log_mask_block() >= n && 1 << (layout.log_mask_block() - 1) < n);
         assert_eq!(
             layout.mask_offset() + (1 << layout.log_mask_block()),
-            layout.pad_offset()
+            layout.batch_offset()
         );
+        assert_eq!(layout.batch_offset(), (1 << 16) - (1 << 13));
         assert_eq!(layout.pad_offset(), (1 << 16) - (1 << 12));
+        assert_eq!(layout.n_batch(), 1 + 3 * (16 + 7));
     }
 
     #[test]

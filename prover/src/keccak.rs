@@ -949,7 +949,7 @@ pub fn verify<C: IPVerifierChannel<B128, Elem = B128>>(
 pub fn layout(lb: usize, log_inv_rate: usize) -> Result<(crate::Layout, Columns, usize)> {
     let cols = Columns::new(lb, 0);
     let extra = ROUNDS * LayerCells::count(lb) + 1;
-    let mut log_elems = crate::LOG_PAD + 1;
+    let mut log_elems = crate::LOG_SLICE + 1;
     loop {
         ensure!(log_elems <= 26, "chain does not fit");
         if let Ok(layout) = crate::Layout::with_extra_cells(log_elems, log_inv_rate, extra)

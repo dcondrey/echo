@@ -8,7 +8,7 @@ const S_HAT_OFFSET: usize = CLAIM_OFFSET + 16;
 const S_HAT_LEN: usize = 128 * 16;
 
 fn layout() -> Layout {
-    Layout::new(LOG_PAD + 1, 1).unwrap()
+    Layout::new(LOG_SLICE + 1, 1).unwrap()
 }
 
 fn witness(n: usize, seed: u64) -> Vec<B128> {
@@ -111,7 +111,7 @@ fn truncated_or_extended_proofs_are_rejected() {
 #[test]
 fn a_different_statement_is_rejected() {
     let (_, proof) = proof_for(&layout(), 1);
-    assert!(verify(&Layout::new(LOG_PAD + 1, 2).unwrap(), proof).is_err());
+    assert!(verify(&Layout::new(LOG_SLICE + 1, 2).unwrap(), proof).is_err());
 }
 
 #[test]
@@ -129,9 +129,10 @@ fn a_committed_witness_cannot_be_swapped_after_the_fact() {
 
 #[test]
 fn layout_bounds_and_pad_check() {
-    assert!(Layout::new(LOG_PAD, 1).is_err());
+    assert!(Layout::new(LOG_SLICE, 1).is_err());
     let layout = layout();
-    assert_eq!(layout.pad_offset(), 1 << LOG_PAD);
+    assert_eq!(layout.pad_offset(), (1 << (LOG_SLICE + 1)) - (1 << LOG_PAD));
+    assert_eq!(layout.batch_offset(), 1 << LOG_SLICE);
     let mut rng = StdRng::seed_from_u64(0);
     assert!(build_oracle(
         &layout,
@@ -141,11 +142,11 @@ fn layout_bounds_and_pad_check() {
     .is_err());
 
     let mut t = FieldBuffer::<P>::zeros(layout.log_elems);
-    assert!(layout.vanishes_on_pad(&t));
-    t.set(layout.pad_offset() - 1, B128::ONE);
-    assert!(layout.vanishes_on_pad(&t));
-    t.set(layout.pad_offset(), B128::ONE);
-    assert!(!layout.vanishes_on_pad(&t));
+    assert!(layout.vanishes_on_slice(&t));
+    t.set(layout.batch_offset() - 1, B128::ONE);
+    assert!(layout.vanishes_on_slice(&t));
+    t.set(layout.batch_offset(), B128::ONE);
+    assert!(!layout.vanishes_on_slice(&t));
 }
 
 #[test]

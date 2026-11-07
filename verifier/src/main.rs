@@ -1,10 +1,13 @@
 //! Usage: echo-wave62-verifier EXPORT.json PROOF.bin [--flip BYTE] [--any-description]
+//!        echo-wave62-verifier EXPORT.json --digest-only
 //!
 //! Verifies the proof against the export's public part and prints one JSON line. With `--flip`,
 //! one proof byte is XORed with 1 first, so the expected outcome is rejection. The relation's
 //! description digest must be one of the recognised digests below (draft, "Proof Format": a
 //! verifier never takes the description from the prover) unless `--any-description` is given.
-//! Exit status 0 is acceptance, 1 rejection, 2 a usage or input error.
+//! Exit status 0 is acceptance, 1 rejection, 2 a usage or input error. `--digest-only` loads the
+//! export, prints its description digest and whether it is recognised, and exits 0: the way the
+//! recognised list below is produced.
 
 use std::{path::Path, time::Instant};
 
@@ -12,27 +15,41 @@ use anyhow::{bail, Context, Result};
 use echo_wave62_verifier::{export, statement, verify};
 use sha2::{Digest, Sha256};
 
-/// Description digests (tag `ECHO-wave62-packed-relation-5`) of the published fixtures: the
+/// Description digests (tag `ECHO-wave62-packed-relation-6`) of the published fixtures: the
 /// worst-case single event (w1), the mixed fixture and the 100,000-event typing fixture.
 const RECOGNISED: [&str; 5] = [
     // w1 (E = 1, k = 9)
-    "1fe242df1ec4f99438ecee20b6d5db6fb500fad53b514d48287d5fdca53a3151",
+    "7a9eed96ad12d7ded7f8274e7e1f0211e7c11d4d8a6b9c393b55db3347d30d55",
     // mixed (E = 1,000, k = 9)
-    "7f829917dd08c227acf5970292bcbc28026e2fb7d8362325ca20088399ce416c",
+    "533cf597ff67f580946e5a90418c8adbf2cc8db3e1c1dcc7e07f976138edca9b",
     // mixed (E = 1,000, k = 5)
-    "ce48bd984343a237b4a84bd767298ef770be388ef1254e0fed9794b37e65c1cb",
+    "a34c2524cd61ef430bf26c2f4b4ffebf1d9491affd1e28adaab0c1ec53fed11e",
     // typing-100k (E = 100,000, k = 9)
-    "bad87a4a5913a96f26aefd5396bd6cad689377dd512c36e76a661af0982c6741",
+    "d7f5400232c3efe308c7626fbfdc6bc98b2fe055674887951b173b7bd1962963",
     // typing-100k (E = 100,000, k = 5)
-    "e58c68cf08bf9e9c8cab27114e11b569ad6baa3f6061e47b97d27693d00e4c82",
+    "d9521193cdf842057406a91a6918a9e868aa86e492cde166a9686089283222f2",
 ];
 
 fn run() -> Result<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        bail!("usage: echo-wave62-verifier EXPORT.json PROOF.bin [--flip BYTE] [--any-description]");
+        bail!("usage: echo-wave62-verifier EXPORT.json PROOF.bin [--flip BYTE] [--any-description] | EXPORT.json --digest-only");
     }
     let rel = export::load(Path::new(&args[1])).context("export")?;
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let digest = hex(&Sha256::digest(statement::description_bytes(&rel)));
+    let recognised = RECOGNISED.contains(&digest.as_str());
+    if args[2] == "--digest-only" {
+        println!(
+            "{}",
+            serde_json::json!({
+                "export": args[1],
+                "description_digest": digest,
+                "description_recognised": recognised,
+            })
+        );
+        return Ok(0);
+    }
     let mut proof = std::fs::read(&args[2]).context("proof")?;
     let flipped = match args.iter().position(|a| a == "--flip") {
         Some(i) => {
@@ -48,9 +65,6 @@ fn run() -> Result<i32> {
         }
         None => None,
     };
-    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-    let digest = hex(&Sha256::digest(statement::description_bytes(&rel)));
-    let recognised = RECOGNISED.contains(&digest.as_str());
     let t0 = Instant::now();
     let outcome = if recognised || args.iter().any(|a| a == "--any-description") {
         verify::verify(&rel, proof.clone())

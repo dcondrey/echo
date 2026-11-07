@@ -8,7 +8,7 @@
 //! Layout of `T`, in packed-element indices:
 //!
 //! ```text
-//! [ witness: 0 .. len | zero slack | batching mask | pad: 2^log_elems - 2^LOG_PAD .. 2^log_elems ]
+//! [ witness: 0 .. len | zero slack | extra cells | batch block: 2^LOG_PAD | pad: 2^LOG_PAD ]
 //! ```
 //!
 //! The pad is the top aligned block of `2^LOG_PAD` elements. It varies the low `LOG_PAD`
@@ -16,9 +16,13 @@
 //! `point[7 .. 7 + LOG_PAD]`, and fixes the remaining element-index coordinates to 1. Its
 //! contribution to `s_hat_v[b]` is `prod(point[7 + LOG_PAD ..]) * sum_y eq(point[7 .. 7 +
 //! LOG_PAD], y) * bit_b(pad_y)`, uniform exactly when those `eq` values span GF(2^128) over GF(2)
-//! (the Wave61b pad-span condition). No constraint, fingerprint or batched relation other than the
-//! final ring-switch may read the pad block; [`Layout::vanishes_on_pad`] checks that for a
-//! transparent.
+//! (the Wave61b pad-span condition). The batching mask fills the start of the aligned block right
+//! below the pad; block and pad form the top aligned slice of `2^LOG_SLICE` elements, and no
+//! claim reads the slice ([`batch::check_terms`], [`Layout::vanishes_on_slice`]). The batch
+//! sumcheck's summand `T_bits * W` therefore meets the slice only in the rounds that bind the
+//! slice's `log_elems - LOG_SLICE` top coordinates, as `X (1 + X) * W(r, 0, 1, ..., 1) * tau`
+//! with `tau` the slice's bit multilinear at the bound low coordinates, a value that `s_hat`
+//! reveals in any case; the mask cells of every other sub-protocol are claimed and sit below.
 
 use anyhow::{anyhow, ensure, Result};
 use binius_compute::GlobalAllocator;
@@ -79,6 +83,8 @@ pub type Challenger = HasherChallenger<StdDigest>;
 
 /// Base-2 log of the pad column's length in packed elements (Wave61b: failure at most ~2^-95).
 pub const LOG_PAD: usize = 12;
+/// Base-2 log of the top slice no claim reads: the batching mask's block and the pad above it.
+pub const LOG_SLICE: usize = LOG_PAD + 1;
 /// FRI soundness target, upstream's `SECURITY_BITS`.
 pub const SECURITY_BITS: usize = 96;
 /// Base-2 log of the bits per packed element.
@@ -98,8 +104,8 @@ pub struct Layout {
 impl Layout {
     pub fn new(log_elems: usize, log_inv_rate: usize) -> Result<Self> {
         ensure!(
-            log_elems > LOG_PAD,
-            "log_elems {log_elems} must exceed LOG_PAD {LOG_PAD}"
+            log_elems > LOG_SLICE,
+            "log_elems {log_elems} must exceed LOG_SLICE {LOG_SLICE}"
         );
         ensure!(log_elems <= 26, "log_elems {log_elems} too large");
         ensure!(
@@ -130,7 +136,7 @@ impl Layout {
             ..Self::new(log_elems, log_inv_rate)?
         };
         ensure!(
-            layout.n_mask() <= 1 << (log_elems - 2),
+            extra_cells <= 1 << (log_elems - 2),
             "{extra_cells} mask cells do not fit"
         );
         Ok(layout)
@@ -149,26 +155,41 @@ impl Layout {
         (1 << self.log_elems) - (1 << LOG_PAD)
     }
 
+    /// First packed-element index of the batch block, the aligned `2^LOG_PAD` block right below
+    /// the pad; with the pad it is the top aligned slice of `2^LOG_SLICE` elements no claim reads.
+    pub const fn batch_offset(&self) -> usize {
+        (1 << self.log_elems) - (1 << LOG_SLICE)
+    }
+
     /// Coefficients of the batching sumcheck's staircase Libra mask over the `n_bit_vars`
     /// variables, degree [`batch::MASK_DEGREE`] per variable: `c`, then `g_(i,d)` for each `i, d`.
-    pub const fn n_mask(&self) -> usize {
-        sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE) + self.extra_cells
+    /// They fill the batch block from [`Self::batch_offset`]; the rest of the block is zero.
+    pub const fn n_batch(&self) -> usize {
+        sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE)
     }
 
-    /// First cell of the extra mask cells, right after the batching mask.
+    /// First cell of the extra mask cells (the sub-protocols' masks), the start of the mask block.
     pub const fn extra_offset(&self) -> usize {
-        self.mask_offset() + sumcheck::Mask::n_cells(self.n_bit_vars(), batch::MASK_DEGREE)
+        self.mask_offset()
     }
 
-    /// Base-2 log of the mask block.
+    /// Base-2 log of the mask block holding the extra cells (0 without any).
     pub const fn log_mask_block(&self) -> usize {
-        (usize::BITS - (self.n_mask() - 1).leading_zeros()) as usize
+        if self.extra_cells <= 1 {
+            0
+        } else {
+            (usize::BITS - (self.extra_cells - 1).leading_zeros()) as usize
+        }
     }
 
-    /// First packed-element index of the mask block: the highest aligned block below the pad (right
-    /// below it while the block is at most the pad's size; zero slack fills any gap).
+    /// First packed-element index of the mask block: the highest aligned block below the batch
+    /// slice (zero slack fills any gap), or the slice itself when there are no extra cells.
     pub const fn mask_offset(&self) -> usize {
-        ((self.pad_offset() >> self.log_mask_block()) - 1) << self.log_mask_block()
+        if self.extra_cells == 0 {
+            self.batch_offset()
+        } else {
+            ((self.batch_offset() >> self.log_mask_block()) - 1) << self.log_mask_block()
+        }
     }
 
     /// The most witness elements `T` can hold below the mask block.
@@ -181,10 +202,12 @@ impl Layout {
         self.log_elems + LOG_PACKING
     }
 
-    /// Whether a transparent over `T`'s packed elements is zero on the whole pad block.
-    pub fn vanishes_on_pad(&self, transparent: &FieldBuffer<P>) -> bool {
+    /// Whether a transparent over `T`'s packed elements is zero on the whole top slice (the batch
+    /// block and the pad).
+    pub fn vanishes_on_slice(&self, transparent: &FieldBuffer<P>) -> bool {
         transparent.log_len() == self.log_elems
-            && (self.pad_offset()..1 << self.log_elems).all(|i| transparent.get(i) == B128::ZERO)
+            && (self.batch_offset()..1 << self.log_elems)
+                .all(|i| transparent.get(i) == B128::ZERO)
     }
 
     pub(crate) fn statement_bytes(&self) -> Vec<u8> {
@@ -192,6 +215,7 @@ impl Layout {
         bytes.extend_from_slice(&(self.log_elems as u64).to_le_bytes());
         bytes.extend_from_slice(&(self.log_inv_rate as u64).to_le_bytes());
         bytes.extend_from_slice(&(LOG_PAD as u64).to_le_bytes());
+        bytes.extend_from_slice(&(LOG_SLICE as u64).to_le_bytes());
         bytes.extend_from_slice(&(self.extra_cells as u64).to_le_bytes());
         bytes
     }
@@ -281,8 +305,9 @@ pub(crate) fn committed_point(point: &[B128]) -> Vec<B128> {
     [bits.to_vec(), committed_coords(elems)].concat()
 }
 
-/// Builds `T`: the witness elements, zero slack, the batching mask's coefficients (uniform, zero
-/// past [`Layout::n_mask`]), then `2^LOG_PAD` uniform pad elements, all random values from `rng`.
+/// Builds `T`: the witness elements, zero slack, the extra cells (uniform), the batch block (the
+/// batching mask's coefficients uniform, zero past [`Layout::n_batch`]), then `2^LOG_PAD` uniform
+/// pad elements, all random values from `rng`.
 pub fn build_oracle(
     layout: &Layout,
     witness: &[B128],
@@ -296,8 +321,12 @@ pub fn build_oracle(
     );
     let mut values = vec![B128::ZERO; 1 << layout.log_elems];
     values[..witness.len()].copy_from_slice(witness);
-    let mask = layout.mask_offset()..layout.mask_offset() + layout.n_mask();
-    for i in mask.chain(layout.pad_offset()..1 << layout.log_elems) {
+    let extra = layout.extra_offset()..layout.extra_offset() + layout.extra_cells;
+    let batch = layout.batch_offset()..layout.batch_offset() + layout.n_batch();
+    for i in extra
+        .chain(batch)
+        .chain(layout.pad_offset()..1 << layout.log_elems)
+    {
         values[i] = B128::random(&mut *rng);
     }
     Ok(FieldBuffer::from_values(&values))

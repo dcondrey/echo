@@ -246,8 +246,8 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
                 sumcheck_claim,
             )
             .map_err(|e| anyhow!("ring-switch relation: {e}"))?;
-        let log_block = layout.log_mask_block();
-        let block = (layout.mask_offset() >> log_block) as u64;
+        let log_block = LOG_PAD;
+        let block = (layout.batch_offset() >> log_block) as u64;
         let weights = mask_weights(&point, DEGREE_2);
         channel
             .verify_oracle_relation(

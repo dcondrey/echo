@@ -33,7 +33,7 @@ fn shape() -> ZeroShape {
 }
 
 fn layout() -> Layout {
-    Layout::with_extra_cells(LOG_PAD + 1, 1, ZCells::count(&shape())).unwrap()
+    Layout::with_extra_cells(LOG_SLICE + 1, 1, ZCells::count(&shape())).unwrap()
 }
 
 fn oracle(layout: &Layout, seed: u64, break_row: Option<usize>) -> FieldBuffer<P> {
@@ -166,7 +166,7 @@ fn shifted_terms_read_the_next_row_across_packed_elements() {
 #[test]
 fn batched_transition_and_public_columns_verify_and_violations_reject() {
     let shape = transition_shape();
-    let layout = Layout::with_extra_cells(LOG_PAD + 1, 1, ZCells::count(&shape)).unwrap();
+    let layout = Layout::with_extra_cells(LOG_SLICE + 1, 1, ZCells::count(&shape)).unwrap();
     let t = transition_oracle(&layout, 7, None, None);
     let cells = ZCells::new(layout.extra_offset(), &shape);
     let mut transcript = ProverTranscript::new(Challenger::default());

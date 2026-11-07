@@ -24,6 +24,9 @@ pub type B128 = binius_field::Ghash128b;
 
 /// The pad is the top aligned `2^LOG_PAD` elements of T.
 pub const LOG_PAD: usize = 12;
+/// The top aligned `2^LOG_SLICE` elements of T: the batch block (the batching mask, then zeros)
+/// below the pad. No claim reads the slice.
+pub const LOG_SLICE: usize = LOG_PAD + 1;
 /// 128 bits per element.
 pub const LOG_PACKING: usize = 7;
 /// Upstream's security target for the query count.

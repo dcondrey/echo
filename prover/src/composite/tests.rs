@@ -52,7 +52,7 @@ fn the_allocator_gives_each_instance_disjoint_cells_after_the_batching_mask() {
     assert_eq!(z.r, layout.extra_offset() + Cells::count(TOY_N));
     assert_eq!(r.end, layout.extra_offset() + layout.extra_cells);
     assert!(r.end <= 1 << layout.log_elems);
-    assert!(layout.extra_offset() + layout.extra_cells <= layout.pad_offset());
+    assert!(layout.extra_offset() + layout.extra_cells <= layout.batch_offset());
 }
 
 #[test]

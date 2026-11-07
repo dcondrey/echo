@@ -3,10 +3,10 @@ use rand::{rngs::StdRng, SeedableRng};
 use super::*;
 
 fn layout() -> Layout {
-    Layout::new(LOG_PAD + 1, 1).unwrap()
+    Layout::new(LOG_SLICE + 1, 1).unwrap()
 }
 
-/// Three blocks of different sizes below the mask block (capacity 4032 at ell = 13).
+/// Three blocks of different sizes below the top slice (capacity 8192 at ell = 14).
 const SPECS: [ClaimSpec; 3] = [
     ClaimSpec {
         log_len: 11,
@@ -120,12 +120,12 @@ fn the_statement_and_transcript_are_bound() {
 #[test]
 fn claim_blocks_cannot_reach_mask_or_pad() {
     let layout = layout();
-    assert_eq!(layout.witness_capacity(), 4032);
+    assert_eq!(layout.witness_capacity(), 8192);
     assert!(check_specs(
         &layout,
         &[ClaimSpec {
             log_len: 6,
-            index: 62
+            index: 127
         }]
     )
     .is_ok());
@@ -133,14 +133,14 @@ fn claim_blocks_cannot_reach_mask_or_pad() {
         &layout,
         &[ClaimSpec {
             log_len: 6,
-            index: 63
+            index: 128
         }]
     )
     .is_err());
     assert!(check_specs(
         &layout,
         &[ClaimSpec {
-            log_len: 12,
+            log_len: 13,
             index: 1
         }]
     )
@@ -149,18 +149,17 @@ fn claim_blocks_cannot_reach_mask_or_pad() {
 }
 
 #[test]
-fn the_mask_block_holds_the_coefficients_and_its_relation_reads_only_them() {
+fn the_batch_block_holds_the_coefficients_and_its_relation_reads_only_them() {
     let layout = layout();
     let t = oracle(&layout, 5);
     let mask = batch_mask(&layout, &t);
-    assert_eq!(1 + 3 * mask.g.len(), layout.n_mask());
-    assert_eq!(
-        layout.extra_offset(),
-        layout.mask_offset() + layout.n_mask()
-    );
-    for j in layout.n_mask()..1 << layout.log_mask_block() {
+    assert_eq!(1 + 3 * mask.g.len(), layout.n_batch());
+    assert_eq!(layout.extra_offset(), layout.mask_offset());
+    assert_eq!(layout.mask_offset(), layout.batch_offset());
+    assert_eq!(layout.batch_offset() + (1 << LOG_PAD), layout.pad_offset());
+    for j in layout.n_batch()..1 << LOG_PAD {
         assert_eq!(
-            t.get(layout.mask_offset() + j),
+            t.get(layout.batch_offset() + j),
             B128::ZERO,
             "slack cell {j}"
         );
@@ -168,12 +167,16 @@ fn the_mask_block_holds_the_coefficients_and_its_relation_reads_only_them() {
     let mut rng = StdRng::seed_from_u64(0);
     let point = rand_point(&mut rng, layout.n_bit_vars());
     let transparent = mask_transparent(&layout, &point);
-    assert!(layout.vanishes_on_pad(&transparent));
+    assert!((layout.pad_offset()..1 << layout.log_elems).all(|i| transparent.get(i) == B128::ZERO));
+    assert!(
+        (layout.batch_offset() + layout.n_batch()..layout.pad_offset())
+            .all(|i| transparent.get(i) == B128::ZERO)
+    );
     let committed = mask_transparent_committed(&layout, &point);
     assert!(
         (0..1 << layout.log_elems).all(|i| committed.get(i) == commit_order(&transparent).get(i))
     );
-    assert!((0..layout.mask_offset()).all(|i| transparent.get(i) == B128::ZERO));
+    assert!((0..layout.batch_offset()).all(|i| transparent.get(i) == B128::ZERO));
     let inner: B128 = (0..1 << layout.log_elems)
         .map(|i| t.get(i) * transparent.get(i))
         .sum();
@@ -196,4 +199,114 @@ fn a_cell_term_reads_the_element_itself() {
         let s = B128::new(0x5555);
         assert_eq!(Term::cell(i, s).evaluate(&t), s * e);
     }
+}
+
+/// The slice lemma on the real summand prover: with the challenges fixed, a change in the top slice
+/// (a pad element or a batching-mask cell) leaves every round before the first slice coordinate
+/// unchanged and changes each later round by `tau * prod r_j * X * W(r, X, 1, .., 1)`, so only
+/// through the slice's bit multilinear `tau` at the bound low coordinates: the constant
+/// coefficient never moves, the first slice round moves as `X (1 + X)` times one value, and two
+/// different slice changes move every round in the ratio of their `tau`. A change in a claimed
+/// extra cell is seen from the first round.
+#[test]
+fn the_summand_meets_the_slice_only_in_its_top_rounds_and_only_through_tau() {
+    let layout = Layout::with_extra_cells(LOG_SLICE + 3, 1, 100).unwrap();
+    let t = oracle(&layout, 9);
+    let mut rng = StdRng::seed_from_u64(1);
+    let mut claims: Vec<Claim> = SPECS
+        .iter()
+        .map(|&spec| {
+            let term = eval_term(
+                spec,
+                rand_point(&mut rng, LOG_PACKING),
+                rand_point(&mut rng, spec.log_len),
+            );
+            let value = term.evaluate(&t);
+            Claim {
+                terms: vec![term],
+                value,
+            }
+        })
+        .collect();
+    let cell = layout.extra_offset() + 3;
+    claims.push(Claim {
+        terms: vec![Term::cell(cell, B128::ONE)],
+        value: t.get(cell),
+    });
+    let mu = B128::random(&mut rng);
+    let challenges = rand_point(&mut rng, layout.n_bit_vars());
+    let rounds = |oracle: &FieldBuffer<P>| -> Vec<Vec<B128>> {
+        let (terms, _) = weighted_terms(&claims, mu);
+        let mut prover = BatchProver::new(&layout, oracle, terms);
+        challenges
+            .iter()
+            .map(|&r| {
+                let coeffs = prover.round();
+                prover.bind(r);
+                coeffs
+            })
+            .collect()
+    };
+    let base = rounds(&t);
+    let altered = |at: usize, delta: B128| {
+        let mut t2 = t.clone();
+        t2.set(at, t2.get(at) + delta);
+        rounds(&t2)
+    };
+    // The change in `tau = sum_{x in slice} eq(r_<first, x_<first) T_bits(x)` when element `at`
+    // changes by `delta`: the bits of `delta` flip at the element's low coordinates.
+    let d_tau = |at: usize, delta: B128| -> B128 {
+        let (bits, elems) = challenges.split_at(LOG_PACKING);
+        let flipped: B128 = (0..128)
+            .filter(|b| u128::from(delta) >> b & 1 == 1)
+            .map(|b| eq_index(bits, b))
+            .sum();
+        flipped * eq_index(&elems[..LOG_SLICE], at & ((1 << LOG_SLICE) - 1))
+    };
+    let first = LOG_PACKING + LOG_SLICE;
+    let changes = [
+        (layout.pad_offset() + 77, B128::new(0x1234567)),
+        (layout.batch_offset() + 5, B128::new(0xfedcba9876543210)),
+    ];
+    let diffs: Vec<Vec<Vec<B128>>> = changes
+        .iter()
+        .map(|&(at, delta)| {
+            let alt = altered(at, delta);
+            for i in 0..first {
+                assert_eq!(base[i], alt[i], "round {i} reads slice element {at}");
+            }
+            (0..layout.n_bit_vars())
+                .map(|i| base[i].iter().zip(&alt[i]).map(|(b, a)| *b + *a).collect())
+                .collect()
+        })
+        .collect();
+    for (d, &(at, _)) in diffs.iter().zip(&changes) {
+        assert!(
+            (first..layout.n_bit_vars()).any(|i| d[i].iter().any(|c| *c != B128::ZERO)),
+            "the top rounds do read slice element {at}"
+        );
+        for i in first..layout.n_bit_vars() {
+            assert_eq!(d[i][0], B128::ZERO, "round {i}: constant coefficient");
+        }
+        assert_eq!(d[first][1], d[first][2], "round {first} moves as X (1 + X)");
+    }
+    let (tau0, tau1) = (
+        d_tau(changes[0].0, changes[0].1),
+        d_tau(changes[1].0, changes[1].1),
+    );
+    assert!(tau0 != B128::ZERO && tau1 != B128::ZERO && tau0 != tau1);
+    for i in first..layout.n_bit_vars() {
+        for c in 0..3 {
+            assert_eq!(
+                diffs[0][i][c] * tau1,
+                diffs[1][i][c] * tau0,
+                "round {i} coefficient {c}: the slice enters only through tau"
+            );
+        }
+    }
+    let alt = altered(cell, B128::ONE);
+    assert_ne!(
+        base[0], alt[0],
+        "a claimed cell is read from the first round"
+    );
 }

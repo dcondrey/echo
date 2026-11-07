@@ -13,7 +13,7 @@ fn shape() -> Shape {
 }
 
 fn layout() -> Layout {
-    Layout::with_extra_cells(LOG_PAD + 1, 1, Cells::count(N)).unwrap()
+    Layout::with_extra_cells(LOG_SLICE + 1, 1, Cells::count(N)).unwrap()
 }
 
 /// Side 1 holds side 0's rows 1.. in a shuffled order, unless `break_row` changes one value.

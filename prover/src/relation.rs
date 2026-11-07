@@ -37,7 +37,7 @@ use crate::{
     Challenger, Layout, StdHashSuite, B128, P,
 };
 
-const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-5";
+const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-6";
 
 /// An XOR-form: (column, row shift) terms and a constant bit.
 pub type Form = (Vec<(usize, u8)>, bool);
@@ -386,7 +386,7 @@ fn placement(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
             .filter(|d| d.chain.is_some())
             .map(|d| chain_cell_count(d.lb))
             .sum::<usize>();
-    let mut log_elems = crate::LOG_PAD + 1;
+    let mut log_elems = crate::LOG_SLICE + 1;
     let layout = loop {
         // the mask cells must fit too, so a too-small layout is grown rather than an error
         if let Ok(l) = Layout::with_extra_cells(log_elems, 1, extra) {

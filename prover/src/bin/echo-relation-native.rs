@@ -8,7 +8,9 @@
 //! public init row, one bit of a sent AND-check univariate value and of a sent `A*(p)`; and a
 //! second mask seed must verify with different AND-check values. Per Keccak chain, four altered
 //! witnesses (an `in` bit and a `block` bit of row 1, a fin bit, a tag-row `block` bit) must be
-//! refused by the prover or rejected by the verifier (`control_chains_rejected`).
+//! refused by the prover or rejected by the verifier (`control_chains_rejected`), and so must a
+//! fresh proof of the honest witness against a final text with one byte altered
+//! (`control_final_text_fresh_proof`).
 
 use std::{path::Path, time::Instant};
 
@@ -153,6 +155,40 @@ fn main() -> Result<()> {
             },
         })
     };
+    // control: a fresh proof for an inconsistent statement, as a malicious prover would build it:
+    // the honest witness, a final text with one byte altered (bit 0 of the middle value of field
+    // `F`), and the public columns regenerated from the altered statement; the prover must refuse
+    // the witness or the verifier must reject the proof, so the relation, not the transcript
+    // binding, ties F to the replay
+    let final_text_control = domains
+        .iter()
+        .position(|d| d.field_names.iter().any(|n| n == "F"))
+        .map(|di| -> Result<&'static str> {
+            let mut rel2 = relation::load(Path::new(&path))?;
+            let d = &mut rel2.domains[di];
+            let fi = d.field_names.iter().position(|n| n == "F").expect("found above");
+            let f = &d.fields[fi];
+            let mut values = f.values.clone();
+            let mid = values.len() / 2;
+            values[mid] ^= 1;
+            d.fields[fi] = echo_wave61_native_prover::transparent::PublicField::new(
+                f.offset, f.upto, f.start, values,
+            );
+            let (fields, n_blocks) = (d.fields.clone(), d.n_blocks());
+            for (c, t) in d.transparent.iter().enumerate() {
+                if let Some(t) = t {
+                    d.cols[c] = t.words(&fields, n_blocks);
+                }
+            }
+            Ok(match relation::prove(&rel2, StdRng::seed_from_u64(14)) {
+                Err(_) => "refused",
+                Ok(p) => match relation::verify(&rel2.public(), p.proof) {
+                    Err(_) => "rejected",
+                    Ok(()) => "accepted",
+                },
+            })
+        })
+        .transpose()?;
     let mut chain_controls = Vec::new();
     let mut chains_rejected = true;
     for (di, d) in domains.iter().enumerate() {
@@ -199,6 +235,7 @@ fn main() -> Result<()> {
 		"statement_sha256": hex(&proven.statement), "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
 		"checkpoints": n_checkpoints, "signatures_verify_s": signatures_s, "control_signatures": sig_controls,
 		"control_chains_rejected": chain_controls,
+		"control_final_text_fresh_proof": final_text_control,
 		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,
 		"control_public_init_rejected": public_rejected,
@@ -234,5 +271,9 @@ fn main() -> Result<()> {
         "the reseeded proof failed or repeated an AND-check value"
     );
     ensure!(chains_rejected, "an altered chain column was accepted");
+    ensure!(
+        final_text_control != Some("accepted"),
+        "a fresh proof against an altered final text was accepted"
+    );
     Ok(())
 }

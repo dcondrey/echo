@@ -193,6 +193,22 @@ pub fn load(path: &Path) -> Result<Relation> {
             })
             .collect::<Result<Vec<_>>>()?;
         let (field_names, fields): (Vec<String>, Vec<PublicField>) = named.into_iter().unzip();
+        // a canonical statement: a field that bit columns read carries no bit above the highest
+        // bit read (draft, Implementation Pitfalls), so equal columns mean equal statement bytes
+        let mut top = vec![None::<u8>; fields.len()];
+        for t in transparent.iter().flatten() {
+            if let Transparent::Bit { bit, field } = *t {
+                top[field] = Some(top[field].map_or(bit, |b| b.max(bit)));
+            }
+        }
+        for ((f, fname), t) in fields.iter().zip(&field_names).zip(&top) {
+            if let Some(t) = *t {
+                ensure!(
+                    f.values.iter().all(|&v| t >= 63 || v >> (t + 1) == 0),
+                    "{name}: field {fname} has a value above bit {t}"
+                );
+            }
+        }
         for (c, t) in transparent.iter().enumerate() {
             if let Some(t) = t {
                 ensure!(

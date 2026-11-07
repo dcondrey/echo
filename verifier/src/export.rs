@@ -141,14 +141,37 @@ fn sorted_keys(v: &Value, what: &str) -> Result<Vec<String>> {
     Ok(keys)
 }
 
+/// Limits on an untrusted description, checked before anything is sized from it: the file, the
+/// rows (`2^(6 + MAX_LB)`) and columns of a domain, its relations, the domain and lookup counts,
+/// and the column cells of all domains together (the 100,000-event layouts have about 2^31).
+pub const MAX_EXPORT_BYTES: usize = 1 << 28;
+pub const MAX_LB: usize = 24;
+pub const MAX_COLS: usize = 1 << 16;
+pub const MAX_RELS: usize = 1 << 20;
+pub const MAX_DOMAINS: usize = 256;
+pub const MAX_LOOKUPS: usize = 256;
+pub const MAX_CELLS: u128 = 1 << 36;
+
 pub fn load(path: &Path) -> Result<Relation> {
-    let doc: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    let bytes = std::fs::read(path)?;
+    ensure!(
+        bytes.len() <= MAX_EXPORT_BYTES,
+        "export of {} bytes exceeds {MAX_EXPORT_BYTES}",
+        bytes.len()
+    );
+    parse(&serde_json::from_slice(&bytes)?)
+}
+
+pub fn parse(doc: &Value) -> Result<Relation> {
     ensure!(
         doc["shift"] == "zero-fill" && doc["word_bits"] == 64,
         "not a zero-fill 64-bit export"
     );
+    let names = sorted_keys(&doc["domains"], "domains")?;
+    ensure!(names.len() <= MAX_DOMAINS, "{} domains", names.len());
     let mut domains = Vec::new();
-    for name in sorted_keys(&doc["domains"], "domains")? {
+    let mut cells: u128 = 0;
+    for name in names {
         let d = &doc["domains"][&name];
         let rows = u64_of(&d["rows"], "rows")?;
         ensure!(
@@ -156,6 +179,7 @@ pub fn load(path: &Path) -> Result<Relation> {
             "{name}: {rows} rows"
         );
         let lb = (rows / 64).trailing_zeros() as usize;
+        ensure!(lb <= MAX_LB, "{name}: {rows} rows exceed 2^{}", 6 + MAX_LB);
         let mut fields = Vec::new();
         if !d["fields"].is_null() {
             for fname in sorted_keys(&d["fields"], "fields")? {
@@ -174,7 +198,11 @@ pub fn load(path: &Path) -> Result<Relation> {
                     values,
                 };
                 ensure!(
-                    field.upto <= rows && field.start + field.values.len() as u64 <= rows,
+                    field.upto <= rows
+                        && field
+                            .start
+                            .checked_add(field.values.len() as u64)
+                            .is_some_and(|end| end <= rows),
                     "{name}: field {fname} exceeds the rows"
                 );
                 ensure!(
@@ -185,6 +213,16 @@ pub fn load(path: &Path) -> Result<Relation> {
             }
         }
         let columns = d["columns"].as_array().context("columns")?;
+        ensure!(
+            columns.len() <= MAX_COLS,
+            "{name}: {} columns",
+            columns.len()
+        );
+        cells += u128::from(rows) * columns.len() as u128;
+        ensure!(
+            cells <= MAX_CELLS,
+            "{name}: more than 2^36 column cells in all"
+        );
         let transparent = columns
             .iter()
             .enumerate()
@@ -213,9 +251,30 @@ pub fn load(path: &Path) -> Result<Relation> {
                 }))
             })
             .collect::<Result<Vec<_>>>()?;
-        let rels = d["relations"]
-            .as_array()
-            .context("relations")?
+        // a canonical statement: a field that bit columns read carries no bit above the highest
+        // bit read, so two statements with the same columns have the same bytes
+        let mut top = vec![None::<u8>; fields.len()];
+        for t in transparent.iter().flatten() {
+            if let Descriptor::Bit { bit, field } = *t {
+                top[field] = Some(top[field].map_or(bit, |b| b.max(bit)));
+            }
+        }
+        for (f, t) in fields.iter().zip(&top) {
+            if let Some(t) = *t {
+                ensure!(
+                    f.values.iter().all(|&v| t >= 63 || v >> (t + 1) == 0),
+                    "{name}: field {} has a value above bit {t}",
+                    f.name
+                );
+            }
+        }
+        let relations = d["relations"].as_array().context("relations")?;
+        ensure!(
+            relations.len() <= MAX_RELS,
+            "{name}: {} relations",
+            relations.len()
+        );
+        let rels = relations
             .iter()
             .map(|r| {
                 Ok([
@@ -235,9 +294,9 @@ pub fn load(path: &Path) -> Result<Relation> {
             chain: None,
         });
     }
-    parse_chains(&doc, &mut domains)?;
-    let row0 = parse_row0(&doc, &domains)?;
-    let lookups = parse_lookups(&doc, &domains)?;
+    parse_chains(doc, &mut domains)?;
+    let row0 = parse_row0(doc, &domains)?;
+    let lookups = parse_lookups(doc, &domains)?;
     let device = device::parse(&doc["device"])?;
     Ok(Relation {
         domains,
@@ -297,7 +356,11 @@ fn parse_row0(doc: &Value, domains: &[Domain]) -> Result<Row0> {
     for t in doc["row0"]["terms"].as_array().unwrap_or(&empty) {
         let di = domain_index(domains, &t[0])?;
         let c = u64_of(&t[1], "row0 column")? as usize;
-        ensure!(c < domains[di].n_cols, "row0: column {c} of {}", domains[di].name);
+        ensure!(
+            c < domains[di].n_cols,
+            "row0: column {c} of {}",
+            domains[di].name
+        );
         let e = u64_of(&t[2], "row0 equation")?;
         ensure!(e < u64::from(u32::MAX), "row0: equation {e}");
         row0.terms.push((di, c, e as u32));
@@ -314,6 +377,7 @@ fn parse_lookups(doc: &Value, domains: &[Domain]) -> Result<Vec<Lookup>> {
     let Some(list) = doc["lookups"].as_array() else {
         return Ok(Vec::new());
     };
+    ensure!(list.len() <= MAX_LOOKUPS, "{} lookups", list.len());
     let index = |v: &Value| -> Result<usize> {
         let name = v.as_str().context("lookup domain name")?;
         domains
@@ -448,4 +512,44 @@ fn parse_lookups(doc: &Value, domains: &[Domain]) -> Result<Vec<Lookup>> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn doc(rows: u64, n_cols: usize) -> Value {
+        json!({
+            "shift": "zero-fill", "word_bits": 64,
+            "domains": {"d": {"rows": rows, "fields": null,
+                "columns": vec![json!({"name": "c", "transparent": false}); n_cols],
+                "relations": []}},
+            "device": {"algorithm": "Ed25519", "public_key": "00".repeat(32), "signatures": []}
+        })
+    }
+
+    #[test]
+    fn oversized_descriptions_are_rejected_before_use() {
+        assert!(parse(&doc(128, 1)).is_ok());
+        let err = |v: Value| match parse(&v) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("accepted"),
+        };
+        assert!(err(doc(64 << (MAX_LB + 1), 1)).contains("rows exceed"));
+        assert!(err(doc(128, MAX_COLS + 1)).contains("columns"));
+        // 2^30 rows times 2^7 columns is 2^37 cells
+        assert!(err(doc(64 << MAX_LB, 128)).contains("column cells"));
+        let mut wide = doc(128, 1);
+        wide["domains"]["d"]["fields"] =
+            json!({"F": {"offset": 0, "upto": 0, "start": 0, "values": [255]}});
+        wide["domains"]["d"]["columns"] =
+            json!((0..8).map(|b| json!({"name": format!("F.{b}"), "transparent": {"bit": b, "field": "F"}})).collect::<Vec<_>>());
+        assert!(parse(&wide).is_ok());
+        wide["domains"]["d"]["fields"]["F"]["values"] = json!([256]);
+        assert!(err(wide).contains("above bit 7"));
+        let mut lookups = doc(128, 1);
+        lookups["lookups"] = json!(vec![json!({"name": "L"}); MAX_LOOKUPS + 1]);
+        assert!(err(lookups).contains("lookups"));
+    }
 }

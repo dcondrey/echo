@@ -557,24 +557,43 @@ T is laid out in this order:
 
 1. the witness columns, from element 0 in the placement order of
    {{packed}};
-2. the mask block: the batching sumcheck's `1 + 3 (l + 7)` mask cells, then
-   the extra cells, in an aligned block of `2^ceil(log2(n_mask))` elements
-   directly below the pad, so its offset is
-   `((2^l - 2^12) >> b) - 1) << b` for `b` that block's log size;
-3. the extra cells of the sub-protocols, allocated in statement order: for
+2. the mask block: the extra cells of the sub-protocols, in an aligned
+   block of `2^ceil(log2(extra_cells))` elements directly below the batch
+   block, so its offset is `(((2^l - 2^13) >> b) - 1) << b` for `b` that
+   block's log size; the extra cells are allocated in statement order: for
    the packed relation ({{packed}}) each lookup's tree cells, then each
    constrained domain's AND-check cells, then each chain domain's cells:
    per round from the top, the 128 message masks, the three reveal masks
    and the staircase cells of a sumcheck over `11 + lb` variables at degree
    5, then the top claim's one mask cell; for the composite protocol each
    multiset instance's GKR cells, then each zerocheck's cells;
+3. the batch block: the aligned 2^12 elements at offset `2^l - 2^13`,
+   holding the batching sumcheck's `1 + 3 (l + 7)` mask cells from its
+   first element, zero above them;
 4. the pad: the top aligned 2^12 elements, filled with independent
    uniformly random elements.
 
 Unused cells are zero. Every mask cell and pad element MUST be drawn from a
 cryptographically secure random number generator, freshly for each proof.
 
-`l` is not a free parameter: it is the least integer above 12 for which the
+The batch block and the pad form the top aligned slice of 2^13 elements.
+No claim reads the slice: every batched term lies below it, so the batched
+weight polynomial W vanishes at every point of the slice, on and off the
+Boolean cube. Because the batching sumcheck binds the 7 bit coordinates and
+then the element coordinates from the lowest, the slice's cells enter its
+summand `T_bits * W` only in the last `l - 13` rounds: round `i >= 20`
+(counting from 0 over the 7 bit rounds and the element rounds) gains
+`tau * prod_(20 <= j < i) r_j * X * W(r_0, ..., r_(i-1), X, 1, ..., 1)`,
+where the last factor is the weight multilinear at the bound challenges,
+the round variable and ones above it (linear in X, and equal to
+`(1 + X) W(r, 0, 1, ..., 1)` in round 20), for the single value
+`tau = sum_{x in slice} eq(r, x_low) T_bits(x)`, the slice's bit
+multilinear at the 20 bound low coordinates; `tau` is a fixed linear
+function of the ring-switch values ({{zk}}). Placing the batching mask anywhere a
+claim reads (for example in the mask block) would let the summand read the
+mask's own cells through a GF(2)-linear map with no proof of coverage.
+
+`l` is not a free parameter: it is the least integer above 13 for which the
 witness columns end at or below the mask block's offset, the mask block
 takes at most a quarter of T, and the pad covers every opened position plus
 the 128 ring-switch values. Prover and verifier derive it from the statement
@@ -1064,13 +1083,13 @@ they are, with `u64le` a little-endian 64-bit integer and `u8` one byte:
 
 ~~~
 layout      = "ECHO-wave61-native-step1" || u64le(l)
-              || u64le(log_inv_rate) || u64le(12)
+              || u64le(log_inv_rate) || u64le(12) || u64le(13)
               || u64le(extra_cells)
 statement   = layout || description_digest || device_key || instance
 description_digest = SHA-256(description)
 device_key  = the 32-byte Ed25519 public key of the device
 
-description = "ECHO-wave62-packed-relation-5" || u64le(n_domains)
+description = "ECHO-wave62-packed-relation-6" || u64le(n_domains)
               || domain_description* || u64le(n_lookups)
               || lookup_description* || row0
 domain_description = u64le(len(name)) || name || u64le(n_columns)
@@ -1228,7 +1247,7 @@ protocol, and the packed relation protocol of {{packed}} over the exported
 relation: its twelve domains and twelve lookups, the two Keccak chains of
 the checkpoint binding gadget ({{gadget}}) by the chain protocol of
 {{chainproto}}, the row-0 claim, and the checkpoint signatures of
-{{signatures}}. Its 55 tests include tamper, truncation, statement-binding
+{{signatures}}. Its 56 tests include tamper, truncation, statement-binding
 and signature controls, and its end-to-end binary rejects nineteen altered
 witnesses, transcripts and signature lists, eight of them against the
 chains and six against the signatures (a prefix, a reordering, a flipped
@@ -1244,8 +1263,10 @@ rejected); the transcript controls (a sent univariate value, a
 sent operand, a public init row against the honest proof) alter a finished
 proof or its statement and test the transcript binding only.
 The clean-room verifier implements this document at description tag
-`ECHO-wave62-packed-relation-5`, chains, row-0 claim and signatures
-included; it was written with the Keccak wiring derived from {{FIPS202}}
+`ECHO-wave62-packed-relation-6`, chains, row-0 claim and signatures
+included; it is a recognised-digest verifier, accepting a relation
+description by its digest from a fixed list rather than deriving the
+description from the profile and the statement, which is the next step; it was written with the Keccak wiring derived from {{FIPS202}}
 rather than copied, and its tests check that wiring against a reference
 round and the Keccak-f zero vector. It accepts the prover's proofs for the
 five fixture statements below and rejects a flipped byte early in the proof, a
@@ -1261,15 +1282,15 @@ with:
 
 ~~~
 w1 (E = 1, k = 9)
-  1fe242df1ec4f99438ecee20b6d5db6fb500fad53b514d48287d5fdca53a3151
+  7a9eed96ad12d7ded7f8274e7e1f0211e7c11d4d8a6b9c393b55db3347d30d55
 mixed (E = 1,000, k = 9)
-  7f829917dd08c227acf5970292bcbc28026e2fb7d8362325ca20088399ce416c
+  533cf597ff67f580946e5a90418c8adbf2cc8db3e1c1dcc7e07f976138edca9b
 mixed (E = 1,000, k = 5)
-  ce48bd984343a237b4a84bd767298ef770be388ef1254e0fed9794b37e65c1cb
+  a34c2524cd61ef430bf26c2f4b4ffebf1d9491affd1e28adaab0c1ec53fed11e
 typing-100k (E = 100,000, k = 9)
-  bad87a4a5913a96f26aefd5396bd6cad689377dd512c36e76a661af0982c6741
+  d7f5400232c3efe308c7626fbfdc6bc98b2fe055674887951b173b7bd1962963
 typing-100k (E = 100,000, k = 5)
-  e58c68cf08bf9e9c8cab27114e11b569ad6baa3f6061e47b97d27693d00e4c82
+  d9521193cdf842057406a91a6918a9e868aa86e492cde166a9686089283222f2
 ~~~
 
 Measured on an Apple M4 (10 cores) at rate 1/2 on the relation with the
@@ -1383,7 +1404,7 @@ above are derived for the implemented construction, not taken from
 ring-switch values rests on the pad argument of the Zero Knowledge
 section.
 
-## Zero Knowledge
+## Zero Knowledge {#zk}
 
 Hiding rests on four mechanisms:
 
@@ -1398,18 +1419,34 @@ point's high coordinates nonzero, the GF(2)-span condition fails with
 probability below 2^-95.
 
 The honest-verifier argument is a simulator that samples every revealed
-value in transcript order: the mask of each sumcheck maps its 1 + mD sent
-coefficients onto 1 + mD of its 1 + m(D + 1) cells by a triangular affine
-map (the X^1 coefficients are derived, never sent), each AND-check's 64
-univariate values are covered by its 64 M cells and its three revealed
-operands by their three cells when the first challenge is not in {0, 1},
-each tree's roots by its delta cell and each layer's two values by its two
-mask cells when no bound coordinate is in {0, 1}, and the ring-switch
-values by the pad. The blocks use disjoint cells in a fixed order, so the
-joint distribution is uniform for every challenge sequence outside a bad
-set whose probability at the sizes of this document is below 2^-105 per
-term, dominated by the 2^-95 pad-span term. The non-interactive argument
-follows in the programmable random-oracle model.
+value: the mask of each sumcheck maps its 1 + mD sent coefficients onto
+1 + mD of its 1 + m(D + 1) cells by a triangular affine map (the X^1
+coefficients are derived, never sent; the m cells `g_(i,1)` are redundant
+coordinates of the mask polynomial, which has 1 + mD effective
+coefficients, so the transcript determines the mask and its final value),
+each AND-check's 64 univariate values are covered by its 64 M cells and its
+three revealed operands by their three cells when the first challenge is
+not in {0, 1}, each tree's roots by its delta cell and each layer's two
+values by its two mask cells when no bound coordinate is in {0, 1}, and
+the ring-switch values jointly with the opened message values by the pad.
+The blocks are covered in the order: lookup roots, univariate values,
+revealed operands and layer values, the sub-protocols' sumcheck rounds,
+the opening (the pad covers the 128 ring-switch values and the opened
+message values for any value of the batching mask, this is O2 below), and
+last the batching sumcheck: its summand reads the top slice only through
+`tau` ({{layout}}), which is `sum_b eq(P_low, b) s_hat_b` restricted to the
+slice divided by `prod_(j >= 12) P_high[j]`, a function of values already
+simulated, so the batching mask's cells cover its rounds by the triangular
+map. The sent `beta = g(P)` is then derived: `beta = (final - W(P)
+sum_b eq(P_low, b) s_hat_b) / rho`. Each block's map depends only on
+blocks covered before it, so the joint distribution is uniform for every
+challenge sequence outside a bad set (rho = 0, a bound AND-check or layer
+coordinate in {0, 1}, W(P) = 0, a vanishing lookup product, a zero
+high coordinate `P_high[j]` for `j >= 12`, the opening's mixing challenge
+gamma = 0, and the pad-span failure) whose probability at the sizes of this
+document is below 2^-105 per term, dominated by the 2^-95 pad-span term.
+The non-interactive argument follows in the programmable random-oracle
+model.
 
 Three caveats apply:
 
@@ -1571,15 +1608,16 @@ statement has four full-element columns A, B, C and D:
   the last row;
 * one multiset instance: rows 1.. of (A, B) equal rows 1.. of (C, D).
 
-The parameters are l = 13, rate 1/2, 370 extra cells and 96-bit queries.
+The parameters are l = 14 (the least value above 13), rate 1/2, 370 extra
+cells and 96-bit queries.
 
 The SHA-256 of the statement bytes is
 
 ~~~
-598499e957849b0092276b42966b7c9c3065eccf1d174b135d1e98b8e029adae
+a3d0684c3f515954d296f34b083fea94727c0f8eef5cf038ff605c9ed8e56e5a
 ~~~
 
-All three proofs are 161392 bytes long:
+All three proofs are 197088 bytes long:
 
 | Vector | Verdict |
 |---|---|

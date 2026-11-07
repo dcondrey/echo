@@ -1,0 +1,119 @@
+{
+ "source": "experiments/echo-wave62-export-bits.py --binary --pow2 on build/wave59-floors/fixtures/typing-100000.json at step budget 5 (the typing profile); columns counted from the export's domains[*].columns (transparent = public), relations from domains[*].relations, log_n = ceil(log2(rows * relations / 64))",
+ "fixture": "typing-100000.json",
+ "step_budget": 5,
+ "n_domains": 12,
+ "n_lookups": 12,
+ "lookups": [
+  "EVENT",
+  "CONTENT",
+  "VIEW",
+  "FB",
+  "DFA",
+  "REC",
+  "FLUSH",
+  "HCHK",
+  "GCHK",
+  "ENDCK",
+  "CBYTE",
+  "MEMORY"
+ ],
+ "domains": [
+  {
+   "domain": "STEP",
+   "rows": 524288,
+   "committed": 1334,
+   "public": 24,
+   "relations": 2048,
+   "log_n": 24
+  },
+  {
+   "domain": "EVENT",
+   "rows": 131072,
+   "committed": 1241,
+   "public": 176,
+   "relations": 1213,
+   "log_n": 22
+  },
+  {
+   "domain": "FINAL",
+   "rows": 262144,
+   "committed": 294,
+   "public": 24,
+   "relations": 406,
+   "log_n": 21
+  },
+  {
+   "domain": "FBYTE",
+   "rows": 262144,
+   "committed": 129,
+   "public": 37,
+   "relations": 178,
+   "log_n": 20
+  },
+  {
+   "domain": "CONTENT",
+   "rows": 262144,
+   "committed": 80,
+   "public": 28,
+   "relations": 79,
+   "log_n": 19
+  },
+  {
+   "domain": "RBLK",
+   "rows": 16384,
+   "committed": 3016,
+   "public": 15,
+   "relations": 1398,
+   "log_n": 19
+  },
+  {
+   "domain": "CBLK",
+   "rows": 1024,
+   "committed": 2952,
+   "public": 12,
+   "relations": 0,
+   "log_n": null
+  },
+  {
+   "domain": "CKPT",
+   "rows": 128,
+   "committed": 175,
+   "public": 771,
+   "relations": 164,
+   "log_n": 9
+  },
+  {
+   "domain": "RFIN",
+   "rows": 2048,
+   "committed": 1,
+   "public": 0,
+   "relations": 0,
+   "log_n": null
+  },
+  {
+   "domain": "CFIN",
+   "rows": 2048,
+   "committed": 1,
+   "public": 0,
+   "relations": 0,
+   "log_n": null
+  },
+  {
+   "domain": "DFA",
+   "rows": 4096,
+   "committed": 19,
+   "public": 17,
+   "relations": 0,
+   "log_n": null
+  },
+  {
+   "domain": "LKPUB",
+   "rows": 128,
+   "committed": 24,
+   "public": 81,
+   "relations": 0,
+   "log_n": null
+  }
+ ]
+}

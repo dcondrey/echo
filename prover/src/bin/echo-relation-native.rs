@@ -209,14 +209,16 @@ fn main() -> Result<()> {
     }
     // controls on the checkpoint signatures (native, outside the proof): a list the device did not
     // sign as a whole must be rejected
-    let (session, values) = device::checkpoints(&rel)?;
+    let (session, values, content) = device::checkpoints(&rel)?;
     let (pk, sigs) = (&rel.device.public_key, &rel.device.signatures);
-    let ok = |pk: &[u8; 32], s: &[u8; 32], v: &[([u8; 32], [u8; 32])], g: &[[u8; 64]]| {
-        device::verify_list(pk, s, v, g).is_ok()
+    let ok = |pk: &[u8; 32], s: &[u8; 32], v: &[[u8; 32]], g: &[[u8; 64]]| {
+        device::verify_list(pk, s, v, &content, g).is_ok()
     };
     let n = values.len();
     let mut swapped = values.clone();
     swapped.swap(0, n - 1);
+    let mut other_content = content;
+    other_content[0] ^= 1;
     let mut flipped_sig = sigs.clone();
     flipped_sig[0][3] ^= 1;
     let mut other_session = session;
@@ -225,11 +227,13 @@ fn main() -> Result<()> {
     other_key[0] ^= 1;
     let sig_controls = serde_json::json!({
         "honest_verifies": ok(pk, &session, &values, sigs),
-        "prefix_rejected": n >= 2 && !ok(pk, &session, &values[..n - 1], &sigs[..n - 1]),
-        "reordered_rejected": n >= 2 && !ok(pk, &session, &swapped, sigs),
+        "prefix_rejected": !ok(pk, &session, &values[..n - 1], &sigs[..n - 1]),
+        // a single checkpoint (E = 0) has no other order
+        "reordered_rejected": (n >= 2).then(|| !ok(pk, &session, &swapped, sigs)),
         "flipped_signature_rejected": !ok(pk, &session, &values, &flipped_sig),
         "other_session_rejected": !ok(pk, &other_session, &values, sigs),
         "other_key_rejected": !ok(&other_key, &session, &values, sigs),
+        "other_content_value_rejected": device::verify_list(pk, &session, &values, &other_content, sigs).is_err(),
     });
     let out = serde_json::json!({"export": path, "log_elems": proven.log_elems, "description_sha256": hex(&rel.description),
 		"statement_sha256": hex(&proven.statement), "wiring_terms": proven.n_terms, "and_check_prove_s": proven.and_s,
@@ -250,7 +254,7 @@ fn main() -> Result<()> {
             .as_object()
             .expect("object")
             .values()
-            .all(|v| v.as_bool() == Some(true)),
+            .all(|v| v.as_bool() == Some(true) || v.is_null()),
         "a checkpoint-signature control failed"
     );
     ensure!(control_rejected, "a flipped committed bit was accepted");

@@ -17,17 +17,15 @@ use sha2::{Digest, Sha256};
 
 /// Description digests (tag `ECHO-wave62-packed-relation-6`) of the published fixtures: the
 /// worst-case single event (w1), the mixed fixture and the 100,000-event typing fixture.
-const RECOGNISED: [&str; 5] = [
-    // w1 (E = 1, k = 9)
-    "7a9eed96ad12d7ded7f8274e7e1f0211e7c11d4d8a6b9c393b55db3347d30d55",
-    // mixed (E = 1,000, k = 9)
-    "533cf597ff67f580946e5a90418c8adbf2cc8db3e1c1dcc7e07f976138edca9b",
-    // mixed (E = 1,000, k = 5)
-    "a34c2524cd61ef430bf26c2f4b4ffebf1d9491affd1e28adaab0c1ec53fed11e",
+const RECOGNISED: [&str; 4] = [
+    // w1 (E = 2, k = 9)
+    "c2e62f8b0b482bc5a76e5d9c8020e8c740fe8a893043e0dba6ab8c5da4ee84d2",
+    // mixed (E = 1,709, k = 9 and k = 5: the same sizes, so one description)
+    "85b7d7bdc4b3fe4b4b0c0437179b16b98dd930572384adde285598d8c66a4174",
     // typing-100k (E = 100,000, k = 9)
-    "d7f5400232c3efe308c7626fbfdc6bc98b2fe055674887951b173b7bd1962963",
+    "967595dfb07b40367c9b929e4b901bf7c63f900f9a55495c0699776dc06e9e16",
     // typing-100k (E = 100,000, k = 5)
-    "d9521193cdf842057406a91a6918a9e868aa86e492cde166a9686089283222f2",
+    "c91b8a01af6156c4b15b130f56ec8da3864b2aefbbda130601b2308ace2fcd4e",
 ];
 
 fn run() -> Result<i32> {

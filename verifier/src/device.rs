@@ -1,5 +1,5 @@
 //! Verification step 1: the capture device's checkpoint signatures (draft, "Checkpoint
-//! Signatures"). Ed25519 over `"echo-bind-v2/checkpoint" || 0x00 || session || u32le(k) ||
+//! Signatures"). Ed25519 over `"echo-bind-v3/checkpoint" || 0x00 || session || u32le(k) ||
 //! u8(final) || h_k || g_k`; the session and the values are the CKPT domain's public fields, the
 //! checkpoint count is the end of its VALID range column.
 
@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::export::{Descriptor, Domain, Relation};
 
-const TAG: &[u8] = b"echo-bind-v2/checkpoint\0";
+const TAG: &[u8] = b"echo-bind-v3/checkpoint\0";
 const CKPT: &str = "ckpt";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,12 +52,15 @@ pub fn parse(v: &Value) -> Result<Device> {
     })
 }
 
-pub fn message(session: &[u8; 32], k: u32, last: bool, h: &[u8; 32], g: &[u8; 32]) -> Vec<u8> {
-    [TAG, session, &k.to_le_bytes(), &[u8::from(last)], h, g].concat()
+/// The signed message of checkpoint `k`: the final checkpoint, and only it, carries the content
+/// value `g`, and its final byte is set.
+pub fn message(session: &[u8; 32], k: u32, h: &[u8; 32], g: Option<&[u8; 32]>) -> Vec<u8> {
+    let tail: &[u8] = g.map_or(&[], |g| g);
+    [TAG, session, &k.to_le_bytes(), &[u8::from(g.is_some())], h, tail].concat()
 }
 
-/// The 32-byte value whose little-endian 64-bit words are value `k` of the fields `name0 ..
-/// name3`; a value past a field's list is zero.
+/// The 32-byte value whose little-endian 64-bit words are row `k` of the fields `name0 ..
+/// name3`; a field's values run starts at row `start`, and a row outside it is zero.
 fn value(d: &Domain, name: &str, k: usize) -> Result<[u8; 32]> {
     let mut out = [0u8; 32];
     for i in 0..4 {
@@ -67,18 +70,25 @@ fn value(d: &Domain, name: &str, k: usize) -> Result<[u8; 32]> {
             .find(|f| f.name == format!("{name}{i}"))
             .with_context(|| format!("{CKPT}: no field {name}{i}"))?;
         ensure!(
-            f.offset == 0 && f.upto == 0 && f.start == 0,
+            f.offset == 0 && f.upto == 0,
             "{CKPT}: field {name}{i} is not a value list"
         );
-        out[8 * i..8 * i + 8].copy_from_slice(&f.values.get(k).copied().unwrap_or(0).to_le_bytes());
+        let v = k
+            .checked_sub(f.start as usize)
+            .and_then(|i| f.values.get(i))
+            .copied()
+            .unwrap_or(0);
+        out[8 * i..8 * i + 8].copy_from_slice(&v.to_le_bytes());
     }
     Ok(out)
 }
 
-/// The session identifier and the `m + 1` checkpoint values `(h_k, g_k)`.
-pub type Checkpoints = ([u8; 32], Vec<([u8; 32], [u8; 32])>);
+/// The session identifier, the `m + 1` checkpoint values `h_k` and the final content value `g`.
+pub type Checkpoints = ([u8; 32], Vec<[u8; 32]>, [u8; 32]);
 
-/// The session and the `m + 1` checkpoint values of the statement.
+/// The session, the `m + 1` checkpoint values and the final content value of the statement: `h`
+/// at every checkpoint row of CKPT, `g` at the last row, where the gadget binds it; a content
+/// value listed at an earlier row is rejected.
 pub fn checkpoints(rel: &Relation) -> Result<Checkpoints> {
     let d = rel
         .domains
@@ -108,38 +118,47 @@ pub fn checkpoints(rel: &Relation) -> Result<Checkpoints> {
             .find(|f| f.name == name)
             .with_context(|| format!("{CKPT}: no field {name}"))?;
         ensure!(
-            f.values.len() <= n,
-            "{CKPT}: {name} lists more than {n} values"
+            f.start as usize + f.values.len() <= n,
+            "{CKPT}: {name} lists values past checkpoint {}",
+            n - 1
         );
     }
     let session = value(d, "sess", 0)?;
-    let values = (0..n)
-        .map(|k| Ok((value(d, "h", k)?, value(d, "g", k)?)))
+    let hs = (0..n)
+        .map(|k| value(d, "h", k))
         .collect::<Result<Vec<_>>>()?;
-    Ok((session, values))
+    for k in 0..n - 1 {
+        ensure!(
+            value(d, "g", k)? == [0; 32],
+            "{CKPT}: a content value before the final checkpoint"
+        );
+    }
+    let g = value(d, "g", n - 1)?;
+    Ok((session, hs, g))
 }
 
-/// Checks one signature per checkpoint in order, the last and only the last marked final, with
-/// RFC 8032 verification plus the strict checks on `S`, `A` and `R`.
+/// Checks one signature per checkpoint in order, the last and only the last marked final and
+/// carrying the content value, with RFC 8032 verification plus the strict checks on `S`, `A` and
+/// `R`.
 pub fn verify(rel: &Relation) -> Result<usize> {
-    let (session, values) = checkpoints(rel)?;
+    let (session, hs, g) = checkpoints(rel)?;
     let dev = &rel.device;
     ensure!(
-        dev.signatures.len() == values.len(),
+        dev.signatures.len() == hs.len(),
         "{} signatures for {} checkpoints",
         dev.signatures.len(),
-        values.len()
+        hs.len()
     );
     let key = VerifyingKey::from_bytes(&dev.public_key).map_err(|e| anyhow!("device key: {e}"))?;
-    let last = values.len() - 1;
-    for (k, ((h, g), sig)) in values.iter().zip(&dev.signatures).enumerate() {
+    let last = hs.len() - 1;
+    for (k, (h, sig)) in hs.iter().zip(&dev.signatures).enumerate() {
         key.verify_strict(
-            &message(&session, k as u32, k == last, h, g),
+            &message(&session, k as u32, h, (k == last).then_some(&g)),
             &Signature::from_bytes(sig),
         )
         .map_err(|_| anyhow!("checkpoint {k}: signature rejected"))?;
     }
-    Ok(values.len())
+    Ok(hs.len())
 }
 
 #[cfg(test)]
@@ -148,12 +167,16 @@ mod tests {
 
     #[test]
     fn the_message_layout_is_fixed() {
-        let m = message(&[9; 32], 5, false, &[1; 32], &[2; 32]);
+        let m = message(&[9; 32], 5, &[1; 32], Some(&[2; 32]));
         assert_eq!(m.len(), 125);
-        assert_eq!(&m[..24], b"echo-bind-v2/checkpoint\0");
+        assert_eq!(&m[..24], b"echo-bind-v3/checkpoint\0");
         assert_eq!(&m[24..56], &[9; 32]);
-        assert_eq!(&m[56..61], &[5, 0, 0, 0, 0]);
+        assert_eq!(&m[56..61], &[5, 0, 0, 0, 1]);
         assert_eq!(&m[61..93], &[1; 32]);
         assert_eq!(&m[93..125], &[2; 32]);
+        let m = message(&[9; 32], 5, &[1; 32], None);
+        assert_eq!(m.len(), 93);
+        assert_eq!(&m[56..61], &[5, 0, 0, 0, 0]);
+        assert_eq!(&m[61..], &[1; 32]);
     }
 }

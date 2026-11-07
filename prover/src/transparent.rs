@@ -182,7 +182,7 @@ impl PublicField {
     fn index_words(&self, i: u32, n_blocks: usize) -> Vec<Word> {
         // bit i of j for j in 0..64, for the periodic low bits
         let pattern: u64 = (0..64u32)
-            .filter(|j| j >> i & 1 == 1)
+            .filter(|j| j.checked_shr(i).unwrap_or(0) & 1 == 1)
             .fold(0, |w, j| w | 1 << j);
         (0..n_blocks)
             .map(|b| {

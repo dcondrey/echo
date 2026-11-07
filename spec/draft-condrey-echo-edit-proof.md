@@ -1404,7 +1404,17 @@ compilers:
 5. Capture policy. The holder of K captures at most one record stream in a
    session and signs, for that session, only the checkpoint messages of
    that stream, at its own counts and under its own blind. The final flag
-   at index m then fixes which stream's values a statement carries.
+   at index m then fixes which stream's values a statement carries. The
+   component that holds K is the one that normalizes raw input into
+   canonical records ({{records}}), absorbs them and computes the
+   checkpoint values; a session is one session identifier, opened with a
+   fresh blind and initial text and ended by exactly one final checkpoint,
+   after which the component signs nothing more for that identifier. A
+   capture whose editor starts with a selection other than the canonical
+   one records that selection as its first observation, so it is part of
+   the authenticated stream and counts toward E. Whether a given component
+   follows this policy is a capture-attestation matter; a valid signature
+   does not show it.
 
 Under 3 to 5, if a verifier accepts a proof and the checkpoint signatures
 under K for a session, then except with probability at most the knowledge

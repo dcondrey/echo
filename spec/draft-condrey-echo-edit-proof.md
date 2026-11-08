@@ -206,7 +206,7 @@ statements. Vectors for complete packed-relation proofs will follow.
 
 The reference prover streams the commitment and the opening: besides T
 (128 MiB at 100,000 events) it holds only bounded working buffers, and the
-whole process, T included, peaks at about 255 MiB at 100,000 events with a
+whole process, T included, peaks at about 241 MiB at 100,000 events with a
 step budget of 5 ({{status}}). The wire format does not depend on how the
 prover uses memory: from the same random tape the streamed prover emits the
 same bytes as a prover that holds the whole codeword and its Merkle tree.
@@ -1618,7 +1618,7 @@ protocol, and the packed relation protocol of {{packed}} over the exported
 relation: its twelve domains and twelve lookups, the two Keccak chains of
 the checkpoint binding gadget ({{gadget}}) by the chain protocol of
 {{chainproto}}, the row-0 claim, and the checkpoint signatures of
-{{signatures}}. Its 56 tests include tamper, truncation, statement-binding
+{{signatures}}. Its 73 tests include tamper, truncation, statement-binding
 and signature controls, and its end-to-end binary rejects nineteen altered
 witnesses, transcripts and signature lists, eight of them against the
 chains and six against the signatures (a prefix, a reordering, a flipped
@@ -1655,9 +1655,10 @@ the declared inputs by the bounds of {{description-inputs}}, and an export
 of at most 2^28 bytes, at most 2^30 rows and 2^16 columns per domain, 2^20
 relations per domain, 256 domains, 256 lookups and 2^36 column cells in
 all, each limit tested by a unit test; the 100,000-event layouts have about
-2^31 cells. Deriving the description takes 9 to 26 ms at 100,000 events,
-outside the verification time below; a verifier that sees many statements
-of one shape can keep the digest. The fixture statements' description
+2^31 cells. Deriving the description takes 3.4 to 3.6 ms at 100,000 events
+(7 ms on a first run), outside the verification time below; with it a
+typing statement takes about 11.8 ms, and a verifier that sees many
+statements of one shape can keep the digest. The fixture statements' description
 digests are:
 
 ~~~
@@ -1673,17 +1674,19 @@ typing-100k (E = 100,000, k = 5)
 
 Measured on an Apple M4 (10 cores) at rate 1/2 on the relation with the
 checkpoint binding gadget and the signed checkpoints, as wall-clock times
-with all cores, each the minimum of three runs with the one-minute load
-average below 5; peak RSS is the maximum over the single-threaded and the
-all-core runs; k is the statement's step budget. The signature check runs
-outside the proof and took 2.4 ms for the 101 typing checkpoints:
+with all cores, each the median of five runs in a quiet window (other jobs
+paused, and two proofs by a fixed reference binary reproducing its quiet
+time before and after the runs); peak RSS is that of the whole process, the
+maximum over the five all-core and three single-threaded runs; k is the
+statement's step budget. The signature check runs outside the proof and
+took 2.65 ms for the 101 typing checkpoints:
 
 | E | k | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
 |---|---|---|---|---|---|---|
-| 2 | 9 | 16 | 0.074 | 2.7 | 447,776 | 205 |
-| 1,709 | 9 and 5 | 19 | 0.143 | 3.2 | 609,776 | 403 |
-| 100,000 | 9 | 24 | 2.74 | 5.2 | 964,544 | 8,085 |
-| 100,000 | 5 | 23 | 1.94 | 5.2 | 910,528 | 5,010 |
+| 2 | 9 | 16 | 0.065 | 2.7 | 447,776 | 48 |
+| 1,709 | 9 and 5 | 19 | 0.138 and 0.147 | 3.7 | 609,776 | 83 |
+| 100,000 | 9 | 24 | 4.10 | 5.6 | 964,544 | 394 |
+| 100,000 | 5 | 23 | 2.38 | 5.6 | 910,528 | 241 |
 {: title="Measured prover and verifier"}
 
 # Security Considerations {#security}

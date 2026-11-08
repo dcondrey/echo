@@ -1198,7 +1198,6 @@ The length of F is checked one way only: the field `F` cannot tell trailing
 zero bytes of F from padding, so the zero bytes from |F| on are not checked
 against the text; |F| is bound through the digest, which depends on it.
 
-<!-- OWNER: nb and RB are the two description inputs that no public statement field gave. Both are statement inputs now (every verifier needs them, and the digest already depends on them), but they are not free. (1) nb is the number of live rows left by the replay, a fragmentation measure of the edit history that no other public value gives; it enters the relation only as the constant of the `totals` and `flags = live` relations, so hiding it needs a relation change. (2) RB follows the private checkpoint schedule: n_blocks is the sum over consecutive checkpoint counts of ceil(interval / 9), so it lies between ceil(E / 9) and min(E, ceil(E / 9) + N - 1), and RB = size(n_blocks + 2) is determined by E and N unless a power of two falls in that range. A verifier can check a declared RB against the range. For E = 100,000 and N = 101 (the typing fixtures) n_blocks = 11,200 and RB = 16,384, and RB = 16,384 for every N up to 5,000 at that E. RBLK rows after the terminal row continue the chain with zero blocks, so a prover could always declare the upper end of the range and hide n_blocks within it; that needs the exporter to pad RBLK to that size, a change of the relation that this edit does not make. (3) Whether nb and RB should also be explicit fields of the statement bytes, or stay implicit in the digest as now, is open. (4) The content class C already depends on the schedule (the content array is padded at every checkpoint count), so C leaks the same class of information at the granularity of a factor of two. -->
 
 The relation is defined only when the inputs satisfy the bounds of the table
 and `size(kE + 4) <= 2^20`: the clock of the memory argument has 21 bits, so
@@ -1283,7 +1282,6 @@ of the reference program, which also fixes the order of the gadget calls
 inside each step; the program is normative for them. Everything in them that
 depends on the declared inputs is in this section.
 
-<!-- OWNER: the per-domain gadget sequences (several hundred calls) are carried by the companion program, not restated as prose or tables here. A listing in the draft would double the program and could drift from it; the program is checked against every export (see the report). Decide whether the draft should carry a pseudo-code listing instead. -->
 
 Where each input enters:
 
@@ -1940,7 +1938,10 @@ the checkpoint count, the live row count nb of the final piece table and the
 row count RB of the record chain. nb is the number of live rows the
 replay leaves; RB follows the private checkpoint schedule through the number
 of record blocks and is determined by E and the checkpoint count except near
-a power of two. C reveals the
+a power of two. Neither can be hidden without a change to the relation:
+nb fixes the constants of the `totals` and `flags = live` relations, and RB
+could reveal only E if RBLK were padded to the top of its range, which the
+relation of this document does not do. C reveals the
 size of the content array to within a factor of two. k reveals nothing
 beyond the profile when the application fixes one budget for all its
 statements; an application that picks the smallest budget a history fits
@@ -1995,6 +1996,14 @@ The verifier MUST:
 
 Arithmetic on offsets and lengths MUST be checked against the limits of
 {{history}} before use.
+
+The relation MUST check every rule of {{history}} itself, the scalar
+boundaries of each insertion slice included, although an honest device
+signs only valid records. The record chain binds a record, not its
+validity: a relation that leaves a rule to the device accepts a malformed
+record from a faulty or compromised device. An exporter of this
+relation that omitted the three EVENT content slots of the CONTENT lookup
+accepted a signed replacement whose B fell on a UTF-8 continuation byte.
 
 A statement MUST be canonical: a field that bit columns of its domain read
 MUST carry no bit above the highest bit read (a byte field's values are

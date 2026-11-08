@@ -1,1 +1,8 @@
 case accepted error
+w1-flip 0 {lookup~MEMORY:~unequal~roots}
+w1-flip-late 0 {opening:~BaseFold~verification~failed:~verification~error:~FRI:~Merkle~tree~error:~the~proof~is~invalid}
+w1-altered-public 0 {description~or~instance~differs~from~the~derivation:~lookup~MEMORY:~public~runs~differ}
+mixed-k5-flip 0 {lookup~MEMORY:~unequal~roots}
+mixed-k5-flip-late 0 {opening:~BaseFold~verification~failed:~verification~error:~FRI:~Merkle~tree~error:~the~proof~is~invalid}
+typing-100k-k5-flip 0 {lookup~MEMORY:~unequal~roots}
+typing-100k-k5-flip-late 0 {opening:~BaseFold~verification~failed:~verification~error:~FRI:~Merkle~tree~error:~the~proof~is~invalid}

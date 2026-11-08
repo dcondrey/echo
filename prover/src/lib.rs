@@ -321,15 +321,20 @@ pub fn build_oracle(
     );
     let mut values = vec![B128::ZERO; 1 << layout.log_elems];
     values[..witness.len()].copy_from_slice(witness);
-    let extra = layout.extra_offset()..layout.extra_offset() + layout.extra_cells;
-    let batch = layout.batch_offset()..layout.batch_offset() + layout.n_batch();
-    for i in extra
-        .chain(batch)
-        .chain(layout.pad_offset()..1 << layout.log_elems)
-    {
+    for i in random_cells(layout) {
         values[i] = B128::random(&mut *rng);
     }
     Ok(FieldBuffer::from_values(&values))
+}
+
+/// The cells [`build_oracle`] draws uniformly, in its order: the extra cells, the batch block's
+/// first [`Layout::n_batch`] cells, then the pad.
+pub fn random_cells(layout: &Layout) -> impl Iterator<Item = usize> {
+    let extra = layout.extra_offset()..layout.extra_offset() + layout.extra_cells;
+    let batch = layout.batch_offset()..layout.batch_offset() + layout.n_batch();
+    extra
+        .chain(batch)
+        .chain(layout.pad_offset()..1 << layout.log_elems)
 }
 
 /// Proves knowledge of the committed `T` and the value of its bit multilinear at a point drawn

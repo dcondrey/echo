@@ -29,17 +29,31 @@ fn main() -> Result<()> {
     let path = std::env::args()
         .nth(1)
         .ok_or_else(|| anyhow::anyhow!("usage: echo-relation-native EXPORT.json"))?;
+    // `--seed N` fixes the prover's randomness (reproducible proofs for equivalence checks);
+    // without it the masks come from fresh system randomness, as a deployment must
+    let argv: Vec<String> = std::env::args().collect();
+    let seed = match argv.iter().position(|a| a == "--seed") {
+        Some(i) => Some(argv.get(i + 1).context("--seed needs a value")?.parse::<u64>()?),
+        None => None,
+    };
+    let mut rng: StdRng = match seed {
+        Some(s) => StdRng::seed_from_u64(s),
+        None => rand::make_rng(),
+    };
     let t0 = Instant::now();
-    let rel = relation::load(Path::new(&path))?;
+    // the export is read straight into T: building T (columns placed, random cells drawn) is
+    // proving work and is added to prove_s below; the rest of the load is input parsing
+    let rel = relation::load_for_proof(Path::new(&path), &mut rng)?;
     let domains = &rel.domains;
-    let load_s = t0.elapsed().as_secs_f64();
+    let build_s = rel.placed.as_ref().map_or(0.0, |p| p.build_s);
+    let load_s = t0.elapsed().as_secs_f64() - build_s;
     // verification step 1: the device's checkpoint signatures, checked natively, outside the proof
     let t_sig = Instant::now();
     let n_checkpoints = device::verify(&rel).context("checkpoint signatures")?;
     let signatures_s = t_sig.elapsed().as_secs_f64();
     let t1 = Instant::now();
-    let proven = relation::prove(&rel, StdRng::seed_from_u64(1))?;
-    let prove_s = t1.elapsed().as_secs_f64();
+    let proven = relation::prove_loaded(&rel, rng)?;
+    let prove_s = t1.elapsed().as_secs_f64() + build_s;
     // `--proof-out PATH` writes the honest proof for an external verifier
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--proof-out") {
@@ -70,6 +84,7 @@ fn main() -> Result<()> {
 			"statement_sha256": hex(&proven.statement), "prove_s": prove_s, "and_check_prove_s": proven.and_s,
 			"verify_s": verify_s, "checkpoints": n_checkpoints, "signatures_verify_s": signatures_s,
 			"proof_bytes": proven.proof.len(), "prove_phases": prove_phases, "heap_phases_mib": heap_phases,
+			"witness_build_s": build_s, "seed": seed,
 			"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>()})
         );
         return Ok(());
@@ -185,7 +200,7 @@ fn main() -> Result<()> {
             let (fields, n_blocks) = (d.fields.clone(), d.n_blocks());
             for (c, t) in d.transparent.iter().enumerate() {
                 if let Some(t) = t {
-                    d.cols[c] = t.words(&fields, n_blocks);
+                    d.cols[c] = t.words(&fields, n_blocks).into();
                 }
             }
             Ok(match relation::prove(&rel2, StdRng::seed_from_u64(14)) {
@@ -254,6 +269,7 @@ fn main() -> Result<()> {
 		"control_univariate_byte_rejected": univariate_rejected, "control_a_star_byte_rejected": a_star_rejected,
 		"control_reseeded_verifies": reseeded_verifies, "control_reseeded_and_values_differ": reseeded_differs,
 		"prove_phases": prove_phases, "heap_phases_mib": heap_phases,
+		"witness_build_s": build_s, "seed": seed,
 		"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>(),
 		"lookups": proven.lookup_s.iter().map(|(n, d, t)| serde_json::json!({"name": n, "leaf_log": d, "prove_s": t})).collect::<Vec<_>>()});
     println!("{out}");

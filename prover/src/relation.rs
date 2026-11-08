@@ -58,11 +58,72 @@ pub struct Row0 {
     pub konst: Vec<u32>,
 }
 
+/// A column's words: owned, or a read-only view of a committed column inside the relation's `T`
+/// ([`Placed::oracle`]). A mutable access turns a view into an owned copy, so a view never writes.
+pub enum Col {
+    Owned(Vec<Word>),
+    /// `len` words at `ptr`, inside the `Arc`'d `T` that the relation holding this column owns.
+    View { ptr: *const Word, len: usize },
+}
+
+// SAFETY: a view points into an `Arc<FieldBuffer<P>>` that the owning relation keeps alive and
+// never mutates while the relation exists (random cells are filled before any view is read and
+// lie outside every column), so shared reads from several threads are sound.
+unsafe impl Send for Col {}
+unsafe impl Sync for Col {}
+
+impl std::ops::Deref for Col {
+    type Target = [Word];
+    fn deref(&self) -> &[Word] {
+        match self {
+            Self::Owned(v) => v,
+            // SAFETY: see the `Send`/`Sync` impls: the target outlives the relation.
+            Self::View { ptr, len } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
+        }
+    }
+}
+
+impl std::ops::DerefMut for Col {
+    fn deref_mut(&mut self) -> &mut [Word] {
+        if let Self::View { .. } = self {
+            *self = Self::Owned(self.to_vec());
+        }
+        match self {
+            Self::Owned(v) => v,
+            Self::View { .. } => unreachable!("converted above"),
+        }
+    }
+}
+
+impl Clone for Col {
+    fn clone(&self) -> Self {
+        Self::Owned(self.to_vec())
+    }
+}
+
+impl From<Vec<Word>> for Col {
+    fn from(v: Vec<Word>) -> Self {
+        Self::Owned(v)
+    }
+}
+
+/// `T` with the committed columns already in place, and where they are.
+pub struct Placed {
+    pub layout: Layout,
+    pub offsets: Vec<Vec<Option<usize>>>,
+    /// Shared with the column views; its random cells are drawn by [`prove_loaded`].
+    pub oracle: std::sync::Arc<FieldBuffer<P>>,
+    random_filled: bool,
+    /// Wall seconds spent placing the columns into `T` and drawing its random cells (the work
+    /// [`prove`] does in its `place` and `oracle` steps), so callers can count it as proving.
+    pub build_s: f64,
+}
+
 pub struct Domain {
     pub name: String,
     pub lb: usize,
     /// Every column's words; a transparent column's are derived from its descriptor.
-    pub cols: Vec<Vec<Word>>,
+    pub cols: Vec<Col>,
     /// Per column, its descriptor if transparent.
     pub transparent: Vec<Option<Transparent>>,
     pub fields: Vec<PublicField>,
@@ -82,7 +143,7 @@ impl Domain {
         Self {
             name: self.name.clone(),
             lb: self.lb,
-            cols: vec![Vec::new(); self.cols.len()],
+            cols: (0..self.cols.len()).map(|_| Col::Owned(Vec::new())).collect(),
             transparent: self.transparent.clone(),
             fields: self.fields.clone(),
             field_names: self.field_names.clone(),
@@ -102,6 +163,9 @@ pub struct Relation {
     /// The capture device's public key, carried by the statement, and its checkpoint signatures,
     /// checked natively ([`crate::device`]).
     pub device: Device,
+    /// `T` built at load time; the committed columns are views into it. Declared after the
+    /// domains so the views are dropped first.
+    pub placed: Option<Placed>,
 }
 
 impl Relation {
@@ -113,6 +177,7 @@ impl Relation {
             row0,
             description,
             device,
+            placed: None,
         }
     }
 
@@ -124,6 +189,7 @@ impl Relation {
             row0: self.row0.clone(),
             description: self.description,
             device: self.device.clone(),
+            placed: None,
         }
     }
 }
@@ -144,43 +210,64 @@ fn parse_form(f: &Value, n_cols: usize) -> Result<Form> {
     Ok((t, f["k"].as_u64() == Some(1)))
 }
 
+/// Loads an export with `T` built in place: committed columns are read into their offsets and
+/// viewed there. `T`'s random cells stay zero, so [`prove_loaded`] refuses it; [`prove`] works.
 pub fn load(path: &Path) -> Result<Relation> {
+    load_inner::<rand::rngs::StdRng>(path, None)
+}
+
+/// [`load`], then `T`'s random cells drawn from `rng` in [`build_oracle`]'s order, ready for
+/// [`prove_loaded`] with the same `rng` (the draws then match [`prove`]'s exactly).
+pub fn load_for_proof(path: &Path, rng: &mut impl CryptoRng) -> Result<Relation> {
+    load_inner(path, Some(rng))
+}
+
+fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation> {
     let doc: Value = serde_json::from_slice(&std::fs::read(path)?)?;
     ensure!(
         doc["shift"] == "zero-fill" && doc["word_bits"] == 64,
         "unexpected export format"
     );
+    // the words file is read column by column (positioned reads), never held whole
     let bin = match doc["words_file"].as_str() {
-        Some(f) => Some(std::fs::read(path.with_file_name(f))?),
+        Some(f) => Some(std::fs::File::open(path.with_file_name(f))?),
         None => None,
+    };
+    let bin_len = bin.as_ref().map(|f| f.metadata().map(|m| m.len())).transpose()?;
+    let read_words = |d: &Value, c: usize, n_blocks: usize, out: &mut [Word]| -> Result<()> {
+        match &bin {
+            Some(f) => {
+                use std::os::unix::fs::FileExt;
+                let off = d["word_offsets"][c].as_u64().context("offset")?;
+                let end = off
+                    .checked_add(n_blocks as u64)
+                    .and_then(|e| e.checked_mul(8))
+                    .context("offset")?;
+                ensure!(Some(end) <= bin_len, "words file too short");
+                let mut bytes = vec![0u8; out.len() * 8];
+                f.read_exact_at(&mut bytes, off * 8)?;
+                for (w, x) in out.iter_mut().zip(bytes.chunks_exact(8)) {
+                    *w = Word(u64::from_le_bytes(x.try_into().expect("8 bytes")));
+                }
+            }
+            None => {
+                let v = d["words"][c].as_array().context("words")?;
+                ensure!(v.len() == n_blocks, "inline words of column {c}");
+                for (w, s) in out.iter_mut().zip(v) {
+                    *w = Word(u64::from_str_radix(s.as_str().context("hex")?, 16)?);
+                }
+            }
+        }
+        Ok(())
     };
     let mut out = Vec::new();
     for (name, d) in doc["domains"].as_object().context("domains")? {
         let n_blocks = d["rows"].as_u64().context("rows")? as usize / 64;
         ensure!(
-            n_blocks >= 2 && n_blocks.is_power_of_two(),
+            n_blocks >= 2 && n_blocks.is_power_of_two() && n_blocks <= 1 << 30,
             "{name}: export with --pow2"
         );
         let columns = d["columns"].as_array().context("columns")?;
-        let mut cols = Vec::with_capacity(columns.len());
-        for c in 0..columns.len() {
-            cols.push(match &bin {
-                Some(b) => {
-                    let off = d["word_offsets"][c].as_u64().context("offset")? as usize;
-                    b.get(off * 8..(off + n_blocks) * 8)
-                        .context("words file too short")?
-                        .chunks_exact(8)
-                        .map(|x| Word(u64::from_le_bytes(x.try_into().expect("8 bytes"))))
-                        .collect()
-                }
-                None => d["words"][c]
-                    .as_array()
-                    .context("words")?
-                    .iter()
-                    .map(|s| Ok(Word(u64::from_str_radix(s.as_str().context("hex")?, 16)?)))
-                    .collect::<Result<Vec<_>>>()?,
-            });
-        }
         let rows = 64 * n_blocks as u64;
         let named = parse_fields(&d["fields"], rows).with_context(|| name.clone())?;
         let transparent = columns
@@ -208,13 +295,21 @@ pub fn load(path: &Path) -> Result<Relation> {
                 );
             }
         }
+        // transparent columns are read and checked here; committed ones go straight into `T`
+        let mut cols = Vec::with_capacity(columns.len());
         for (c, t) in transparent.iter().enumerate() {
-            if let Some(t) = t {
-                ensure!(
-                    t.words(&fields, n_blocks) == cols[c],
-                    "{name}: transparent column {c} differs from its descriptor"
-                );
-            }
+            cols.push(match t {
+                Some(t) => {
+                    let mut w = vec![Word(0); n_blocks];
+                    read_words(d, c, n_blocks, &mut w)?;
+                    ensure!(
+                        t.words(&fields, n_blocks) == w,
+                        "{name}: transparent column {c} differs from its descriptor"
+                    );
+                    Col::Owned(w)
+                }
+                None => Col::Owned(Vec::new()),
+            });
         }
         let form = |f: &Value| parse_form(f, columns.len()).with_context(|| name.clone());
         let rels = d["relations"]
@@ -288,7 +383,61 @@ pub fn load(path: &Path) -> Result<Relation> {
     }
     let lookups = lookup::parse(&doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
     let device = Device::parse(&doc["device"])?;
-    Ok(Relation::new(out, lookups, row0, device))
+    let mut rel = Relation::new(out, lookups, row0, device);
+    // `T`: each committed column read into its offset, then viewed there
+    let t_build = std::time::Instant::now();
+    let (layout, offsets) = placement(&rel)?;
+    let mut oracle = FieldBuffer::<P>::zeros(layout.log_elems);
+    let domains_doc: Vec<&Value> = doc["domains"]
+        .as_object()
+        .context("domains")?
+        .values()
+        .collect();
+    let mut buf = Vec::new();
+    for ((d, offs), dd) in rel.domains.iter().zip(&offsets).zip(&domains_doc) {
+        let nb = d.n_blocks();
+        for (c, off) in offs.iter().enumerate() {
+            let Some(o) = *off else { continue };
+            buf.resize(nb, Word(0));
+            read_words(dd, c, nb, &mut buf)?;
+            for (k, pair) in buf.chunks(2).enumerate() {
+                let hi = pair.get(1).map_or(0, |w| w.0);
+                oracle.set(o + k, B128::new(u128::from(pair[0].0) | u128::from(hi) << 64));
+            }
+        }
+    }
+    drop(buf);
+    let random_filled = rng.is_some();
+    if let Some(rng) = rng {
+        for i in crate::random_cells(&layout) {
+            oracle.set(i, <B128 as binius_field::Random>::random(&mut *rng));
+        }
+    }
+    let oracle = std::sync::Arc::new(oracle);
+    let base = oracle.as_ref().as_ref().as_ptr().cast::<Word>();
+    const { assert!(std::mem::size_of::<P>() == 2 * std::mem::size_of::<Word>()) };
+    for (d, offs) in rel.domains.iter_mut().zip(&offsets) {
+        let nb = d.n_blocks();
+        for (c, off) in offs.iter().enumerate() {
+            let Some(o) = *off else { continue };
+            // SAFETY: the column's 2^(lb-1) elements lie inside T (placement), and an element's
+            // memory is its two words low first (checked on the first element below).
+            d.cols[c] = Col::View { ptr: unsafe { base.add(2 * o) }, len: nb };
+            let v: u128 = oracle.get(o).val().into();
+            ensure!(
+                d.cols[c][0].0 == v as u64 && d.cols[c][1].0 == (v >> 64) as u64,
+                "T's element layout is not two little-endian words"
+            );
+        }
+    }
+    rel.placed = Some(Placed {
+        layout,
+        offsets,
+        oracle,
+        random_filled,
+        build_s: t_build.elapsed().as_secs_f64(),
+    });
+    Ok(rel)
 }
 
 pub(crate) fn shifted(col: &[Word], b: usize, s: u8) -> u64 {
@@ -787,6 +936,20 @@ fn lap(phases: &mut Vec<(String, f64, f64)>, clock: &mut std::time::Instant, nam
         crate::rusage().1,
     ));
     *clock = std::time::Instant::now();
+}
+
+/// Proves with the `T` that [`load_for_proof`] built, with no second copy of the witness. `rng`
+/// must be the generator that drew `T`'s random cells.
+pub fn prove_loaded(rel: &Relation, rng: impl CryptoRng) -> Result<Proven> {
+    let mut phases = Vec::new();
+    let mut clock = std::time::Instant::now();
+    let placed = rel.placed.as_ref().context("relation loaded without T")?;
+    ensure!(placed.random_filled, "T's random cells were not drawn (use load_for_proof)");
+    lap(&mut phases, &mut clock, "oracle");
+    let mut proven = prove_with_oracle(rel, &placed.layout, &placed.offsets, &placed.oracle, rng)?;
+    phases.append(&mut proven.phases);
+    proven.phases = phases;
+    Ok(proven)
 }
 
 pub fn prove(rel: &Relation, mut rng: impl CryptoRng) -> Result<Proven> {

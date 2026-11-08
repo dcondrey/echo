@@ -475,6 +475,7 @@ pub mod batch;
 pub mod composite;
 pub mod device;
 pub mod gkr;
+pub mod heap;
 pub mod keccak;
 pub mod lookup;
 pub mod relation;

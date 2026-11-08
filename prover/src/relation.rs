@@ -18,7 +18,6 @@ use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
 use binius_math::FieldBuffer;
 use binius_transcript::{ProverTranscript, VerifierTranscript};
-use binius_utils::rayon::prelude::*;
 use rand::CryptoRng;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -28,7 +27,7 @@ use crate::{
     batch::{prove_claims_timed, verify_claims_timed, Claim, Term},
     build_oracle, commit_order,
     device::Device,
-    gkr::{prove_tree, tree_layers, verify_tree, Cells},
+    gkr::{verify_tree, Cells},
     keccak::{self, LayerCells, FIN_ELEMS, RATE_BITS, ROUNDS, STATE_BITS},
     lookup::{self, Lookup},
     prover_ntt,
@@ -763,34 +762,6 @@ pub(crate) fn linear_terms(
     Ok((terms, value))
 }
 
-/// The A and B operand columns of a domain, constraint `(j << lb) + b`.
-fn operand_columns(d: &Domain) -> Result<[Vec<Word>; 2]> {
-    let nb = d.n_blocks();
-    let n = d.rels.len() << d.lb;
-    let (mut a, mut b) = (vec![Word(0); n], vec![Word(0); n]);
-    a.par_chunks_exact_mut(nb)
-        .zip(b.par_chunks_exact_mut(nb))
-        .zip(d.rels.par_iter())
-        .enumerate()
-        .try_for_each(|(j, ((aj, bj), r))| {
-            for blk in 0..nb {
-                let (av, bv, cv) = (
-                    operand_word(d, &r[0], blk),
-                    operand_word(d, &r[1], blk),
-                    operand_word(d, &r[2], blk),
-                );
-                ensure!(
-                    av & bv == cv,
-                    "{}: relation {j} fails on block {blk}",
-                    d.name
-                );
-                aj[blk] = Word(av);
-                bj[blk] = Word(bv);
-            }
-            Ok(())
-        })?;
-    Ok([a, b])
-}
 
 pub struct Proven {
     pub proof: Vec<u8>,
@@ -809,6 +780,7 @@ pub struct Proven {
 }
 
 fn lap(phases: &mut Vec<(String, f64, f64)>, clock: &mut std::time::Instant, name: &str) {
+    crate::heap::mark(name);
     phases.push((
         name.to_string(),
         clock.elapsed().as_secs_f64(),
@@ -899,10 +871,7 @@ pub fn prove_with_oracle(
     let mut and_sent = Vec::new();
     for ((d, offs), cells) in domains.iter().zip(offsets).zip(and_cells(layout, rel)) {
         let Some(cells) = cells else { continue };
-        let cols = operand_columns(d)?;
-        lap(&mut phases, &mut clock, &format!("{}: operands", d.name));
-        let end = andcheck::prove(&mut channel, oracle, cells, &cols);
-        drop(cols);
+        let end = andcheck::prove_domain(&mut channel, oracle, d, cells)?;
         for (step, secs) in &end.steps {
             phases.push((format!("{}: and {step}", d.name), *secs, crate::rusage().1));
         }
@@ -954,16 +923,19 @@ pub fn prove_with_oracle(
         let gamma = IPProverChannel::sample(&mut channel);
         let alpha = IPProverChannel::sample(&mut channel);
         let pl = lk.placement(domains);
-        let bottom = lookup::bottom(lk, domains, &pl, oracle.get(cells.delta), gamma, alpha);
-        lap(&mut phases, &mut clock, &format!("{}: bottom", lk.name));
-        let v = tree_layers(bottom, true);
-        lap(&mut phases, &mut clock, &format!("{}: layers", lk.name));
-        let end = prove_tree(&mut channel, oracle, &cells, &v);
-        drop(v);
-        lap(&mut phases, &mut clock, &format!("{}: tree", lk.name));
-        let leaf = lookup::leaf_claim(lk, domains, offsets, &pl, &cells, gamma, alpha, &end)?;
-        lap(&mut phases, &mut clock, &format!("{}: leaf", lk.name));
-        claims.extend(end.claims);
+        let (tree_claims, leaf) = lookup::prove_lookup(
+            &mut channel,
+            oracle,
+            lk,
+            domains,
+            offsets,
+            &pl,
+            &cells,
+            gamma,
+            alpha,
+            &mut |step| lap(&mut phases, &mut clock, &format!("{}: {step}", lk.name)),
+        )?;
+        claims.extend(tree_claims);
         claims.push(leaf);
         lookup_s.push((lk.name.clone(), pl.n, t.elapsed().as_secs_f64()));
     }

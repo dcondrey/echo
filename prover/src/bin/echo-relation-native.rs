@@ -22,6 +22,9 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+#[global_allocator]
+static HEAP: echo_wave61_native_prover::heap::Counting = echo_wave61_native_prover::heap::Counting;
+
 fn main() -> Result<()> {
     let path = std::env::args()
         .nth(1)
@@ -45,6 +48,11 @@ fn main() -> Result<()> {
             .ok_or_else(|| anyhow::anyhow!("--proof-out needs a path"))?;
         std::fs::write(out, &proven.proof)?;
     }
+    // live-heap peak per prover phase (MiB), a diagnostic beside the process RSS
+    let heap_phases: Vec<_> = echo_wave61_native_prover::heap::take_marks()
+        .into_iter()
+        .map(|(n, b)| serde_json::json!([n, (b as f64 / 1048576.0).round()]))
+        .collect();
     let prove_phases: Vec<_> = proven
         .phases
         .iter()
@@ -61,7 +69,7 @@ fn main() -> Result<()> {
             serde_json::json!({"export": path, "log_elems": proven.log_elems, "description_sha256": hex(&rel.description),
 			"statement_sha256": hex(&proven.statement), "prove_s": prove_s, "and_check_prove_s": proven.and_s,
 			"verify_s": verify_s, "checkpoints": n_checkpoints, "signatures_verify_s": signatures_s,
-			"proof_bytes": proven.proof.len(), "prove_phases": prove_phases,
+			"proof_bytes": proven.proof.len(), "prove_phases": prove_phases, "heap_phases_mib": heap_phases,
 			"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>()})
         );
         return Ok(());
@@ -245,7 +253,7 @@ fn main() -> Result<()> {
 		"control_public_init_rejected": public_rejected,
 		"control_univariate_byte_rejected": univariate_rejected, "control_a_star_byte_rejected": a_star_rejected,
 		"control_reseeded_verifies": reseeded_verifies, "control_reseeded_and_values_differ": reseeded_differs,
-		"prove_phases": prove_phases,
+		"prove_phases": prove_phases, "heap_phases_mib": heap_phases,
 		"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>(),
 		"lookups": proven.lookup_s.iter().map(|(n, d, t)| serde_json::json!({"name": n, "leaf_log": d, "prove_s": t})).collect::<Vec<_>>()});
     println!("{out}");

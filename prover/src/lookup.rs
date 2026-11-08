@@ -21,11 +21,14 @@ use binius_field::{arithmetic_traits::Square, Field};
 use binius_utils::rayon::prelude::*;
 use serde_json::Value;
 
+use binius_ip_prover::channel::IPProverChannel;
+use binius_math::FieldBuffer;
+
 use crate::{
     batch::{eq_index, Claim, Term},
-    gkr::{z_factor, Cells, TreeEnd},
+    gkr::{prove_tree, tree_layers, z_factor, Cells, TreeEnd},
     relation::{eq_table, linear_terms, operand_word, prefix_terms, Domain, Form},
-    B128,
+    B128, P,
 };
 
 /// `2^a` leaves: the rows of a coordinate set's domain, with gate `u` and twist `k`.
@@ -568,4 +571,31 @@ pub fn leaf_claim(
         value += tv;
     }
     Ok(Claim { terms, value })
+}
+
+/// Proves one lookup after its `(gamma, alpha)`: the leaves, the masked product tree and the
+/// leaf claim. Returns the tree's layer claims and the leaf claim; `lap` marks each step's end.
+#[allow(clippy::too_many_arguments)]
+pub fn prove_lookup<C: IPProverChannel<B128>>(
+    channel: &mut C,
+    oracle: &FieldBuffer<P>,
+    lk: &Lookup,
+    domains: &[Domain],
+    offsets: &[Vec<Option<usize>>],
+    pl: &Placement,
+    cells: &Cells,
+    gamma: B128,
+    alpha: B128,
+    lap: &mut dyn FnMut(&str),
+) -> Result<(Vec<Claim>, Claim)> {
+    let leaves = bottom(lk, domains, pl, oracle.get(cells.delta), gamma, alpha);
+    lap("bottom");
+    let v = tree_layers(leaves, true);
+    lap("layers");
+    let end = prove_tree(channel, oracle, cells, &v);
+    drop(v);
+    lap("tree");
+    let leaf = leaf_claim(lk, domains, offsets, pl, cells, gamma, alpha, &end)?;
+    lap("leaf");
+    Ok((end.claims, leaf))
 }

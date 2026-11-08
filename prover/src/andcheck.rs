@@ -19,11 +19,11 @@ use binius_prover::protocols::bitand::sumcheck_round_messages::univariate_round_
 use binius_utils::rayon::prelude::*;
 use binius_verifier::config::PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, ensure, Result};
 
 use crate::{
     batch::{eq, Claim, EqIndex, Term},
-    relation::lagrange_byte_tables,
+    relation::{lagrange_byte_tables, operand_word, Domain},
     sumcheck::{self, Mask, RoundProver},
     B128, P,
 };
@@ -377,6 +377,51 @@ pub fn prove<C: IPProverChannel<B128>>(
         sent0: sent[0],
         steps,
     }
+}
+
+/// The A and B operand columns of a domain, constraint `(j << lb) + b`.
+pub(crate) fn operand_columns(d: &Domain) -> Result<[Vec<Word>; 2]> {
+    let nb = d.n_blocks();
+    let n = d.rels.len() << d.lb;
+    let (mut a, mut b) = (vec![Word(0); n], vec![Word(0); n]);
+    a.par_chunks_exact_mut(nb)
+        .zip(b.par_chunks_exact_mut(nb))
+        .zip(d.rels.par_iter())
+        .enumerate()
+        .try_for_each(|(j, ((aj, bj), r))| {
+            for blk in 0..nb {
+                let (av, bv, cv) = (
+                    operand_word(d, &r[0], blk),
+                    operand_word(d, &r[1], blk),
+                    operand_word(d, &r[2], blk),
+                );
+                ensure!(
+                    av & bv == cv,
+                    "{}: relation {j} fails on block {blk}",
+                    d.name
+                );
+                aj[blk] = Word(av);
+                bj[blk] = Word(bv);
+            }
+            Ok(())
+        })?;
+    Ok([a, b])
+}
+
+/// [`prove`] on a domain's relations, building its operand columns first (steps include
+/// `operands`). Fails if a relation does not hold.
+pub fn prove_domain<C: IPProverChannel<B128>>(
+    channel: &mut C,
+    oracle: &FieldBuffer<P>,
+    d: &Domain,
+    cells: AndCells,
+) -> Result<AndEnd> {
+    let clock = std::time::Instant::now();
+    let cols = operand_columns(d)?;
+    let operands = clock.elapsed().as_secs_f64();
+    let mut end = prove(channel, oracle, cells, &cols);
+    end.steps.insert(0, ("operands", operands));
+    Ok(end)
 }
 
 /// Verifies [`prove`] over `2^log_n` constraint words.

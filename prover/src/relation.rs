@@ -63,7 +63,10 @@ pub struct Row0 {
 pub enum Col {
     Owned(Vec<Word>),
     /// `len` words at `ptr`, inside the `Arc`'d `T` that the relation holding this column owns.
-    View { ptr: *const Word, len: usize },
+    View {
+        ptr: *const Word,
+        len: usize,
+    },
 }
 
 // SAFETY: a view points into an `Arc<FieldBuffer<P>>` that the owning relation keeps alive and
@@ -143,7 +146,9 @@ impl Domain {
         Self {
             name: self.name.clone(),
             lb: self.lb,
-            cols: (0..self.cols.len()).map(|_| Col::Owned(Vec::new())).collect(),
+            cols: (0..self.cols.len())
+                .map(|_| Col::Owned(Vec::new()))
+                .collect(),
             transparent: self.transparent.clone(),
             fields: self.fields.clone(),
             field_names: self.field_names.clone(),
@@ -233,7 +238,10 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
         Some(f) => Some(std::fs::File::open(path.with_file_name(f))?),
         None => None,
     };
-    let bin_len = bin.as_ref().map(|f| f.metadata().map(|m| m.len())).transpose()?;
+    let bin_len = bin
+        .as_ref()
+        .map(|f| f.metadata().map(|m| m.len()))
+        .transpose()?;
     let read_words = |d: &Value, c: usize, n_blocks: usize, out: &mut [Word]| -> Result<()> {
         match &bin {
             Some(f) => {
@@ -384,15 +392,27 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
     let lookups = lookup::parse(&doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
     let device = Device::parse(&doc["device"])?;
     let mut rel = Relation::new(out, lookups, row0, device);
+    // only the column sources outlive the parsed export, whose pages go back to the system
+    // before `T` is allocated
+    let domains_doc: Vec<Value> = doc["domains"]
+        .as_object()
+        .context("domains")?
+        .values()
+        .map(|d| {
+            let mut s = serde_json::Map::new();
+            s.insert("word_offsets".into(), d["word_offsets"].clone());
+            if bin.is_none() {
+                s.insert("words".into(), d["words"].clone());
+            }
+            Value::Object(s)
+        })
+        .collect();
+    drop(doc);
+    crate::heap::release();
     // `T`: each committed column read into its offset, then viewed there
     let t_build = std::time::Instant::now();
     let (layout, offsets) = placement(&rel)?;
     let mut oracle = FieldBuffer::<P>::zeros(layout.log_elems);
-    let domains_doc: Vec<&Value> = doc["domains"]
-        .as_object()
-        .context("domains")?
-        .values()
-        .collect();
     let mut buf = Vec::new();
     for ((d, offs), dd) in rel.domains.iter().zip(&offsets).zip(&domains_doc) {
         let nb = d.n_blocks();
@@ -402,7 +422,10 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
             read_words(dd, c, nb, &mut buf)?;
             for (k, pair) in buf.chunks(2).enumerate() {
                 let hi = pair.get(1).map_or(0, |w| w.0);
-                oracle.set(o + k, B128::new(u128::from(pair[0].0) | u128::from(hi) << 64));
+                oracle.set(
+                    o + k,
+                    B128::new(u128::from(pair[0].0) | u128::from(hi) << 64),
+                );
             }
         }
     }
@@ -422,7 +445,10 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
             let Some(o) = *off else { continue };
             // SAFETY: the column's 2^(lb-1) elements lie inside T (placement), and an element's
             // memory is its two words low first (checked on the first element below).
-            d.cols[c] = Col::View { ptr: unsafe { base.add(2 * o) }, len: nb };
+            d.cols[c] = Col::View {
+                ptr: unsafe { base.add(2 * o) },
+                len: nb,
+            };
             let v: u128 = oracle.get(o).val().into();
             ensure!(
                 d.cols[c][0].0 == v as u64 && d.cols[c][1].0 == (v >> 64) as u64,
@@ -911,7 +937,6 @@ pub(crate) fn linear_terms(
     Ok((terms, value))
 }
 
-
 pub struct Proven {
     pub proof: Vec<u8>,
     pub log_elems: usize,
@@ -944,7 +969,10 @@ pub fn prove_loaded(rel: &Relation, rng: impl CryptoRng) -> Result<Proven> {
     let mut phases = Vec::new();
     let mut clock = std::time::Instant::now();
     let placed = rel.placed.as_ref().context("relation loaded without T")?;
-    ensure!(placed.random_filled, "T's random cells were not drawn (use load_for_proof)");
+    ensure!(
+        placed.random_filled,
+        "T's random cells were not drawn (use load_for_proof)"
+    );
     lap(&mut phases, &mut clock, "oracle");
     let mut proven = prove_with_oracle(rel, &placed.layout, &placed.offsets, &placed.oracle, rng)?;
     phases.append(&mut proven.phases);

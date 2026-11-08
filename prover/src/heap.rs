@@ -51,6 +51,21 @@ unsafe impl GlobalAlloc for Counting {
     }
 }
 
+/// Returns the allocator's free pages to the system, so memory freed by one phase stops counting
+/// as resident before the next allocates (macOS `malloc_zone_pressure_relief` over every zone;
+/// a no-op elsewhere).
+pub fn release() {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: a null zone examines every zone and a zero goal asks for maximal relief
+        // (malloc/malloc.h, macOS 10.7+); the call only unmaps free pages.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+}
+
 /// Live heap bytes now.
 pub fn current() -> usize {
     CURRENT.load(Relaxed)

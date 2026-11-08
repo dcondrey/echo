@@ -955,6 +955,8 @@ pub struct Proven {
 
 fn lap(phases: &mut Vec<(String, f64, f64)>, clock: &mut std::time::Instant, name: &str) {
     crate::heap::mark(name);
+    // what this phase freed leaves the resident set before the next phase allocates
+    crate::heap::release();
     phases.push((
         name.to_string(),
         clock.elapsed().as_secs_f64(),

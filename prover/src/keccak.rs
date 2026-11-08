@@ -31,7 +31,7 @@ use binius_utils::rayon::prelude::*;
 use crate::{
     B128, P,
     andcheck::{bit_weights, skip_domain},
-    batch::{BitPart, Claim, ClaimSpec, Term, eq},
+    batch::{BitPart, Claim, ClaimSpec, Pool, Term, eq},
     eq_scalars,
     relation::lagrange_byte_tables,
     sumcheck::{self, Mask, RoundProver},
@@ -222,42 +222,130 @@ impl Cols {
     }
 }
 
-/// Layer `k`'s operand and output words, `STATE_BITS << lb` each.
-pub struct LayerOps {
-    pub l: Vec<u64>,
-    pub a: Vec<u64>,
-    pub b: Vec<u64>,
-    pub out: Vec<u64>,
+/// The linear part of a round on the input columns: `abar[c]` is the XOR of the 11 input columns
+/// of `support(c)` (theta, rho, pi). Layer `k`'s operands follow from it word by word, `L = abar[c]
+/// + iota`, `A = !abar[chi(c).0]`, `B = abar[chi(c).1]`, `out = L + A B`, so nothing else is kept.
+struct Abar {
+    lb: usize,
+    words: Vec<u64>,
 }
 
-/// The operands of layer `k` from its input columns.
-pub fn layer_ops(inp: &Cols, k: usize) -> LayerOps {
-    let lb = inp.lb;
-    let n = 1usize << lb;
-    let abar: Vec<u64> = (0..STATE_BITS)
-        .into_par_iter()
-        .flat_map_iter(|c| {
-            let s = support(c);
-            (0..n).map(move |b| s.iter().fold(0u64, |acc, &d| acc ^ inp.col(d)[b]))
-        })
-        .collect();
-    let col = |c: usize| &abar[c << lb..(c + 1) << lb];
-    let mut l = vec![0u64; STATE_BITS << lb];
-    let mut a = vec![0u64; STATE_BITS << lb];
-    let mut b = vec![0u64; STATE_BITS << lb];
-    let mut out = vec![0u64; STATE_BITS << lb];
-    for c in 0..STATE_BITS {
-        let (ca, cb) = chi(c);
-        let flip = if iota(k, c) { u64::MAX } else { 0 };
-        for i in 0..n {
-            let (lw, aw, bw) = (col(c)[i] ^ flip, !col(ca)[i], col(cb)[i]);
-            l[c << lb | i] = lw;
-            a[c << lb | i] = aw;
-            b[c << lb | i] = bw;
-            out[c << lb | i] = lw ^ (aw & bw);
+/// The words of one output column's operands: `L = x ^ flip`, `A = !y`, `B = z`.
+struct Operands<'a> {
+    flip: u64,
+    x: &'a [u64],
+    y: &'a [u64],
+    z: &'a [u64],
+}
+
+impl Operands<'_> {
+    #[inline]
+    fn l(&self, b: usize) -> u64 {
+        self.x[b] ^ self.flip
+    }
+    #[inline]
+    fn a(&self, b: usize) -> u64 {
+        !self.y[b]
+    }
+    #[inline]
+    fn b(&self, b: usize) -> u64 {
+        self.z[b]
+    }
+    #[inline]
+    fn out(&self, b: usize) -> u64 {
+        self.l(b) ^ (self.a(b) & self.b(b))
+    }
+}
+
+impl Abar {
+    fn of(inp: &Cols) -> Self {
+        let n = 1usize << inp.lb;
+        let mut words = vec![0u64; STATE_BITS << inp.lb];
+        words.par_chunks_mut(n).enumerate().for_each(|(c, out)| {
+            let cols = support(c).map(|d| inp.col(d));
+            for (b, o) in out.iter_mut().enumerate() {
+                *o = cols.iter().fold(0, |acc, col| acc ^ col[b]);
+            }
+        });
+        Self {
+            lb: inp.lb,
+            words,
         }
     }
-    LayerOps { l, a, b, out }
+
+    fn col(&self, c: usize) -> &[u64] {
+        &self.words[c << self.lb..(c + 1) << self.lb]
+    }
+
+    /// Layer `k`'s operands of output column `c`.
+    fn operands(&self, k: usize, c: usize) -> Operands<'_> {
+        let (ca, cb) = chi(c);
+        Operands {
+            flip: if iota(k, c) { u64::MAX } else { 0 },
+            x: self.col(c),
+            y: self.col(ca),
+            z: self.col(cb),
+        }
+    }
+
+    /// The columns after layer `k`.
+    fn next_state(&self, k: usize) -> Cols {
+        let n = 1usize << self.lb;
+        let mut words = vec![0u64; STATE_BITS << self.lb];
+        words.par_chunks_mut(n).enumerate().for_each(|(c, out)| {
+            let ops = self.operands(k, c);
+            for (b, o) in out.iter_mut().enumerate() {
+                *o = ops.out(b);
+            }
+        });
+        Cols {
+            lb: self.lb,
+            words,
+        }
+    }
+}
+
+/// The input columns of every layer's round, recomputed on demand: only the permutation inputs
+/// and every `spacing`-th state after them are kept, the rest is stepped forward from the nearest
+/// kept state below. The layers are asked for in descending order, which lets states above the
+/// current one go.
+struct States {
+    /// The kept states, ascending by round; the first is the input (round 0).
+    kept: Vec<(usize, Cols)>,
+    spacing: usize,
+}
+
+impl States {
+    fn new(inp: Cols, spacing: usize) -> Self {
+        Self {
+            kept: vec![(0, inp)],
+            spacing: spacing.max(1),
+        }
+    }
+
+    /// The linear part of the round applied to the state after `t` rounds; `t` must not exceed
+    /// any earlier request.
+    fn abar(&mut self, t: usize) -> Abar {
+        let mut base = self.kept.iter().rposition(|&(s, _)| s <= t).expect("input");
+        let mut owned: Option<Cols> = None;
+        for i in self.kept[base].0..t {
+            let src = owned.as_ref().unwrap_or(&self.kept[base].1);
+            let next = Abar::of(src).next_state(i + 1);
+            owned = None;
+            if (i + 1) % self.spacing == 0 && i + 1 < t {
+                self.kept.push((i + 1, next));
+                base = self.kept.len() - 1;
+            } else {
+                owned = Some(next);
+            }
+        }
+        let abar = Abar::of(owned.as_ref().unwrap_or(&self.kept[base].1));
+        drop(owned);
+        while self.kept.len() > 1 && self.kept.last().is_some_and(|&(s, _)| s >= t) {
+            self.kept.pop();
+        }
+        abar
+    }
 }
 
 /// Mask cells of one layer: 128 values of `M`, `r_L, r_A, r_B`, then the staircase.
@@ -363,9 +451,13 @@ impl Chain {
         elems
     }
 
+    pub fn input_cols(&self) -> Cols {
+        Cols::from_states(&self.inputs, self.lb)
+    }
+
     /// The input columns of every layer: `layers[k]` is the state after `k` rounds.
     pub fn layers(&self) -> Vec<Cols> {
-        layers_from(&Cols::from_states(&self.inputs, self.lb))
+        layers_from(&self.input_cols())
     }
 }
 
@@ -411,8 +503,173 @@ fn add6(mut x: [B128; 6], y: [B128; 6]) -> [B128; 6] {
     x
 }
 
-/// The rounds over the stacked index (`b` low, `c` high) after the univariate skip.
+/// One pair of the round-0 (`k0`) or later summand: with `x`, `y` the operands `(L, A, B)` at the
+/// two points of the pair and `w0`, `w1` the weights, adds `w0 p_d` to `acc[d]` and `(w0 + w1) p_d`
+/// to `acc[d + 1]`, `p` the coefficients of the summand's univariate in the bound variable.
+#[inline]
+fn pair_terms(
+    acc: &mut [B128; 6],
+    k0: bool,
+    r_op: [B128; 3],
+    x: [B128; 3],
+    y: [B128; 3],
+    w0: B128,
+    w1: B128,
+) {
+    let [rl, ra, rb] = r_op;
+    let dw = w0 + w1;
+    if k0 {
+        let (l0, l1, a0, a1, b0, b1) = (x[0], y[0], x[1], y[1], x[2], y[2]);
+        let la = l0 + l1 + rl;
+        let al = a0 + a1 + ra;
+        let be = b0 + b1 + rb;
+        let p = [
+            l0 + a0 * b0,
+            la + a0 * be + b0 * al,
+            rl + al * be + a0 * rb + b0 * ra,
+            al * rb + be * ra,
+            ra * rb,
+        ];
+        for d in 0..5 {
+            acc[d] += w0 * p[d];
+            acc[d + 1] += dw * p[d];
+        }
+    } else {
+        let (l0, dl) = (x[0], x[0] + y[0]);
+        let (a0, da) = (x[1], x[1] + y[1]);
+        let (b0, db) = (x[2], x[2] + y[2]);
+        let p = [l0 + a0 * b0, dl + a0 * db + b0 * da, da * db];
+        for d in 0..3 {
+            acc[d] += w0 * p[d];
+            acc[d + 1] += dw * p[d];
+        }
+    }
+}
+
+/// The operands of the first rounds, never held as tables: every pass re-reads them from `abar`,
+/// folds each column's words by the challenges `cs` bound so far (`Op*_k = sum_s eq(cs, s)
+/// fold(w_s) + kappa`, `kappa = cs_0 (1 + cs_0) r_Op`) and sums its pairs, with the weight
+/// `kappa_c e` where `e` is `eq(p, .)` folded by `cs`.
+struct Source {
+    abar: Abar,
+    layer: usize,
+    bits: [[B128; 256]; 8],
+    kappa: Vec<B128>,
+    e: Vec<B128>,
+    cs: Vec<B128>,
+    /// Rounds streamed before the operands are materialized.
+    n_stream: usize,
+    r_op: [B128; 3],
+    pool: Pool<Vec<[B128; 3]>>,
+}
+
+impl Source {
+    /// Column `c`'s operands folded by `cs` into `rows[..n >> cs.len()]`.
+    fn column(&self, c: usize, rows: &mut Vec<[B128; 3]>) -> usize {
+        let ops = self.abar.operands(self.layer, c);
+        let n = 1usize << self.abar.lb;
+        rows.clear();
+        rows.extend((0..n).map(|b| {
+            [
+                fold(ops.l(b), &self.bits),
+                fold(ops.a(b), &self.bits),
+                fold(ops.b(b), &self.bits),
+            ]
+        }));
+        let mut len = n;
+        for &c in &self.cs {
+            for i in 0..len / 2 {
+                let (x, y) = (rows[2 * i], rows[2 * i + 1]);
+                rows[i] = std::array::from_fn(|o| x[o] + c * (x[o] + y[o]));
+            }
+            len /= 2;
+        }
+        if let Some(&c0) = self.cs.first() {
+            let kappa = self.r_op.map(|r| c0 * (B128::ONE + c0) * r);
+            for row in &mut rows[..len] {
+                for (v, k) in row.iter_mut().zip(kappa) {
+                    *v += k;
+                }
+            }
+        }
+        len
+    }
+
+    fn sums(&self) -> [B128; 6] {
+        let k0 = self.cs.is_empty();
+        (0..STATE_BITS)
+            .into_par_iter()
+            .with_min_len(4)
+            .map(|c| {
+                self.pool.with(|rows| {
+                    let len = self.column(c, rows);
+                    let mut acc = [B128::ZERO; 6];
+                    for i in 0..len / 2 {
+                        let (x, y) = (rows[2 * i], rows[2 * i + 1]);
+                        pair_terms(&mut acc, k0, self.r_op, x, y, self.e[2 * i], self.e[2 * i + 1]);
+                    }
+                    acc.map(|v| v * self.kappa[c])
+                })
+            })
+            .reduce(|| [B128::ZERO; 6], add6)
+    }
+
+    fn bind(&mut self, c: B128) {
+        self.e = self
+            .e
+            .par_chunks_exact(2)
+            .with_min_len(1 << 12)
+            .map(|p| p[0] + c * (p[0] + p[1]))
+            .collect();
+        self.cs.push(c);
+    }
+
+    /// The operand tables and the weights over the remaining `LOG_C + lb - cs.len()` variables.
+    fn materialize(&self) -> [Vec<B128>; 4] {
+        let lb = self.abar.lb;
+        let j = self.cs.len();
+        let width = 1usize << (lb - j);
+        let size = 1usize << (LOG_C + lb - j);
+        let kappa = match self.cs.first() {
+            Some(&c0) => self.r_op.map(|r| c0 * (B128::ONE + c0) * r),
+            None => [B128::ZERO; 3],
+        };
+        let mut l = vec![kappa[0]; size];
+        let mut a = vec![kappa[1]; size];
+        let mut b = vec![kappa[2]; size];
+        l.par_chunks_mut(width)
+            .zip(a.par_chunks_mut(width))
+            .zip(b.par_chunks_mut(width))
+            .enumerate()
+            .take(STATE_BITS)
+            .for_each(|(c, ((lo, ao), bo))| {
+                self.pool.with(|rows| {
+                    self.column(c, rows);
+                    for (i, row) in rows[..width].iter().enumerate() {
+                        (lo[i], ao[i], bo[i]) = (row[0], row[1], row[2]);
+                    }
+                })
+            });
+        let w = (0..size)
+            .into_par_iter()
+            .with_min_len(1 << 10)
+            .map(|y| {
+                let c = y >> (lb - j);
+                if c < STATE_BITS {
+                    self.kappa[c] * self.e[y & (width - 1)]
+                } else {
+                    B128::ZERO
+                }
+            })
+            .collect();
+        [l, a, b, w]
+    }
+}
+
+/// The rounds over the stacked index (`b` low, `c` high) after the univariate skip: the first
+/// `n_stream` from [`Source`], the rest on tables.
 struct Rounds {
+    src: Option<Source>,
     l: Vec<B128>,
     a: Vec<B128>,
     b: Vec<B128>,
@@ -423,68 +680,69 @@ struct Rounds {
     k: usize,
 }
 
+impl Rounds {
+    fn new(mut src: Source, mu: B128) -> Self {
+        let mut rounds = Self {
+            r_op: src.r_op,
+            src: None,
+            l: Vec::new(),
+            a: Vec::new(),
+            b: Vec::new(),
+            w: Vec::new(),
+            mu,
+            prefix: B128::ONE,
+            k: 0,
+        };
+        if src.n_stream == 0 {
+            [rounds.l, rounds.a, rounds.b, rounds.w] = src.materialize();
+        } else {
+            src.cs.reserve(src.n_stream);
+            rounds.src = Some(src);
+        }
+        rounds
+    }
+}
+
 impl RoundProver for Rounds {
     fn round(&mut self) -> Vec<B128> {
-        let n = self.l.len() / 2;
-        let [rl, ra, rb] = self.r_op;
-        let (l, a, b, w) = (&self.l, &self.a, &self.b, &self.w);
-        let zero = [B128::ZERO; 6];
-        let mut out = if self.k == 0 {
-            (0..n)
-                .into_par_iter()
-                .with_min_len(1 << 12)
-                .fold(
-                    || zero,
-                    |mut acc, i| {
-                        let (l0, l1, a0, a1) = (l[2 * i], l[2 * i + 1], a[2 * i], a[2 * i + 1]);
-                        let (b0, b1, w0, w1) = (b[2 * i], b[2 * i + 1], w[2 * i], w[2 * i + 1]);
-                        let dw = w0 + w1;
-                        let la = l0 + l1 + rl;
-                        let al = a0 + a1 + ra;
-                        let be = b0 + b1 + rb;
-                        let p = [
-                            l0 + a0 * b0,
-                            la + a0 * be + b0 * al,
-                            rl + al * be + a0 * rb + b0 * ra,
-                            al * rb + be * ra,
-                            ra * rb,
-                        ];
-                        for d in 0..5 {
-                            acc[d] += w0 * p[d];
-                            acc[d + 1] += dw * p[d];
-                        }
-                        acc
-                    },
-                )
-                .reduce(|| zero, add6)
-        } else {
-            (0..n)
-                .into_par_iter()
-                .with_min_len(1 << 12)
-                .fold(
-                    || zero,
-                    |mut acc, i| {
-                        let (l0, dl) = (l[2 * i], l[2 * i] + l[2 * i + 1]);
-                        let (a0, da) = (a[2 * i], a[2 * i] + a[2 * i + 1]);
-                        let (b0, db) = (b[2 * i], b[2 * i] + b[2 * i + 1]);
-                        let (w0, dw) = (w[2 * i], w[2 * i] + w[2 * i + 1]);
-                        let p = [l0 + a0 * b0, dl + a0 * db + b0 * da, da * db];
-                        for d in 0..3 {
-                            acc[d] += w0 * p[d];
-                            acc[d + 1] += dw * p[d];
-                        }
-                        acc
-                    },
-                )
-                .reduce(|| zero, add6)
+        let r_op = self.r_op;
+        let k0 = self.k == 0;
+        let mut out = match &self.src {
+            Some(src) => src.sums(),
+            None => {
+                let (l, a, b, w) = (&self.l, &self.a, &self.b, &self.w);
+                (0..l.len() / 2)
+                    .into_par_iter()
+                    .with_min_len(1 << 12)
+                    .fold(
+                        || [B128::ZERO; 6],
+                        |mut acc, i| {
+                            let x = [l[2 * i], a[2 * i], b[2 * i]];
+                            let y = [l[2 * i + 1], a[2 * i + 1], b[2 * i + 1]];
+                            pair_terms(&mut acc, k0, r_op, x, y, w[2 * i], w[2 * i + 1]);
+                            acc
+                        },
+                    )
+                    .reduce(|| [B128::ZERO; 6], add6)
+            }
         };
         out[1] += self.mu * self.prefix;
-        let degree = if self.k == 0 { 5 } else { 3 };
+        let degree = if k0 { 5 } else { 3 };
         out[..=degree].to_vec()
     }
 
     fn bind(&mut self, c: B128) {
-        let kappa = if self.k == 0 {
+        self.prefix *= c;
+        self.k += 1;
+        if let Some(src) = &mut self.src {
+            src.bind(c);
+            if src.cs.len() == src.n_stream {
+                [self.l, self.a, self.b, self.w] = src.materialize();
+                self.src = None;
+            }
+            return;
+        }
+        let kappa = if self.k == 1 {
             self.r_op.map(|r| c * (B128::ONE + c) * r)
         } else {
             [B128::ZERO; 3]
@@ -505,8 +763,6 @@ impl RoundProver for Rounds {
             .with_min_len(1 << 12)
             .map(|p| p[0] + c * (p[0] + p[1]))
             .collect();
-        self.prefix *= c;
-        self.k += 1;
     }
 }
 
@@ -596,20 +852,40 @@ fn next_claim(
 /// Prover wall seconds per step of one layer.
 pub type Steps = Vec<(&'static str, f64)>;
 
-/// Reduces `claim` on layer `k`'s output to a claim on its input.
+/// Sizes below which the prover keeps what it could recompute.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// The operand tables are materialized once they have at most `2^table_log` elements; the
+    /// rounds before stream them from the layer's linear part.
+    pub table_log: usize,
+    /// Every `spacing`-th round's state is kept; the others are recomputed from the nearest.
+    pub spacing: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            table_log: 17,
+            spacing: 4,
+        }
+    }
+}
+
+/// Reduces `claim` on layer `k`'s output to a claim on its input, given the linear part `abar` of
+/// the layer's input.
 #[allow(clippy::too_many_arguments)]
 fn prove_layer<C: IPProverChannel<B128>>(
     channel: &mut C,
     oracle: &FieldBuffer<P>,
     cells: LayerCells,
     k: usize,
-    ops: &LayerOps,
-    lb: usize,
+    abar: Abar,
+    limits: Limits,
     claim: &LayerClaim,
     claims: &mut Vec<Claim>,
     steps: &mut Steps,
 ) -> LayerClaim {
-    let n = 1usize << lb;
+    let lb = abar.lb;
     let n_vars = LOG_C + lb;
     let mut clock = std::time::Instant::now();
     let mut lap = |name: &'static str| {
@@ -622,12 +898,13 @@ fn prove_layer<C: IPProverChannel<B128>>(
     let rd = (0..STATE_BITS)
         .into_par_iter()
         .map(|c| {
+            let ops = abar.operands(k, c);
             let mut acc = [B128::ZERO; 64];
-            for (b, &w) in ops.out[c << lb..(c + 1) << lb].iter().enumerate() {
-                let mut bits = w;
+            for (b, &e) in eqp.iter().enumerate() {
+                let mut bits = ops.out(b);
                 while bits != 0 {
                     let i = bits.trailing_zeros() as usize;
-                    acc[i] += eqp[b];
+                    acc[i] += e;
                     bits &= bits - 1;
                 }
             }
@@ -652,12 +929,11 @@ fn prove_layer<C: IPProverChannel<B128>>(
         .into_par_iter()
         .map(|ch| {
             let c0 = ch * CHUNK;
+            let ops: Vec<Operands> = (c0..c0 + CHUNK).map(|c| abar.operands(k, c)).collect();
             let mut acc = vec![[B128::ZERO; 64]; CHUNK];
             for (b, t) in tables.iter().enumerate() {
-                for (j, a) in acc.iter_mut().enumerate() {
-                    let y = (c0 + j) << lb | b;
-                    let v =
-                        ntt.ntt(Word(ops.l[y])) + ntt.ntt(Word(ops.a[y])) * ntt.ntt(Word(ops.b[y]));
+                for (o, a) in ops.iter().zip(acc.iter_mut()) {
+                    let v = ntt.ntt(Word(o.l(b))) + ntt.ntt(Word(o.a(b))) * ntt.ntt(Word(o.b(b)));
                     for (e, s) in v.iter().enumerate() {
                         a[e] += t[s.val() as usize];
                     }
@@ -671,6 +947,7 @@ fn prove_layer<C: IPProverChannel<B128>>(
             .map(|c| claim.kappa[c] * acc[c / CHUNK][c % CHUNK][e])
             .sum()
     });
+    drop((tables, acc));
     lap("r on e");
     let m = cell_values(oracle, cells.m(), 128);
     let sent: Vec<B128> = rd
@@ -684,43 +961,18 @@ fn prove_layer<C: IPProverChannel<B128>>(
     let z = channel.sample();
     let lag128 = skip_domain().lagrange_evals(&z);
     let mu: B128 = lag128.iter().zip(&m).map(|(&w, &v)| w * v).sum();
-    let bits = lagrange_byte_tables(&bit_weights(z));
-    let table = |t: &[u64]| -> Vec<B128> {
-        (0..1usize << n_vars)
-            .into_par_iter()
-            .with_min_len(1 << 10)
-            .map(|y| {
-                let c = y >> lb;
-                if c < STATE_BITS {
-                    fold(t[y], &bits)
-                } else {
-                    B128::ZERO
-                }
-            })
-            .collect()
-    };
-    let w: Vec<B128> = (0..1usize << n_vars)
-        .into_par_iter()
-        .with_min_len(1 << 10)
-        .map(|y| {
-            let c = y >> lb;
-            if c < STATE_BITS {
-                claim.kappa[c] * eqp[y & (n - 1)]
-            } else {
-                B128::ZERO
-            }
-        })
-        .collect();
-    let mut rounds = Rounds {
-        l: table(&ops.l),
-        a: table(&ops.a),
-        b: table(&ops.b),
-        w,
+    let src = Source {
+        abar,
+        layer: k,
+        bits: lagrange_byte_tables(&bit_weights(z)),
+        kappa: claim.kappa.clone(),
+        e: eqp,
+        cs: Vec::new(),
+        n_stream: n_vars.saturating_sub(limits.table_log).min(lb),
         r_op: std::array::from_fn(|o| oracle.get(cells.r(o))),
-        mu,
-        prefix: B128::ONE,
-        k: 0,
+        pool: Pool::new(|| Vec::new()),
     };
+    let mut rounds = Rounds::new(src, mu);
     lap("tables");
     let mask = Mask::from_cells(
         &cell_values(oracle, cells.g(), Mask::n_cells(n_vars, DEGREE)),
@@ -831,34 +1083,49 @@ const fn top_cell(cells_base: usize, lb: usize) -> usize {
     cells_base + ROUNDS * LayerCells::count(lb)
 }
 
-/// Proves the chain whose layers are `layers` (from [`Chain::layers`]) against the committed
-/// columns `cols`; the mask cells of layer `k` start at `cells_base + (ROUNDS - k) * count`, and
-/// the top claim's mask cell follows the last layer's. Returns the claims on `T` for the batch
-/// and the per-layer step times.
+/// Proves the chain whose permutation inputs are `inp` against the committed columns `cols`; the
+/// mask cells of layer `k` start at `cells_base + (ROUNDS - k) * count`, and the top claim's mask
+/// cell follows the last layer's. Returns the claims on `T` for the batch and the per-layer step
+/// times.
 pub fn prove<C: IPProverChannel<B128>>(
     channel: &mut C,
     oracle: &FieldBuffer<P>,
     cols: &Columns,
     cells_base: usize,
-    layers: &[Cols],
+    inp: Cols,
+) -> (Vec<Claim>, Steps) {
+    prove_with(channel, oracle, cols, cells_base, inp, Limits::default())
+}
+
+pub fn prove_with<C: IPProverChannel<B128>>(
+    channel: &mut C,
+    oracle: &FieldBuffer<P>,
+    cols: &Columns,
+    cells_base: usize,
+    inp: Cols,
+    limits: Limits,
 ) -> (Vec<Claim>, Steps) {
     let lb = cols.lb;
-    assert_eq!(layers.len(), ROUNDS + 1);
+    assert_eq!(inp.lb, lb);
     let mut claims = Vec::new();
     let mut steps = Vec::new();
     let (z, p, kappa) = top_point(|| channel.sample(), lb);
     let bits = lagrange_byte_tables(&bit_weights(z));
     let eqp = eq_scalars(&p);
-    let top = &layers[ROUNDS];
+    let mut states = States::new(inp, limits.spacing);
+    let clock = std::time::Instant::now();
+    let top = states.abar(ROUNDS - 1);
+    steps.push(("ops", clock.elapsed().as_secs_f64()));
+    // the output of the last layer, word by word
     let v: B128 = (0..STATE_BITS)
         .into_par_iter()
         .map(|c| {
+            let ops = top.operands(ROUNDS, c);
             kappa[c]
-                * top
-                    .col(c)
+                * eqp
                     .iter()
-                    .zip(&eqp)
-                    .map(|(&w, &e)| e * fold(w, &bits))
+                    .enumerate()
+                    .map(|(b, &e)| e * fold(ops.out(b), &bits))
                     .sum::<B128>()
         })
         .sum::<B128>()
@@ -872,10 +1139,17 @@ pub fn prove<C: IPProverChannel<B128>>(
         corr: vec![(top_cell(cells_base, lb), B128::ONE)],
     };
     claims.push(top_claim(cols, &claim));
+    let mut next = Some(top);
     for k in (1..=ROUNDS).rev() {
-        let clock = std::time::Instant::now();
-        let ops = layer_ops(&layers[k - 1], k);
-        steps.push(("ops", clock.elapsed().as_secs_f64()));
+        let abar = match next.take() {
+            Some(abar) => abar,
+            None => {
+                let clock = std::time::Instant::now();
+                let abar = states.abar(k - 1);
+                steps.push(("ops", clock.elapsed().as_secs_f64()));
+                abar
+            }
+        };
         let cells = LayerCells {
             base: cells_base + (ROUNDS - k) * LayerCells::count(lb),
         };
@@ -884,8 +1158,8 @@ pub fn prove<C: IPProverChannel<B128>>(
             oracle,
             cells,
             k,
-            &ops,
-            lb,
+            abar,
+            limits,
             &claim,
             &mut claims,
             &mut steps,
@@ -966,6 +1240,8 @@ mod tests {
     use binius_transcript::ProverTranscript;
     use rand::{RngExt, SeedableRng, rngs::StdRng};
 
+    use sha2::Digest;
+
     use super::*;
     use crate::{Challenger, build_oracle};
 
@@ -1000,13 +1276,9 @@ mod tests {
             .collect();
         let cols = Cols::from_states(&states, 1);
         assert_eq!(cols.to_states(), states);
+        let abar = Abar::of(&cols);
         for k in [1, 7, ROUNDS] {
-            let ops = layer_ops(&cols, k);
-            let got = Cols {
-                lb: 1,
-                words: ops.out,
-            }
-            .to_states();
+            let got = abar.next_state(k).to_states();
             let want: Vec<[u64; 25]> = states
                 .iter()
                 .map(|s| {
@@ -1016,6 +1288,19 @@ mod tests {
                 })
                 .collect();
             assert_eq!(got, want, "layer {k}");
+        }
+    }
+
+    #[test]
+    fn recomputed_states_are_the_layers_in_any_spacing() {
+        let mut rng = StdRng::seed_from_u64(6);
+        let chain = Chain::random(2, &mut rng);
+        let layers = chain.layers();
+        for spacing in [1, 2, 3, 4, 5, ROUNDS, ROUNDS + 1] {
+            let mut states = States::new(chain.input_cols(), spacing);
+            for t in (0..ROUNDS).rev() {
+                assert_eq!(states.abar(t).words, Abar::of(&layers[t]).words, "{spacing} {t}");
+            }
         }
     }
 
@@ -1030,9 +1315,8 @@ mod tests {
     #[test]
     fn the_layered_gkr_verifies_and_every_claim_holds() {
         let (chain, _layout, cols, cells_base, oracle) = setup(1, 3);
-        let layers = chain.layers();
         let mut pt = ProverTranscript::new(Challenger::default());
-        let (pc, _) = prove(&mut pt, &oracle, &cols, cells_base, &layers);
+        let (pc, _) = prove(&mut pt, &oracle, &cols, cells_base, chain.input_cols());
         let mut vt = pt.into_verifier();
         let vc = verify(&mut vt, &cols, cells_base).expect("honest chain verifies");
         assert_eq!(pc, vc);
@@ -1042,14 +1326,39 @@ mod tests {
         }
     }
 
+    /// The transcript of the prover that kept every layer and every table (SHA-256 of the
+    /// serialized proofs of the commit before the streamed prover) is what every limit proves.
+    #[test]
+    fn streamed_layers_prove_the_stored_transcript() {
+        let want = [
+            (2, 5, "f876a4bd336e182c226dab2f6662e14024fc092194f6426ec744dff5f45916ec"),
+            (3, 11, "08f545ae58ce9892a7dcb622f13fcb61ca32cbdf82c90e8ff3b28257cd67dcce"),
+            (4, 12, "e3fc8213b8a63972641ebeaac62ff3b328f3ece5a68223b427b1ebc7af797cad"),
+        ];
+        for (lb, seed, digest) in want {
+            let (chain, _, cols, cells_base, oracle) = setup(lb, seed);
+            let n_vars = LOG_C + lb;
+            // table_log: nothing streamed, one round, two rounds, every b round (and beyond)
+            for table_log in [n_vars, n_vars - 1, n_vars - 2, n_vars - lb, 0] {
+                for spacing in [1, 3, 4, ROUNDS, ROUNDS + 5] {
+                    let limits = Limits { table_log, spacing };
+                    let mut pt = ProverTranscript::new(Challenger::default());
+                    prove_with(&mut pt, &oracle, &cols, cells_base, chain.input_cols(), limits);
+                    let got = sha2::Sha256::digest(pt.finalize());
+                    let got: String = got.iter().map(|b| format!("{b:02x}")).collect();
+                    assert_eq!(got, digest, "lb {lb} limits {limits:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_wrong_block_breaks_a_claim() {
         let (mut chain, _layout, cols, cells_base, oracle) = setup(1, 4);
         // the prover's chain differs from the committed one in one block bit
         chain.inputs[5][3] ^= 1 << 17;
-        let layers = chain.layers();
         let mut pt = ProverTranscript::new(Challenger::default());
-        let (_, _) = prove(&mut pt, &oracle, &cols, cells_base, &layers);
+        let (_, _) = prove(&mut pt, &oracle, &cols, cells_base, chain.input_cols());
         let mut vt = pt.into_verifier();
         match verify(&mut vt, &cols, cells_base) {
             Err(_) => {}
@@ -1093,7 +1402,6 @@ mod tests {
         let per_layer = 128 + g_rows + 3;
         for seed in 0..2u64 {
             let (chain, _, cols, cells_base, mut oracle) = setup(lb, seed);
-            let layers = chain.layers();
             let top = top_cell(cells_base, lb);
             for i in cells_base..=top {
                 oracle.set(i, B128::ZERO);
@@ -1103,7 +1411,7 @@ mod tests {
                     rng: StdRng::seed_from_u64(100 + seed),
                     sent: Vec::new(),
                 };
-                prove(&mut ch, oracle, &cols, cells_base, &layers);
+                prove(&mut ch, oracle, &cols, cells_base, chain.input_cols());
                 ch.sent
             };
             let base = run(&oracle);

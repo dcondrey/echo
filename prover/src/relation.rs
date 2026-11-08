@@ -1171,10 +1171,9 @@ fn prove_subprotocols<C: IPProverChannel<B128>>(
         let words = (0..STATE_BITS)
             .flat_map(|c| d.cols[ch.inp + c].iter().map(|w| w.0))
             .collect();
-        let layers = keccak::layers_from(&keccak::Cols { lb: d.lb, words });
+        let inp = keccak::Cols { lb: d.lb, words };
         lap(phases, clock, &format!("{}: layers", d.name));
-        let (cl, steps) = keccak::prove(channel, oracle, &cols, base, &layers);
-        drop(layers);
+        let (cl, steps) = keccak::prove(channel, oracle, &cols, base, inp);
         let mut by_step: Vec<(&str, f64)> = Vec::new();
         for (step, secs) in steps {
             match by_step.iter_mut().find(|(s, _)| *s == step) {

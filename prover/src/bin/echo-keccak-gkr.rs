@@ -22,7 +22,6 @@ fn main() -> Result<()> {
 
     let clock = Instant::now();
     let chain = keccak::Chain::random(lb, &mut rng);
-    let layers = chain.layers();
     let (layout, cols, cells_base) = keccak::layout(lb, 1)?;
     let oracle = build_oracle(&layout, &chain.witness(), &mut rng)?;
     let setup_s = clock.elapsed().as_secs_f64();
@@ -30,7 +29,7 @@ fn main() -> Result<()> {
     let (cpu0, _) = rusage();
     let clock = Instant::now();
     let mut pt = ProverTranscript::new(Challenger::default());
-    let (claims, steps) = keccak::prove(&mut pt, &oracle, &cols, cells_base, &layers);
+    let (claims, steps) = keccak::prove(&mut pt, &oracle, &cols, cells_base, chain.input_cols());
     let prove_s = clock.elapsed().as_secs_f64();
     let (cpu1, rss) = rusage();
     let proof = pt.finalize();

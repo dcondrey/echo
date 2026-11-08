@@ -1656,8 +1656,9 @@ of at most 2^28 bytes, at most 2^30 rows and 2^16 columns per domain, 2^20
 relations per domain, 256 domains, 256 lookups and 2^36 column cells in
 all, each limit tested by a unit test; the 100,000-event layouts have about
 2^31 cells. Deriving the description takes 3.4 to 3.6 ms at 100,000 events
-(7 ms on a first run), outside the verification time below; with it a
-typing statement takes about 11.8 ms, and a verifier that sees many
+(7 ms on a first run), outside the verification time below; the native
+proof check, the signatures and this derivation together take about
+11.8 ms for a typing statement, and a verifier that sees many
 statements of one shape can keep the digest. The fixture statements' description
 digests are:
 
@@ -1674,9 +1675,9 @@ typing-100k (E = 100,000, k = 5)
 
 Measured on an Apple M4 (10 cores) at rate 1/2 on the relation with the
 checkpoint binding gadget and the signed checkpoints, as wall-clock times
-with all cores, each the median of five runs in a quiet window (other jobs
-paused, and two proofs by a fixed reference binary reproducing its quiet
-time before and after the runs); peak RSS is that of the whole process, the
+with all cores, each the median of five runs in one window (our other jobs
+paused, load below 3, and two proofs by a fixed reference binary within
+its quiet-machine time before and after the runs); peak RSS is that of the whole process, the
 maximum over the five all-core and three single-threaded runs; k is the
 statement's step budget. The signature check runs outside the proof and
 took 2.65 ms for the 101 typing checkpoints:

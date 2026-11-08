@@ -50,7 +50,13 @@ pub fn x_term(offset: usize, lb: usize, lag: &[B128; 64], p: &[B128], coeffs: &[
 }
 
 /// `sum_c coeffs[c] Y_c` as `1 + lb` terms.
-pub fn y_terms(offset: usize, lb: usize, lag: &[B128; 64], p: &[B128], coeffs: &[B128]) -> Vec<Term> {
+pub fn y_terms(
+    offset: usize,
+    lb: usize,
+    lag: &[B128; 64],
+    p: &[B128],
+    coeffs: &[B128],
+) -> Vec<Term> {
     let in_word = (0..128)
         .map(|beta| {
             let i = beta & 63;
@@ -125,7 +131,9 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(7);
         for lb in 1..=5 {
             let n = 1usize << lb;
-            let cols: Vec<Vec<u64>> = (0..3).map(|_| (0..n).map(|_| rng.random()).collect()).collect();
+            let cols: Vec<Vec<u64>> = (0..3)
+                .map(|_| (0..n).map(|_| rng.random()).collect())
+                .collect();
             let lag: [B128; 64] = std::array::from_fn(|_| B128::new(rng.random()));
             let p: Vec<B128> = (0..lb).map(|_| B128::new(rng.random())).collect();
             // the columns sit between junk blocks of the same size: zero fill must not read them
@@ -142,7 +150,10 @@ mod tests {
             // the middle column's coefficient is zero: its terms must vanish
             let coeffs = [B128::new(rng.random()), B128::ZERO, B128::new(rng.random())];
             let want = |shift| -> B128 {
-                cols.iter().zip(&coeffs).map(|(c, &k)| k * direct(c, &lag, &p, shift)).sum()
+                cols.iter()
+                    .zip(&coeffs)
+                    .map(|(c, &k)| k * direct(c, &lag, &p, shift))
+                    .sum()
             };
             let x = x_term(offset, lb, &lag, &p, &coeffs).evaluate(&t);
             assert_eq!(x, want(0), "X at lb = {lb}");
@@ -153,5 +164,4 @@ mod tests {
             assert_eq!(y, want(1), "Y at lb = {lb}");
         }
     }
-
 }

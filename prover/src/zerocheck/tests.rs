@@ -114,19 +114,42 @@ fn every_zerocheck_message_is_bound() {
 fn transition_shape() -> ZeroShape {
     ZeroShape {
         n: N,
-        columns: vec![Column { index: 0, log_bits: 7 }, Column { index: 1, log_bits: 7 }],
+        columns: vec![
+            Column {
+                index: 0,
+                log_bits: 7,
+            },
+            Column {
+                index: 1,
+                log_bits: 7,
+            },
+        ],
         shifted: vec![0],
         transparent: vec![NOT_LAST],
         constraints: vec![
-            Constraint { degree: 3, eval: |v| v[3] * (v[2] + v[0] * v[0]) },
-            Constraint { degree: 2, eval: |v| v[1] * (v[1] + B128::ONE) },
+            Constraint {
+                degree: 3,
+                eval: |v| v[3] * (v[2] + v[0] * v[0]),
+            },
+            Constraint {
+                degree: 2,
+                eval: |v| v[1] * (v[1] + B128::ONE),
+            },
         ],
     }
 }
 
-fn transition_oracle(layout: &Layout, seed: u64, break_a: Option<usize>, break_b: Option<usize>) -> FieldBuffer<P> {
+fn transition_oracle(
+    layout: &Layout,
+    seed: u64,
+    break_a: Option<usize>,
+    break_b: Option<usize>,
+) -> FieldBuffer<P> {
     let shape = transition_shape();
-    let s = Shape { n: N, sides: [shape.columns.clone(), vec![]] };
+    let s = Shape {
+        n: N,
+        sides: [shape.columns.clone(), vec![]],
+    };
     let mut rng = StdRng::seed_from_u64(seed);
     let mut a = vec![B128::random(&mut rng)];
     for z in 1..1 << N {
@@ -151,14 +174,20 @@ fn transition_oracle(layout: &Layout, seed: u64, break_a: Option<usize>, break_b
 fn shifted_terms_read_the_next_row_across_packed_elements() {
     let layout = layout();
     let t = oracle(&layout, 5, None);
-    let s = Shape { n: N, sides: [shape().columns.clone(), vec![]] };
+    let s = Shape {
+        n: N,
+        sides: [shape().columns.clone(), vec![]],
+    };
     let mut rng = StdRng::seed_from_u64(6);
     let point: Vec<B128> = (0..N).map(|_| B128::random(&mut rng)).collect();
     let eqp = eq_scalars(&point);
     for c in &shape().columns {
         let col = read_column(&t, &s, c);
         let want: B128 = (0..(1 << N) - 1).map(|z| col[z + 1] * eqp[z]).sum();
-        let got: B128 = shifted_terms(N, c, &point, B128::ONE).iter().map(|term| term.evaluate(&t)).sum();
+        let got: B128 = shifted_terms(N, c, &point, B128::ONE)
+            .iter()
+            .map(|term| term.evaluate(&t))
+            .sum();
         assert_eq!(got, want, "column {c:?}");
     }
 }
@@ -170,15 +199,25 @@ fn batched_transition_and_public_columns_verify_and_violations_reject() {
     let t = transition_oracle(&layout, 7, None, None);
     let cells = ZCells::new(layout.extra_offset(), &shape);
     let mut transcript = ProverTranscript::new(Challenger::default());
-    for (k, c) in prove_zerocheck(&mut transcript, &t, &shape, &cells).iter().enumerate() {
+    for (k, c) in prove_zerocheck(&mut transcript, &t, &shape, &cells)
+        .iter()
+        .enumerate()
+    {
         assert!(c.holds_on(&t), "claim {k}");
     }
-    let prove = |t: &FieldBuffer<P>| prove_zero(&layout, t, &shape, StdRng::seed_from_u64(8)).unwrap();
+    let prove =
+        |t: &FieldBuffer<P>| prove_zero(&layout, t, &shape, StdRng::seed_from_u64(8)).unwrap();
     verify_zero(&layout, &shape, prove(&t)).unwrap();
     for z in [0, 77, (1 << N) - 1] {
         let bad = transition_oracle(&layout, 7, Some(z), None);
-        assert!(verify_zero(&layout, &shape, prove(&bad)).is_err(), "transition broken at row {z}");
+        assert!(
+            verify_zero(&layout, &shape, prove(&bad)).is_err(),
+            "transition broken at row {z}"
+        );
         let bad = transition_oracle(&layout, 7, None, Some(z));
-        assert!(verify_zero(&layout, &shape, prove(&bad)).is_err(), "booleanity broken at row {z}");
+        assert!(
+            verify_zero(&layout, &shape, prove(&bad)).is_err(),
+            "booleanity broken at row {z}"
+        );
     }
 }

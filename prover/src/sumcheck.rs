@@ -12,7 +12,7 @@ use binius_ip_prover::channel::IPProverChannel;
 
 use crate::B128;
 use anyhow::{anyhow, Result};
-use binius_field::{Field, arithmetic_traits::InvertOrZero};
+use binius_field::{arithmetic_traits::InvertOrZero, Field};
 
 /// The staircase mask's coefficients, in cell order `c, g[0][0..=D], g[1][0..=D], ...`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,7 +141,12 @@ pub fn prove<C: IPProverChannel<B128>>(
         acc = acc * r + mask.g_at(i, r);
         point.push(r);
     }
-    Bound { point, rho, mask_at_point: acc, final_value }
+    Bound {
+        point,
+        rho,
+        mask_at_point: acc,
+        final_value,
+    }
 }
 
 /// Runs the verifier's rounds from `claim`. Returns the bound point, `rho`, and the final value,

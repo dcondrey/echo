@@ -70,12 +70,27 @@ fn a_different_statement_rejects_the_proof() {
 /// The committed draft vectors still verify to their recorded verdicts.
 #[test]
 fn committed_vectors_keep_their_verdicts() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/ietf/vectors/echo-composite-toy.json");
-    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/ietf/vectors/echo-composite-toy.json"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let layout = toy_layout().unwrap();
     let st = toy_statement();
-    let unhex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
-    assert_eq!(doc["statement_hex"].as_str().unwrap(), observe_statement(&layout, &st).iter().map(|x| format!("{x:02x}")).collect::<String>());
+    let unhex = |s: &str| {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect::<Vec<u8>>()
+    };
+    assert_eq!(
+        doc["statement_hex"].as_str().unwrap(),
+        observe_statement(&layout, &st)
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect::<String>()
+    );
     let vectors = doc["vectors"].as_array().unwrap();
     let valid = unhex(vectors[0]["proof_hex"].as_str().unwrap());
     for v in vectors {

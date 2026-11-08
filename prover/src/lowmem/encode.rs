@@ -33,6 +33,19 @@ use super::mask::MaskSource;
 use crate::{B128, LOG_PAD, P};
 
 const RUN: usize = 4096;
+/// Columns per stage-1 task.
+const TASK: usize = 2048;
+
+struct SendPtr(*mut B128);
+
+impl SendPtr {
+    fn get(&self) -> *mut B128 {
+        self.0
+    }
+}
+// SAFETY: only used to hand disjoint ranges of one buffer to parallel tasks.
+unsafe impl Send for SendPtr {}
+unsafe impl Sync for SendPtr {}
 
 pub fn rev(l: usize, x: usize) -> usize {
     if l == 0 {
@@ -135,8 +148,6 @@ pub struct Workspace {
     n: usize,
     count: usize,
     pair: bool,
-    in_pi: Vec<B128>,
-    in_om: Vec<B128>,
 }
 
 /// One encoded chunk, borrowed from the workspace.
@@ -148,6 +159,14 @@ pub struct Chunk<'a> {
 }
 
 impl Workspace {
+    pub fn take_arena(&mut self) -> Vec<B128> {
+        std::mem::take(&mut self.arena)
+    }
+
+    pub fn put_arena(&mut self, arena: Vec<B128>) {
+        self.arena = arena;
+    }
+
     pub fn chunk(&self, a: usize) -> Chunk<'_> {
         let n = self.n;
         Chunk {
@@ -160,15 +179,13 @@ impl Workspace {
         }
     }
 
-    fn prepare(&mut self, count: usize, n: usize, pair: bool, need_om: bool) {
+    fn prepare(&mut self, count: usize, n: usize, pair: bool) {
         let need = count * n * (1 + pair as usize);
         if self.arena.len() < need {
             self.arena.resize(need, B128::ZERO);
         }
         self.arena[..need].fill(B128::ZERO);
         (self.n, self.count, self.pair) = (n, count, pair);
-        self.in_pi.resize(n, B128::ZERO);
-        self.in_om.resize(if need_om { n } else { 0 }, B128::ZERO);
     }
 }
 
@@ -317,48 +334,68 @@ impl Code {
         debug_assert!(c < 1 << r);
         let row = self.row(c, k, t);
         let pair = matches!(which, Which::Pair);
-        ws.prepare(1 << h, n, pair, !matches!(which, Which::Plain));
+        ws.prepare(1 << h, n, pair);
         let count = 1usize << h;
-        let Workspace {
-            arena,
-            in_pi,
-            in_om,
-            ..
-        } = ws;
-        let (z_pi, z_om) = arena[..count * n * (1 + pair as usize)].split_at_mut(count * n);
-        for b in 0..1usize << m {
-            let coef = row[b >> h];
-            if coef == B128::ZERO {
-                continue;
+        let run = n.min(TASK);
+        let arena = &mut ws.arena[..count * n * (1 + pair as usize)];
+        let base = SendPtr(arena.as_mut_ptr());
+        // Each task owns columns `[u0, u0 + run)` of every chunk, runs stage 1 over all input
+        // chunks and then stage 2 on those columns, with no synchronisation between inputs.
+        (0..n / run).into_par_iter().for_each(|i| {
+            let u0 = i * run;
+            // SAFETY: task `i` forms slices only of `[a n + u0, a n + u0 + run)` in the `pi`
+            // region and `[(count + a) n + u0, ..)` in the `omega` region for `a < count`;
+            // these are disjoint across tasks and inside `arena`, which outlives the loop.
+            let col = |region: usize, a: usize| unsafe {
+                std::slice::from_raw_parts_mut(base.get().add((region * count + a) * n + u0), run)
+            };
+            let mut zp: Vec<&mut [B128]> = (0..count).map(|a| col(0, a)).collect();
+            let mut zo: Vec<&mut [B128]> = if pair {
+                (0..count).map(|a| col(1, a)).collect()
+            } else {
+                Vec::new()
+            };
+            let mut bp = [B128::ZERO; TASK];
+            let mut bo = [B128::ZERO; TASK];
+            let (bp, bo) = (&mut bp[..run], &mut bo[..run]);
+            for b in 0..1usize << m {
+                let coef = row[b >> h];
+                if coef == B128::ZERO {
+                    continue;
+                }
+                let a = b & ((1 << h) - 1);
+                src.read_pi((b << cs) + u0, bp);
+                if let Which::PiPrime(gamma) = which {
+                    src.read_om((b << cs) + u0, bo);
+                    axpy_in_place(bp, bo, gamma);
+                } else if pair {
+                    src.read_om((b << cs) + u0, bo);
+                }
+                axpy_seq(zp[a], bp, coef);
+                if pair {
+                    axpy_seq(zo[a], bo, coef);
+                }
             }
-            let a = b & ((1 << h) - 1);
-            src.read_pi(b << cs, in_pi);
-            if let Which::PiPrime(gamma) = which {
-                src.read_om(b << cs, in_om);
-                axpy_in_place(in_pi, in_om, gamma);
-            } else if pair {
-                src.read_om(b << cs, in_om);
-            }
-            axpy(&mut z_pi[a * n..(a + 1) * n], in_pi, coef);
-            if pair {
-                axpy(&mut z_om[a * n..(a + 1) * n], in_om, coef);
-            }
-        }
-        for q in k..m {
-            let qq = q - k;
-            let half = 1usize << (h - 1 - qq);
-            let off = self.otf.twiddle(r + q, c << q);
-            for blk in 0..1usize << qq {
-                let tw = self.etab[(t << qq) | blk] + off;
-                let base = blk << (h - qq);
-                for a in base..base + half {
-                    pair_butterflies(z_pi, n, a, a + half, tw);
-                    if pair {
-                        pair_butterflies(z_om, n, a, a + half, tw);
+            for q in k..m {
+                let qq = q - k;
+                let half = 1usize << (h - 1 - qq);
+                let off = self.otf.twiddle(r + q, c << q);
+                for blk in 0..1usize << qq {
+                    let tw = self.etab[(t << qq) | blk] + off;
+                    let base = blk << (h - qq);
+                    for a in base..base + half {
+                        for z in [&mut zp, &mut zo] {
+                            if z.is_empty() {
+                                continue;
+                            }
+                            let (x, y) = z.split_at_mut(a + half);
+                            Self::butterflies(&mut *x[a], &mut *y[0], tw);
+                        }
                     }
                 }
             }
-        }
+        });
+        let (z_pi, z_om) = arena.split_at_mut(count * n);
         z_pi.par_chunks_mut(n)
             .enumerate()
             .for_each(|(a, v)| self.local_ntt(v, g0 + a));
@@ -370,26 +407,7 @@ impl Code {
     }
 }
 
-/// `butterflies` on the whole chunks `lo < hi` of the arena region `z` (chunks of `n`).
-fn pair_butterflies(z: &mut [B128], n: usize, lo: usize, hi: usize, t: B128) {
-    let (x, y) = z.split_at_mut(hi * n);
-    let (x, y) = (&mut x[lo * n..(lo + 1) * n], &mut y[..n]);
-    x.par_chunks_mut(1 << 12)
-        .zip(y.par_chunks_mut(1 << 12))
-        .for_each(|(l, h)| Code::butterflies(l, h, t));
-}
-
 /// `acc += coef * x`.
-fn axpy(acc: &mut [B128], x: &[B128], coef: B128) {
-    if acc.len() >= 1 << 13 {
-        acc.par_chunks_mut(1 << 12)
-            .zip(x.par_chunks(1 << 12))
-            .for_each(|(a, x)| axpy_seq(a, x, coef));
-    } else {
-        axpy_seq(acc, x, coef);
-    }
-}
-
 fn axpy_seq(acc: &mut [B128], x: &[B128], coef: B128) {
     if coef == B128::ONE {
         for (a, x) in acc.iter_mut().zip(x) {

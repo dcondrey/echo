@@ -41,7 +41,7 @@ fn main() -> Result<()> {
         None => rand::make_rng(),
     };
     // `--mask parrand` regenerates the opening mask as upstream's `par_rand` does (byte-identical
-    // to the upstream channel's proofs for a fixed `--seed`); the default is the ChaCha12 stream
+    // to the upstream channel's proofs for a fixed `--seed`); the default is the AES-256 counter-mode stream
     let mut cfg = echo_wave61_native_prover::lowmem::Config::default();
     if let Some(i) = argv.iter().position(|a| a == "--mask") {
         cfg.mask = match argv.get(i + 1).map(String::as_str) {

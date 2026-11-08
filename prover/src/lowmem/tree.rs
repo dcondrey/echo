@@ -193,6 +193,10 @@ impl Probe {
         }
     }
 
+    pub fn sub_log(&self) -> usize {
+        self.b
+    }
+
     pub fn branch(&self, tree: &Tree, idx: usize, vl: usize) -> Vec<Digest> {
         (0..self.log_len - vl)
             .map(|j| {

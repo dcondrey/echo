@@ -37,6 +37,11 @@ use super::{
 use crate::{committed_point, eq_scalars, Challenger, Layout, B128, LOG_PACKING, P};
 
 const TASK_LOG: usize = 13;
+/// Merkle layers are retained down to subtrees of this many levels; the rest of a queried leaf's
+/// branch is rebuilt from the leaves of its subtree.
+const SUBTREE_LOG: usize = 9;
+/// Leaves hashed and folded per tree block.
+const HASH_BLOCK_LOG: usize = 15;
 
 /// The process's current resident set in MiB (zero off macOS).
 fn resident_mib() -> f64 {
@@ -86,7 +91,7 @@ impl Default for Config {
             chunk_log: 17,
             accumulators: 8,
             keep: 0,
-            stream_rounds: 8,
+            stream_rounds: 4,
         }
     }
 }
@@ -323,41 +328,41 @@ impl<X: Transformation<B128, B128>> Ctx<'_, X> {
             .sum()
     }
 
-    /// The `j`-times folded tables, dense, in commitment order. Tasks run in parallel batches
-    /// whose results are scattered into the tables before the next batch starts.
-    fn materialize(&self, j: usize, wgt: &[B128], want_b: bool) -> (Vec<B128>, Vec<B128>) {
+    /// The `j`-times folded tables, dense, in commitment order, written to `a` (and `b`). Tasks
+    /// run in parallel batches whose results are scattered before the next batch starts.
+    fn materialize_into(&self, j: usize, wgt: &[B128], a: &mut [B128], mut b: Option<&mut [B128]>) {
         let (l, c) = (self.l, self.c());
-        let size = 1usize << (l - j);
-        let mut a = vec![B128::ZERO; size];
-        let mut b = if want_b {
-            vec![B128::ZERO; size]
-        } else {
-            Vec::new()
-        };
+        debug_assert_eq!(a.len(), 1 << (l - j));
         let ny = 1usize << (l - j - 1 - c);
         const BATCH: usize = 64;
         for t0 in (0..1usize << c).step_by(BATCH) {
             let accs: Vec<Acc> = (t0..(t0 + BATCH).min(1 << c))
                 .into_par_iter()
-                .map(|t| self.task(t, j, wgt, want_b))
+                .map(|t| self.task(t, j, wgt, b.is_some()))
                 .collect();
             for acc in &accs {
                 for x in 0..2 {
                     for y in 0..ny {
                         let at = (x << (l - j - 1)) | (y << c) | acc.y_lo;
                         a[at] = acc.a[x * ny + y];
-                        if want_b {
+                        if let Some(b) = b.as_deref_mut() {
                             b[at] = acc.b[x * ny + y];
                         }
                     }
                 }
             }
         }
-        (a, b)
+    }
+
+    fn materialize_a(&self, j: usize, wgt: &[B128]) -> Vec<B128> {
+        let mut a = vec![B128::ZERO; 1 << (self.l - j)];
+        self.materialize_into(j, wgt, &mut a, None);
+        a
     }
 }
 
-fn fold_dense(v: &mut Vec<B128>, c: B128) {
+/// Folds the first `len` entries of `v` by `c` into its first `len / 2`.
+fn fold_slice(v: &mut [B128], c: B128) {
     let half = v.len() / 2;
     let (lo, hi) = v.split_at_mut(half);
     lo.par_chunks_mut(1 << 12)
@@ -367,6 +372,11 @@ fn fold_dense(v: &mut Vec<B128>, c: B128) {
                 *l += c * (*l + *h);
             }
         });
+}
+
+fn fold_dense(v: &mut Vec<B128>, c: B128) {
+    fold_slice(v, c);
+    let half = v.len() / 2;
     v.truncate(half);
     if v.capacity() > 4 * half {
         v.shrink_to_fit();
@@ -420,37 +430,42 @@ struct Opening {
 }
 
 impl Opening {
-    fn new(tree: &Tree, b: usize, n_queries: usize, idx: Vec<usize>) -> Self {
+    fn new(tree: &Tree, n_queries: usize, idx: Vec<usize>) -> Self {
         let log_len = tree.log_len;
         Self {
             log_len,
             vl: verify_layer(n_queries, log_len),
             vals: vec![Vec::new(); idx.len()],
-            probe: Probe::new(log_len, b, tree.keep),
+            probe: Probe::new(log_len, log_len - tree.keep, tree.keep),
             idx,
         }
     }
 
-    /// Feeds block `blk`: its leaf digests and a function from leaf index to leaf values.
+    /// Feeds chunk `g` of `2^chunk_bits` leaves: `digests(start, n)` hashes the `n` leaves from
+    /// local leaf `start`, `leaf(i)` gives the values of global leaf `i`. Only the subtrees that
+    /// contain queried leaves are hashed.
     fn ingest(
         &mut self,
-        blk: usize,
-        b: usize,
-        digests: Vec<Digest>,
+        g: usize,
+        chunk_bits: usize,
+        digests: impl Fn(usize, usize) -> Vec<Digest>,
         leaf: impl Fn(usize) -> Vec<B128>,
     ) {
-        let mine: Vec<usize> = self
-            .idx
-            .iter()
-            .copied()
-            .filter(|&i| i >> b == blk)
-            .collect();
+        let sub = self.probe.sub_log();
+        let mut subs = Vec::new();
         for (q, &i) in self.idx.iter().enumerate() {
-            if i >> b == blk {
+            if i >> chunk_bits == g {
                 self.vals[q] = leaf(i);
+                subs.push(i >> sub);
             }
         }
-        self.probe.ingest(blk, digests, &mine, self.vl);
+        subs.sort_unstable();
+        subs.dedup();
+        for s in subs {
+            let mine: Vec<usize> = self.idx.iter().copied().filter(|&i| i >> sub == s).collect();
+            let start = (s << sub) - (g << chunk_bits);
+            self.probe.ingest(s, digests(start, 1 << sub), &mine, self.vl);
+        }
     }
 }
 
@@ -595,11 +610,16 @@ impl<'a> Channel<'a> {
         let code = Code::new(l, r, cs);
         let log_len = l + r;
         let vl = verify_layer(self.fri.n_queries, log_len);
-        let mut tb = TreeBuilder::new(log_len, cs, self.cfg.keep.max(vl));
+        let keep = self.cfg.keep.max(vl).max(log_len.saturating_sub(SUBTREE_LOG));
+        let bb = cs.min(HASH_BLOCK_LOG);
+        let mut tb = TreeBuilder::new(log_len, bb, keep);
         let all: Vec<usize> = (0..code.n_chunks()).collect();
         let src = Src { t, mask: &mask, l };
         self.for_chunks(&code, src, Which::Pair, &all, |_, o| {
-            tb.push(hash_pairs(&o.pi, &o.om));
+            for s in 0..1usize << (cs - bb) {
+                let range = s << bb..(s + 1) << bb;
+                tb.push(hash_pairs(&o.pi[range.clone()], &o.om[range]));
+            }
         });
         let tree0 = tb.finish();
         self.tr.message().write(&tree0.root);
@@ -723,14 +743,19 @@ impl<'a> Channel<'a> {
         // Phase A: sumcheck on <pi', combined>.
         let mut claim = (B128::ONE + gamma) * s_pi + gamma * sigma;
         let mut chal_a: Vec<B128> = Vec::with_capacity(l);
-        let mut tab: Option<(Vec<B128>, Vec<B128>)> = None;
+        // The dense tables live in the encode arena, which is idle here.
+        let size0 = 1usize << (l - ks);
+        let mut arena = self.ws.take_arena();
+        if arena.len() < 2 * size0 {
+            arena.resize(2 * size0, B128::ZERO);
+        }
+        let mut len = 0usize; // zero until the tables are dense
         for _ in 0..l {
-            let (y1, yi) = match &tab {
-                None => {
-                    self.omega_passes += 1;
-                    ctx.product_sums(chal_a.len(), &weights(&chal_a))
-                }
-                Some((a, b)) => product_sums_dense(a, b),
+            let (y1, yi) = if len == 0 {
+                self.omega_passes += 1;
+                ctx.product_sums(chal_a.len(), &weights(&chal_a))
+            } else {
+                product_sums_dense(&arena[..len], &arena[size0..size0 + len])
             };
             let y0 = claim - y1;
             let coeffs = RoundCoeffs(vec![y0, y1 - y0 - yi, yi]);
@@ -738,20 +763,19 @@ impl<'a> Channel<'a> {
             let c = self.sample();
             claim = coeffs.evaluate(&c);
             chal_a.push(c);
-            match &mut tab {
-                Some((a, b)) => {
-                    fold_dense(a, c);
-                    fold_dense(b, c);
-                }
-                None if chal_a.len() == ks => {
-                    self.omega_passes += 1;
-                    tab = Some(ctx.materialize(ks, &weights(&chal_a), true));
-                }
-                None => {}
+            if len > 0 {
+                fold_slice(&mut arena[..len], c);
+                fold_slice(&mut arena[size0..size0 + len], c);
+                len /= 2;
+            } else if chal_a.len() == ks {
+                self.omega_passes += 1;
+                let (a, rest) = arena.split_at_mut(size0);
+                ctx.materialize_into(ks, &weights(&chal_a), a, Some(&mut rest[..size0]));
+                len = size0;
             }
         }
-        let alpha = tab.as_ref().expect("dense tables").0[0];
-        drop(tab);
+        let alpha = arena[0];
+        self.ws.put_arena(arena);
         self.send_many(&[alpha]);
         self.lap("phase A");
 
@@ -799,10 +823,15 @@ impl<'a> Channel<'a> {
                     let code = Code::new(l, r, cs1);
                     let log_len = l + r - a0;
                     let vl = verify_layer(self.fri.n_queries, log_len);
-                    let mut tb = TreeBuilder::new(log_len, cs1 - a0, self.cfg.keep.max(vl));
+                    let keep = self.cfg.keep.max(vl).max(log_len.saturating_sub(SUBTREE_LOG));
+                    let bb = (cs1 - a0).min(HASH_BLOCK_LOG);
+                    let mut tb = TreeBuilder::new(log_len, bb, keep);
                     let all: Vec<usize> = (0..code.n_chunks()).collect();
                     self.for_chunks(&code, src, Which::PiPrime(gamma), &all, |_, o| {
-                        tb.push(hash_leaves(&o.pi, 1 << a0));
+                        for s in 0..1usize << (cs1 - a0 - bb) {
+                            let range = (s << bb) << a0..((s + 1) << bb) << a0;
+                            tb.push(hash_leaves(&o.pi[range], 1 << a0));
+                        }
                     });
                     let tree = tb.finish();
                     self.tr.message().write(&tree.root);
@@ -843,7 +872,7 @@ impl<'a> Channel<'a> {
                     Some(tbl) => fold_dense(tbl, c),
                     None if chal_b.len() == ks_b => {
                         self.omega_passes += 1;
-                        dense = Some(ctx.materialize(ks_b, &weights(&chal_b), false).0);
+                        dense = Some(ctx.materialize_a(ks_b, &weights(&chal_b)));
                     }
                     None => {}
                 }
@@ -862,31 +891,35 @@ impl<'a> Channel<'a> {
             .collect();
         let tree1 = tree1.expect("pi' committed");
         let cs0 = self.cs();
-        let mut op0 = Opening::new(&st.tree0, cs0, nq, xs.clone());
-        let mut op1 = Opening::new(&tree1, cs1 - a0, nq, xs.iter().map(|x| x >> a0).collect());
+        let mut op0 = Opening::new(&st.tree0, nq, xs.clone());
+        let mut op1 = Opening::new(&tree1, nq, xs.iter().map(|x| x >> a0).collect());
         let code0 = Code::new(l, r, cs0);
         let mut hits: Vec<usize> = xs.iter().map(|x| x >> cs0).collect();
         hits.sort_unstable();
         hits.dedup();
         let both = cs0 == cs1;
         self.for_chunks(&code0, src, Which::Pair, &hits, |g, o| {
-            op0.ingest(g, cs0, hash_pairs(&o.pi, &o.om), |x| {
-                let u = x & ((1 << cs0) - 1);
-                vec![o.pi[u], o.om[u]]
-            });
+            op0.ingest(
+                g,
+                cs0,
+                |start, n| hash_pairs(&o.pi[start..start + n], &o.om[start..start + n]),
+                |x| {
+                    let u = x & ((1 << cs0) - 1);
+                    vec![o.pi[u], o.om[u]]
+                },
+            );
             if both {
-                let pip: Vec<B128> =
-                    o.pi.iter()
-                        .zip(o.om)
-                        .map(|(&p, &q)| p + gamma * (p + q))
-                        .collect();
+                let pip = |u: usize| o.pi[u] + gamma * (o.pi[u] + o.om[u]);
                 op1.ingest(
                     g,
                     cs0 - a0,
-                    hash_leaves(&pip, 1 << a0),
+                    |start, n| {
+                        let v: Vec<B128> = ((start << a0)..((start + n) << a0)).map(pip).collect();
+                        hash_leaves(&v, 1 << a0)
+                    },
                     |y| {
                         let u = (y << a0) & ((1 << cs0) - 1);
-                        pip[u..u + (1 << a0)].to_vec()
+                        (u..u + (1 << a0)).map(pip).collect()
                     },
                 );
             }
@@ -897,10 +930,15 @@ impl<'a> Channel<'a> {
             hits1.sort_unstable();
             hits1.dedup();
             self.for_chunks(&code1, src, Which::PiPrime(gamma), &hits1, |g, o| {
-                op1.ingest(g, cs1 - a0, hash_leaves(&o.pi, 1 << a0), |y| {
-                    let u = (y << a0) & ((1 << cs1) - 1);
-                    o.pi[u..u + (1 << a0)].to_vec()
-                });
+                op1.ingest(
+                    g,
+                    cs1 - a0,
+                    |start, n| hash_leaves(&o.pi[start << a0..(start + n) << a0], 1 << a0),
+                    |y| {
+                        let u = (y << a0) & ((1 << cs1) - 1);
+                        o.pi[u..u + (1 << a0)].to_vec()
+                    },
+                );
             });
         }
         self.lap("query recompute");

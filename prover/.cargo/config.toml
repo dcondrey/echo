@@ -1,0 +1,3 @@
+[build]
+# the `aes` crate uses the ARMv8 AES instructions (detected at run time) only with this cfg
+rustflags = ["--cfg", "aes_armv8"]

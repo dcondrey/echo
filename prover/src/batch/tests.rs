@@ -310,3 +310,75 @@ fn the_summand_meets_the_slice_only_in_its_top_rounds_and_only_through_tau() {
         "a claimed cell is read from the first round"
     );
 }
+
+/// Streaming the first element rounds in small chunks gives the rounds of the whole tables.
+#[test]
+fn streamed_element_rounds_match_the_whole_tables() {
+    let layout = layout();
+    let t = oracle(&layout, 5);
+    let mut rng = StdRng::seed_from_u64(7);
+    let claims: Vec<Claim> = SPECS
+        .iter()
+        .map(|&spec| {
+            let term = eval_term(
+                spec,
+                rand_point(&mut rng, LOG_PACKING),
+                rand_point(&mut rng, spec.log_len),
+            );
+            let value = term.evaluate(&t);
+            Claim {
+                terms: vec![term],
+                value,
+            }
+        })
+        .collect();
+    // terms sharing a bit point, and cell terms, are one summand of the bit rounds
+    let mut claims = claims;
+    let shared = rand_point(&mut rng, LOG_PACKING);
+    let mut extra: Vec<Term> = SPECS[..2]
+        .iter()
+        .map(|&spec| {
+            Term::single(
+                spec,
+                BitPart::Eq(shared.clone()),
+                rand_point(&mut rng, spec.log_len),
+            )
+        })
+        .collect();
+    extra.extend([7, 100, 3].map(|cell| Term::cell(cell, B128::random(&mut rng))));
+    claims.push(Claim {
+        terms: extra,
+        value: B128::ZERO,
+    });
+    let mu = B128::random(&mut rng);
+    let challenges = rand_point(&mut rng, layout.n_bit_vars());
+    let rounds = |log_table: usize, log_chunk: usize| -> Vec<Vec<B128>> {
+        let (terms, _) = weighted_terms(&claims, mu);
+        let mut prover = if log_table == usize::MAX {
+            BatchProver::cube(&layout, &t, terms)
+        } else {
+            BatchProver::new(&layout, &t, terms)
+        };
+        prover.log_table = log_table;
+        prover.log_chunk = log_chunk;
+        challenges
+            .iter()
+            .map(|&r| {
+                let coeffs = prover.round();
+                prover.bind(r);
+                coeffs
+            })
+            .collect()
+    };
+    let want = rounds(usize::MAX, LOG_ELEM_CHUNK);
+    assert_eq!(rounds(layout.log_elems, LOG_ELEM_CHUNK), want);
+    for log_chunk in [1, 3, 7, layout.log_elems] {
+        for n_stream in 1..=log_chunk {
+            assert_eq!(
+                rounds(layout.log_elems - n_stream, log_chunk),
+                want,
+                "chunk 2^{log_chunk}, {n_stream} streamed rounds"
+            );
+        }
+    }
+}

@@ -11,18 +11,27 @@
 //! becomes a [`Claim`] on the cells.
 
 use binius_core::word::Word;
-use binius_field::{Field, Rijndael8b as B8};
+use binius_field::{
+    util::expand_subset_sums_array, BinaryField1b as B1, ExtensionField, Field, PackedField,
+    PackedRijndael64x8b, Rijndael8b as B8, WideMul,
+};
 use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
-use binius_math::{univariate::EvaluationDomain, BinarySubspace, FieldBuffer};
-use binius_prover::protocols::bitand::sumcheck_round_messages::univariate_round_message_extension_domain;
+use binius_math::{
+    multilinear::eq::eq_ind_partial_eval, univariate::EvaluationDomain, BinarySubspace, FieldBuffer,
+};
+use binius_prover::protocols::bitand::{
+    sumcheck_round_messages::univariate_round_message_extension_domain, NTTLookup,
+};
 use binius_utils::rayon::prelude::*;
-use binius_verifier::config::PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES;
+use binius_verifier::{
+    config::PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES, protocols::bitand::ROWS_PER_HYPERCUBE_VERTEX,
+};
 
 use anyhow::{anyhow, ensure, Result};
 
 use crate::{
-    batch::{eq, Claim, EqIndex, Term},
+    batch::{eq, Claim, EqIndex, Pool, Term},
     relation::{lagrange_byte_tables, operand_word, Domain},
     sumcheck::{self, Mask, RoundProver},
     B128, P,
@@ -150,16 +159,206 @@ fn add_arrays<const N: usize>(mut x: [B128; N], y: [B128; N]) -> [B128; N] {
     x
 }
 
+/// The A and B operand words of one AND-check, read slice by slice (`C = A & B` is derived).
+pub trait Operands: Sync {
+    /// Words before the zero rows that pad the constraint axis.
+    fn len(&self) -> usize;
+
+    /// Writes the words `start..start + a.len()` into `a` and `b` (zero past [`Self::len`]). With
+    /// `check`, fails if `A & B != C` on one of them.
+    fn read(&self, start: usize, a: &mut [Word], b: &mut [Word], check: bool) -> Result<()>;
+}
+
+impl Operands for [Vec<Word>; 2] {
+    fn len(&self) -> usize {
+        self[0].len()
+    }
+
+    fn read(&self, start: usize, a: &mut [Word], b: &mut [Word], _check: bool) -> Result<()> {
+        for (out, col) in [a, b].into_iter().zip(self) {
+            let have = col.len().saturating_sub(start).min(out.len());
+            out[..have].copy_from_slice(&col[start.min(col.len())..][..have]);
+            out[have..].fill(Word(0));
+        }
+        Ok(())
+    }
+}
+
+/// A domain's relations: constraint `(j << lb) + b` is relation `j` on block `b`.
+pub(crate) struct DomainOperands<'a>(pub &'a Domain);
+
+impl Operands for DomainOperands<'_> {
+    fn len(&self) -> usize {
+        self.0.rels.len() << self.0.lb
+    }
+
+    fn read(&self, start: usize, a: &mut [Word], b: &mut [Word], check: bool) -> Result<()> {
+        let d = self.0;
+        for (t, (aw, bw)) in a.iter_mut().zip(b.iter_mut()).enumerate() {
+            let idx = start + t;
+            let (j, blk) = (idx >> d.lb, idx & (d.n_blocks() - 1));
+            let Some(r) = d.rels.get(j) else {
+                (*aw, *bw) = (Word(0), Word(0));
+                continue;
+            };
+            let (av, bv) = (operand_word(d, &r[0], blk), operand_word(d, &r[1], blk));
+            if check {
+                ensure!(
+                    av & bv == operand_word(d, &r[2], blk),
+                    "{}: relation {j} fails on block {blk}",
+                    d.name
+                );
+            }
+            (*aw, *bw) = (Word(av), Word(bv));
+        }
+        Ok(())
+    }
+}
+
+/// Words per slice a worker reads and holds.
+const LOG_READ: usize = 12;
+/// The rounds are streamed from the operands until the folded table has at most this many rows.
+const LOG_TABLE: usize = 19;
+/// Upstream's chunk of words: 3 fixed small and 4 fixed large zerocheck coordinates.
+const LOG_UPSTREAM_CHUNK: usize = PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES.len() + 4;
+
+#[derive(Clone, Copy)]
+struct Tuning {
+    log_read: usize,
+    log_table: usize,
+}
+
+const TUNING: Tuning = Tuning {
+    log_read: LOG_READ,
+    log_table: LOG_TABLE,
+};
+
+/// Multiplication by a constant of `B128` on `B8` inputs, as one table over the input's bytes
+/// (upstream's private `B8ToExtMulMap`).
+struct B8ToExtMulMap {
+    lookup: [B128; 256],
+}
+
+impl B8ToExtMulMap {
+    fn new(val: B128) -> Self {
+        let basis_images: [B128; 8] =
+            std::array::from_fn(|i| B128::from(<B8 as ExtensionField<B1>>::basis(i)) * val);
+        Self {
+            lookup: expand_subset_sums_array(basis_images),
+        }
+    }
+}
+
+/// Upstream's univariate round message from streamed words: the loop of
+/// `univariate_round_message_extension_domain`, one upstream chunk (128 words) per task, reading
+/// the words of the chunk only. Chunks past the end read as zero rows, which add nothing. An axis
+/// shorter than one chunk is repeated across it by upstream, so that case passes its (tiny)
+/// columns to upstream itself.
+fn univariate_message<O: Operands>(
+    ops: &O,
+    log_n: usize,
+    big: &[B128],
+) -> Result<[B128; ROWS_PER_HYPERCUBE_VERTEX]> {
+    let domain = BinarySubspace::<B8>::with_dim(Word::LOG_BITS + 1);
+    let len = ops.len();
+    if log_n < LOG_UPSTREAM_CHUNK {
+        let (mut a, mut b) = (vec![Word(0); len], vec![Word(0); len]);
+        ops.read(0, &mut a, &mut b, true)?;
+        return Ok(univariate_round_message_extension_domain::<B128>(
+            log_n, &a, &b, big, &domain,
+        ));
+    }
+    const CHUNK: usize = 1 << LOG_UPSTREAM_CHUNK;
+    const N_SMALL: usize = PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES.len();
+    const N_LARGE: usize = CHUNK / (1 << N_SMALL);
+    let ntt = NTTLookup::new(&domain);
+    let eq_small: Vec<PackedRijndael64x8b> =
+        eq_ind_partial_eval::<B8>(&PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES)
+            .iter_scalars()
+            .map(PackedRijndael64x8b::broadcast)
+            .collect();
+    let (fixed, extra) = big.split_at(LOG_UPSTREAM_CHUNK - N_SMALL);
+    let outer: Vec<B8ToExtMulMap> = eq_ind_partial_eval::<B128>(fixed)
+        .iter_scalars()
+        .map(B8ToExtMulMap::new)
+        .collect();
+    debug_assert_eq!((eq_small.len(), outer.len()), (1 << N_SMALL, N_LARGE));
+    let eq_extra = EqIndex::new(extra);
+    (0..len.div_ceil(CHUNK))
+        .into_par_iter()
+        .with_min_len(32)
+        .map(|ci| -> Result<[B128; ROWS_PER_HYPERCUBE_VERTEX]> {
+            let (mut a, mut b) = ([Word(0); CHUNK], [Word(0); CHUNK]);
+            ops.read(ci * CHUNK, &mut a, &mut b, true)?;
+            let mut acc = [B128::ZERO; ROWS_PER_HYPERCUBE_VERTEX];
+            let n_inner = eq_small.len();
+            for (map, (a, b)) in outer
+                .iter()
+                .zip(a.chunks_exact(n_inner).zip(b.chunks_exact(n_inner)))
+            {
+                let mut summed = <PackedRijndael64x8b as WideMul>::Output::default();
+                for ((&ai, &bi), w) in a.iter().zip(b).zip(&eq_small) {
+                    let ci = ai & bi;
+                    let (la, lb, lc) = (ntt.ntt(ai), ntt.ntt(bi), ntt.ntt(ci));
+                    summed += PackedRijndael64x8b::wide_mul(la * lb - lc, *w);
+                }
+                for (x, s) in acc
+                    .iter_mut()
+                    .zip(PackedRijndael64x8b::reduce(summed).into_iter())
+                {
+                    *x += map.lookup[s.val() as usize];
+                }
+            }
+            let w = eq_extra.at(ci);
+            Ok(acc.map(|x| x * w))
+        })
+        .try_reduce(
+            || [B128::ZERO; ROWS_PER_HYPERCUBE_VERTEX],
+            |mut x, y| {
+                for (u, v) in x.iter_mut().zip(y) {
+                    *u += v;
+                }
+                Ok(x)
+            },
+        )
+}
+
+/// Streaming scratch of one worker: a slice of the operand words and the folded rows of it.
+struct Scratch {
+    a: Vec<Word>,
+    b: Vec<Word>,
+    rows: Vec<[B128; 3]>,
+}
+
+impl Scratch {
+    fn new(n: usize) -> Self {
+        Self {
+            a: vec![Word(0); n],
+            b: vec![Word(0); n],
+            rows: vec![[B128::ZERO; 3]; n],
+        }
+    }
+}
+
 /// The rounds over `y`, low coordinate first. With `eq(r, y)` split as
 /// `eq(r_(<k), c_(<k)) eq(r_k, X) E_k(y_(>k))`, round `k` sums `q(X) = sum E_k (A* B* + C*)` in
 /// coefficient form and multiplies by `eq(r_k, X) = 1 + r_k + X`. Round 0 folds the operand words
-/// on the fly (`fold` is linear over XOR, so `Op(X) = fold(w_0) + X fold(w_0 ^ w_1)`); binding it
-/// materializes the half-size tables with `Op* = Op + c_0 (1 + c_0) r_Op` folded in.
-struct Rounds<'a> {
-    words: [&'a [Word]; 2],
+/// on the fly (`fold` is linear over XOR, so `Op(X) = fold(w_0) + X fold(w_0 ^ w_1)`).
+///
+/// The first `n_stream` rounds never hold the operands: each re-reads them in slices, folds the
+/// slice's words by the challenges bound so far (`Op*_k = sum_s eq(c, s) fold(w_s) + kappa`, with
+/// `kappa = c_0 (1 + c_0) r_Op`) and sums its pairs. Binding the last of them materializes the
+/// rows, which fit by then, with `Op* = Op + c_0 (1 + c_0) r_Op` folded in.
+struct Rounds<'a, O> {
+    ops: &'a O,
+    pool: Pool<Scratch>,
     tables: [[B128; 256]; 8],
-    /// `(A*, B*, C*)` per row after round 0.
-    ops: Vec<[B128; 3]>,
+    /// `(A*, B*, C*)` per row once the streamed rounds are bound.
+    rows: Vec<[B128; 3]>,
+    /// The challenges of the streamed rounds bound so far.
+    cs: Vec<B128>,
+    n_stream: usize,
+    log_read: usize,
     log_n: usize,
     r: Vec<B128>,
     r_op: [B128; 3],
@@ -172,54 +371,112 @@ struct Rounds<'a> {
     t0: f64,
 }
 
-impl Rounds<'_> {
-    /// Round 0's words of pair `i`: `(A, B, C)` at rows `2i`, `2i + 1`, zero past the end.
-    #[inline]
-    fn pair(&self, i: usize) -> [[u64; 2]; 3] {
-        let [a, b] = self.words;
-        let at = |t: &[Word], j: usize| t.get(j).map_or(0, |w| w.0);
-        let (a0, a1, b0, b1) = (at(a, 2 * i), at(a, 2 * i + 1), at(b, 2 * i), at(b, 2 * i + 1));
-        [[a0, a1], [b0, b1], [a0 & b0, a1 & b1]]
+impl<O: Operands> Rounds<'_, O> {
+    /// Words per slice.
+    fn slice(&self) -> usize {
+        1usize << self.log_read.min(self.log_n)
+    }
+
+    /// Sums `f` over the slices in parallel, each worker borrowing a pooled scratch.
+    fn sum_slices<const N: usize>(
+        &self,
+        f: impl Fn(&mut Scratch, usize) -> [B128; N] + Sync + Send,
+    ) -> [B128; N] {
+        (0..(1usize << self.log_n) / self.slice())
+            .into_par_iter()
+            .with_min_len(16)
+            .map(|i| self.pool.with(|sc| f(sc, i)))
+            .reduce(|| [B128::ZERO; N], add_arrays)
+    }
+
+    fn read(&self, sc: &mut Scratch, slice: usize) {
+        let n = sc.a.len();
+        self.ops
+            .read(slice * n, &mut sc.a, &mut sc.b, false)
+            .expect("the univariate round checked the operands");
+    }
+
+    /// Folds the slice's words by `cs` into `sc.rows[..n >> cs.len()]`.
+    fn fold_rows(&self, sc: &mut Scratch, cs: &[B128]) {
+        let t = &self.tables;
+        let Scratch { a, b, rows } = sc;
+        for ((row, &a), &b) in rows.iter_mut().zip(a.iter()).zip(b.iter()) {
+            *row = [fold(a.0, t), fold(b.0, t), fold(a.0 & b.0, t)];
+        }
+        let mut len = rows.len();
+        for &c in cs {
+            for i in 0..len / 2 {
+                let (x, y) = (rows[2 * i], rows[2 * i + 1]);
+                rows[i] = std::array::from_fn(|o| x[o] + c * (x[o] + y[o]));
+            }
+            len /= 2;
+        }
+        if let Some(&c0) = cs.first() {
+            let kappa = self.r_op.map(|r| c0 * (B128::ONE + c0) * r);
+            for row in &mut rows[..len] {
+                for (v, k) in row.iter_mut().zip(kappa) {
+                    *v += k;
+                }
+            }
+        }
+    }
+
+    fn materialize(&mut self) {
+        let k = self.cs.len();
+        let n = self.slice();
+        let mut rows = vec![[B128::ZERO; 3]; 1 << (self.log_n - k)];
+        rows.par_chunks_mut(n >> k)
+            .enumerate()
+            .with_min_len(8)
+            .for_each(|(i, out)| {
+                self.pool.with(|sc| {
+                    self.read(sc, i);
+                    self.fold_rows(sc, &self.cs);
+                    out.copy_from_slice(&sc.rows[..n >> k]);
+                })
+            });
+        self.rows = rows;
     }
 }
 
-impl RoundProver for Rounds<'_> {
+impl<O: Operands> RoundProver for Rounds<'_, O> {
     fn round(&mut self) -> Vec<B128> {
         let clock = std::time::Instant::now();
         // E_k = eq(r_(>k), .) as two half tables, one product per pair, never materialised
         let e = EqIndex::new(&self.r[self.k + 1..]);
-        let n_pairs = 1usize << (self.log_n - 1 - self.k);
-        let q: Vec<B128> = if self.k == 0 {
+        let k = self.k;
+        let q: Vec<B128> = if k == 0 {
             let [ra, rb, rc] = self.r_op;
             let t = &self.tables;
+            let n_pairs = self.slice() / 2;
             // P00, P01, P11, sum E a0, sum E b0, sum E alpha1, sum E beta1
-            let s = (0..n_pairs)
-                .into_par_iter()
-                .with_min_len(1 << 12)
-                .fold(
-                    || [B128::ZERO; 7],
-                    |acc, i| {
-                        let [[a0w, a1w], [b0w, b1w], [c0w, c1w]] = self.pair(i);
-                        let (a0, b0, c0) = (fold(a0w, t), fold(b0w, t), fold(c0w, t));
-                        let al = fold(a0w ^ a1w, t) + ra;
-                        let be = fold(b0w ^ b1w, t) + rb;
-                        let ga = fold(c0w ^ c1w, t) + rc;
-                        let w = e.at(i);
-                        add_arrays(
-                            acc,
-                            [
-                                w * (a0 * b0 + c0),
-                                w * (a0 * be + b0 * al + ga),
-                                w * (al * be),
-                                w * a0,
-                                w * b0,
-                                w * al,
-                                w * be,
-                            ],
-                        )
-                    },
-                )
-                .reduce(|| [B128::ZERO; 7], add_arrays);
+            let s = self.sum_slices(|sc, slice| {
+                self.read(sc, slice);
+                let mut acc = [B128::ZERO; 7];
+                for p in 0..n_pairs {
+                    let (a0w, a1w) = (sc.a[2 * p].0, sc.a[2 * p + 1].0);
+                    let (b0w, b1w) = (sc.b[2 * p].0, sc.b[2 * p + 1].0);
+                    let (c0w, c1w) = (a0w & b0w, a1w & b1w);
+                    let (a0, b0, c0) = (fold(a0w, t), fold(b0w, t), fold(c0w, t));
+                    let al = fold(a0w ^ a1w, t) + ra;
+                    let be = fold(b0w ^ b1w, t) + rb;
+                    let ga = fold(c0w ^ c1w, t) + rc;
+                    let w = e.at(slice * n_pairs + p);
+                    acc = add_arrays(
+                        acc,
+                        [
+                            w * (a0 * b0 + c0),
+                            w * (a0 * be + b0 * al + ga),
+                            w * (al * be),
+                            w * a0,
+                            w * b0,
+                            w * al,
+                            w * be,
+                        ],
+                    );
+                }
+                acc
+            });
             // A* = a0 + X alpha1 + X^2 r_A, and alike; sum E = 1
             vec![
                 s[0],
@@ -229,28 +486,39 @@ impl RoundProver for Rounds<'_> {
                 ra * rb,
             ]
         } else {
-            let o = &self.ops;
-            let s = (0..n_pairs)
-                .into_par_iter()
-                .with_min_len(1 << 12)
-                .fold(
-                    || [B128::ZERO; 3],
-                    |acc, i| {
-                        let [a0, b0, c0] = o[2 * i];
-                        let [a1, b1, c1] = o[2 * i + 1];
-                        let (da, db) = (a0 + a1, b0 + b1);
-                        let w = e.at(i);
-                        add_arrays(
-                            acc,
-                            [
-                                w * (a0 * b0 + c0),
-                                w * (a0 * db + b0 * da + c0 + c1),
-                                w * (da * db),
-                            ],
-                        )
-                    },
-                )
-                .reduce(|| [B128::ZERO; 3], add_arrays);
+            let pair_sums = |o: &[[B128; 3]], first: usize, acc: [B128; 3]| {
+                let mut acc = acc;
+                for (p, pair) in o.chunks_exact(2).enumerate() {
+                    let [a0, b0, c0] = pair[0];
+                    let [a1, b1, c1] = pair[1];
+                    let (da, db) = (a0 + a1, b0 + b1);
+                    let w = e.at(first + p);
+                    acc = add_arrays(
+                        acc,
+                        [
+                            w * (a0 * b0 + c0),
+                            w * (a0 * db + b0 * da + c0 + c1),
+                            w * (da * db),
+                        ],
+                    );
+                }
+                acc
+            };
+            let s = if k < self.n_stream {
+                let n_pairs = (self.slice() >> k) / 2;
+                let cs = &self.cs;
+                self.sum_slices(|sc, slice| {
+                    self.read(sc, slice);
+                    self.fold_rows(sc, cs);
+                    pair_sums(&sc.rows[..2 * n_pairs], slice * n_pairs, [B128::ZERO; 3])
+                })
+            } else {
+                self.rows
+                    .par_chunks(1 << 13)
+                    .enumerate()
+                    .map(|(i, o)| pair_sums(o, i << 12, [B128::ZERO; 3]))
+                    .reduce(|| [B128::ZERO; 3], add_arrays)
+            };
             s.to_vec()
         };
         // eqp (1 + r_k + X) q(X) + mu prefix X
@@ -269,22 +537,14 @@ impl RoundProver for Rounds<'_> {
 
     fn bind(&mut self, c: B128) {
         let clock = std::time::Instant::now();
-        if self.k == 0 {
-            let t = &self.tables;
-            let kappa = self.r_op.map(|r| c * (B128::ONE + c) * r);
-            self.ops = (0..1usize << (self.log_n - 1))
-                .into_par_iter()
-                .with_min_len(1 << 12)
-                .map(|i| {
-                    let p = self.pair(i);
-                    std::array::from_fn(|o| {
-                        fold(p[o][0], t) + c * fold(p[o][0] ^ p[o][1], t) + kappa[o]
-                    })
-                })
-                .collect();
+        if self.k < self.n_stream {
+            self.cs.push(c);
+            if self.cs.len() == self.n_stream {
+                self.materialize();
+            }
         } else {
-            self.ops = self
-                .ops
+            self.rows = self
+                .rows
                 .par_chunks_exact(2)
                 .with_min_len(1 << 12)
                 .map(|p| std::array::from_fn(|o| p[0][o] + c * (p[0][o] + p[1][o])))
@@ -310,9 +570,24 @@ pub fn prove<C: IPProverChannel<B128>>(
     cells: AndCells,
     ab: &[Vec<Word>; 2],
 ) -> AndEnd {
-    let [a, b] = ab;
-    assert_eq!(a.len(), b.len());
-    let log_n = a.len().next_power_of_two().trailing_zeros() as usize;
+    assert_eq!(ab[0].len(), ab[1].len());
+    prove_with(channel, oracle, cells, ab, TUNING).expect("in-memory operands are not checked")
+}
+
+fn prove_with<C: IPProverChannel<B128>, O: Operands>(
+    channel: &mut C,
+    oracle: &FieldBuffer<P>,
+    cells: AndCells,
+    ops: &O,
+    tuning: Tuning,
+) -> Result<AndEnd> {
+    let log_n = ops.len().next_power_of_two().trailing_zeros() as usize;
+    let n_stream = log_n.saturating_sub(tuning.log_table).max(1);
+    assert!(
+        n_stream <= tuning.log_read.min(log_n),
+        "a slice of 2^{} words cannot stream {n_stream} rounds",
+        tuning.log_read
+    );
     let mut steps = Vec::new();
     let mut clock = std::time::Instant::now();
     let mut lap = |name: &'static str| {
@@ -320,13 +595,7 @@ pub fn prove<C: IPProverChannel<B128>>(
         clock = std::time::Instant::now();
     };
     let big = channel.sample_many(n_big(log_n));
-    let msg = univariate_round_message_extension_domain::<B128>(
-        log_n,
-        a,
-        b,
-        &big,
-        &BinarySubspace::<B8>::with_dim(Word::LOG_BITS + 1),
-    );
+    let msg = univariate_message(ops, log_n, &big)?;
     let m = cell_values(oracle, cells.m(), 64);
     let sent: Vec<B128> = msg.iter().zip(&m).map(|(&x, &y)| x + y).collect();
     channel.send_many(&sent);
@@ -336,9 +605,16 @@ pub fn prove<C: IPProverChannel<B128>>(
     let mu: B128 = we.iter().zip(&m).map(|(&w, &v)| w * v).sum();
     let r = zerocheck_point(big, log_n);
     let mut rounds = Rounds {
-        words: [a, b],
+        ops,
+        pool: Pool::new({
+            let n = 1usize << tuning.log_read.min(log_n);
+            move || Scratch::new(n)
+        }),
         tables: lagrange_byte_tables(&bit_weights(z)),
-        ops: Vec::new(),
+        rows: Vec::new(),
+        cs: Vec::new(),
+        n_stream,
+        log_read: tuning.log_read,
         log_n,
         r: r.clone(),
         r_op: std::array::from_fn(|o| oracle.get(cells.r(o))),
@@ -358,7 +634,7 @@ pub fn prove<C: IPProverChannel<B128>>(
     let t_rounds = clock.elapsed().as_secs_f64();
     steps.push(("round 0", rounds.t0));
     steps.push(("rounds 1..", t_rounds - rounds.t0));
-    let evals = rounds.ops[0];
+    let evals = rounds.rows[0];
     channel.send_many(&evals);
     let claim = final_claim(
         cells,
@@ -369,59 +645,25 @@ pub fn prove<C: IPProverChannel<B128>>(
         evals,
         bound.final_value,
     );
-    AndEnd {
+    Ok(AndEnd {
         z,
         point: bound.point,
         evals,
         claim,
         sent0: sent[0],
         steps,
-    }
+    })
 }
 
-/// The A and B operand columns of a domain, constraint `(j << lb) + b`.
-pub(crate) fn operand_columns(d: &Domain) -> Result<[Vec<Word>; 2]> {
-    let nb = d.n_blocks();
-    let n = d.rels.len() << d.lb;
-    let (mut a, mut b) = (vec![Word(0); n], vec![Word(0); n]);
-    a.par_chunks_exact_mut(nb)
-        .zip(b.par_chunks_exact_mut(nb))
-        .zip(d.rels.par_iter())
-        .enumerate()
-        .try_for_each(|(j, ((aj, bj), r))| {
-            for blk in 0..nb {
-                let (av, bv, cv) = (
-                    operand_word(d, &r[0], blk),
-                    operand_word(d, &r[1], blk),
-                    operand_word(d, &r[2], blk),
-                );
-                ensure!(
-                    av & bv == cv,
-                    "{}: relation {j} fails on block {blk}",
-                    d.name
-                );
-                aj[blk] = Word(av);
-                bj[blk] = Word(bv);
-            }
-            Ok(())
-        })?;
-    Ok([a, b])
-}
-
-/// [`prove`] on a domain's relations, building its operand columns first (steps include
-/// `operands`). Fails if a relation does not hold.
+/// [`prove`] on a domain's relations, reading the operand words in slices. Fails if a relation
+/// does not hold.
 pub fn prove_domain<C: IPProverChannel<B128>>(
     channel: &mut C,
     oracle: &FieldBuffer<P>,
     d: &Domain,
     cells: AndCells,
 ) -> Result<AndEnd> {
-    let clock = std::time::Instant::now();
-    let cols = operand_columns(d)?;
-    let operands = clock.elapsed().as_secs_f64();
-    let mut end = prove(channel, oracle, cells, &cols);
-    end.steps.insert(0, ("operands", operands));
-    Ok(end)
+    prove_with(channel, oracle, cells, &DomainOperands(d), TUNING)
 }
 
 /// Verifies [`prove`] over `2^log_n` constraint words.
@@ -532,8 +774,74 @@ mod tests {
             let e = eq_table(&zerocheck_point(Vec::new(), log_n));
             assert_eq!(e.len(), 1 << log_n);
             for subset in 1..1usize << e.len() {
-                let sum: B128 = (0..e.len()).filter(|b| subset >> b & 1 == 1).map(|b| e[b]).sum();
+                let sum: B128 = (0..e.len())
+                    .filter(|b| subset >> b & 1 == 1)
+                    .map(|b| e[b])
+                    .sum();
                 assert_ne!(sum, B128::ZERO, "log_n {log_n} subset {subset:#010b}");
+            }
+        }
+    }
+
+    /// The streamed message is upstream's on the whole columns, for axes below, at and above one
+    /// upstream chunk and columns that stop short of the axis.
+    #[test]
+    fn the_streamed_univariate_message_equals_upstreams() {
+        let domain = BinarySubspace::<B8>::with_dim(Word::LOG_BITS + 1);
+        let mut rng = StdRng::seed_from_u64(21);
+        for (log_n, len) in [
+            (1, 2),
+            (2, 3),
+            (6, 40),
+            (7, 65),
+            (7, 128),
+            (8, 129),
+            (8, 256),
+            (10, 700),
+            (12, 4096),
+            (13, 4097),
+            (14, 16384),
+        ] {
+            let ab: [Vec<Word>; 2] =
+                std::array::from_fn(|_| (0..len).map(|_| Word(rng.random())).collect());
+            let big: Vec<B128> = (0..n_big(log_n)).map(|_| B128::random(&mut rng)).collect();
+            let want = univariate_round_message_extension_domain::<B128>(
+                log_n, &ab[0], &ab[1], &big, &domain,
+            );
+            assert_eq!(
+                univariate_message(&ab, log_n, &big).unwrap(),
+                want,
+                "log_n {log_n} len {len}"
+            );
+        }
+    }
+
+    /// Streaming the first rounds in tiny slices leaves the transcript unchanged.
+    #[test]
+    fn streamed_rounds_leave_the_transcript_unchanged() {
+        let mut rng = StdRng::seed_from_u64(31);
+        for (log_n, len) in [(1, 2), (5, 20), (8, 255), (10, 1000), (11, 2048)] {
+            let ab: [Vec<Word>; 2] =
+                std::array::from_fn(|_| (0..len).map(|_| Word(rng.random())).collect());
+            let cells = AndCells { base: 3 };
+            let n_elems = (cells.base + AndCells::count(log_n)).next_power_of_two();
+            let elems: Vec<B128> = (0..n_elems).map(|_| B128::random(&mut rng)).collect();
+            let oracle = FieldBuffer::<P>::from_values(&elems);
+            let run = |tuning: Tuning| {
+                let mut pt = ProverTranscript::new(Challenger::default());
+                prove_with(&mut pt, &oracle, cells, &ab, tuning).unwrap();
+                pt.finalize()
+            };
+            let want = run(TUNING);
+            for (log_read, log_table) in [(1, 0), (2, 3), (4, 6), (5, 8), (11, 4)] {
+                if log_n.saturating_sub(log_table).max(1) > log_read.min(log_n) {
+                    continue;
+                }
+                let tuning = Tuning {
+                    log_read,
+                    log_table,
+                };
+                assert_eq!(run(tuning), want, "log_n {log_n} read 2^{log_read} table 2^{log_table}");
             }
         }
     }

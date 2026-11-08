@@ -2,21 +2,22 @@
 """Generate the paper's data files and number macros from repository measurements.
 
 Inputs (all committed under research/checkpoints/echo-progress-20261030/):
-  wave62-bits/bind-measure/PREFIX-{st,par}-{1,2,3}.json   three single-thread and three
-      all-core honest prover runs per fixture statement (--no-controls), with the
-      /usr/bin/time -l output in the matching .err (peak RSS)
-  wave62-bits/bind-measure/PREFIX-cr-NAME-{1,2,3}.json    clean-room verifier, three honest runs
+  wave62-bits/bind-measure/PREFIX-{st,par}-N.json   single-thread and all-core honest prover
+      runs per fixture statement (--no-controls), N = 1, 2, ... in run order, every sample
+      present is read; the /usr/bin/time -l output is in the matching .err (peak RSS)
+  wave62-bits/bind-measure/PREFIX-cr-NAME-N.json    clean-room verifier, honest runs
   wave62-bits/bind-measure/cr-NAME-{flip,flip-late,altered-public}.json   rejected controls
   wave61-native-zk/ringswitch-pad-screen.json             pad-span rank screen
 
 Outputs: research/paper/fig/*.dat (pgfplots tables) and research/paper/fig/numbers.tex (macros).
-Every number printed in the paper's tables comes from here. The phase figure plots the three
+Every number printed in the paper's tables comes from here. A time is the lower median of its
+samples (an observed run), with the minimum and maximum beside it; RSS is the maximum. The phase figure plots the three
 profile statements (w1 at k = 9, mixed and typing at k = 5); prove-phases-all.dat has all five.
 """
 import json
 import logging
 import os
-import re
+from statistics import median_low
 
 log = logging.getLogger("make-figures")
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -33,8 +34,10 @@ os.makedirs(OUT, exist_ok=True)
 # (k = 5); the `Nine` keys are the same fixtures at the general bound k = 9.
 # ECHO_BIND_RUN names the run whose files the directory holds (dry runs only; the committed
 # directory holds one run). ECHO_BIND_RUN_K9_TYPING names the typing k = 9 run when it differs.
-RUN = os.environ.get("ECHO_BIND_RUN", "clean6")
+RUN = os.environ.get("ECHO_BIND_RUN", "final5")
 RUN_K9_TYPING = os.environ.get("ECHO_BIND_RUN_K9_TYPING", RUN)
+# The pre-streaming prover measured in the same quiet windows (its RSS and time are the "before").
+BASE_RUN = os.environ.get("ECHO_BIND_BASE_RUN", "final4base")
 FIXTURES = [
     ("wOne", "w1", "worst, E=1, k=9", 9, f"{RUN}-w1", "w1", RUN),
     ("mixedNine", None, "mixed, E=1709, k=9", 9, f"{RUN}-mixed", "mixed", RUN),
@@ -42,7 +45,6 @@ FIXTURES = [
     ("typingNine", None, "typing, E=100000, k=9", 9, f"{RUN_K9_TYPING}-typing-100k", "typing-100k", RUN),
     ("typing", "typing", "typing, E=100000, k=5", 5, f"{RUN}-typing-100k-k5", "typing-100k-k5", RUN),
 ]
-RUNS = (1, 2, 3)
 PROVE_GROUPS = ["setup", "commit", "and-check", "lookups", "chain", "batch", "opening"]
 VERIFY_GROUPS = ["statement", "and-check", "trees", "chain", "public", "batch", "opening"]
 RSS_BUDGET_MIB = 256
@@ -111,6 +113,14 @@ def peak_rss_mib(err_path):
     raise ValueError(f"no RSS in {err_path}")
 
 
+def samples(stem):
+    """Paths STEM-1.json, STEM-2.json, ... up to the first missing index."""
+    out = []
+    while os.path.exists(f"{stem}-{len(out) + 1}.json"):
+        out.append(f"{stem}-{len(out) + 1}.json")
+    return out
+
+
 def fmt_s(x):
     return f"{x:.2f}" if x >= 1 else f"{x:.3f}"
 
@@ -142,29 +152,37 @@ macros["nDomains"] = str(shape["n_domains"])
 macros["nLookups"] = str(shape["n_lookups"])
 
 for key, plot, label, k, prefix, crname, crprefix in FIXTURES:
-    par = [load(os.path.join(BM, f"{prefix}-par-{i}.json")) for i in RUNS]
-    st = [load(os.path.join(BM, f"{prefix}-st-{i}.json")) for i in RUNS]
-    rss = max(peak_rss_mib(os.path.join(BM, f"{prefix}-{mode}-{i}.err")) for mode in ("st", "par") for i in RUNS)
+    par_paths = samples(os.path.join(BM, f"{prefix}-par"))
+    st_paths = samples(os.path.join(BM, f"{prefix}-st"))
+    assert len(par_paths) >= 3, f"{prefix}: {len(par_paths)} all-core runs"
+    par = [load(p) for p in par_paths]
+    st = [load(p) for p in st_paths]
+    rss = max(peak_rss_mib(p[:-len(".json")] + ".err") for p in par_paths + st_paths)
     prove_all = [r["prove_s"] for r in par]
-    prove = min(prove_all)
-    prove_st = min(r["prove_s"] for r in st)
-    verify_ms = min(r["verify_s"] for r in par) * 1000
-    sig_ms = min(r["signatures_verify_s"] for r in par) * 1000
+    prove = median_low(prove_all)
+    prove_st = median_low([r["prove_s"] for r in st]) if st else None
+    verify_ms = median_low([r["verify_s"] for r in par + st]) * 1000
+    sig_ms = median_low([r["signatures_verify_s"] for r in par + st]) * 1000
     proof = par[0]["proof_bytes"]
     assert all(r["proof_bytes"] == proof for r in par + st), prefix
     log_elems = par[0]["log_elems"]
     ckpts = par[0]["checkpoints"]
-    per_run = [group_sums(r["prove_phases"], prove_group, PROVE_GROUPS) for r in par]
-    groups = {g: min(p[g] for p in per_run) for g in PROVE_GROUPS}
-    best = per_run[prove_all.index(prove)]
+    # Phase split of the median run, so that the groups add up to its prove time.
+    best = group_sums(par[prove_all.index(prove)]["prove_phases"], prove_group, PROVE_GROUPS)
+    groups = best
     residual = prove - sum(best.values())
     vruns = [group_sums(r["verify_phases_ms"], verify_group, VERIFY_GROUPS) for r in par + st]
-    vgroups = {g: min(p[g] for p in vruns) for g in VERIFY_GROUPS}
+    vgroups = {g: median_low([p[g] for p in vruns]) for g in VERIFY_GROUPS}
     rows.append((key, plot, label, prove, verify_ms, proof, rss, log_elems, groups, vgroups, residual))
+    log.info(f"{key:10s} samples: all-core {len(par)}, single-thread {len(st)}; prove all-core "
+             + " ".join(f"{x:.3f}" for x in prove_all))
     macros[f"{key}K"] = str(k)
     macros[f"{key}Prove"] = fmt_s(prove)
+    macros[f"{key}ProveMin"] = fmt_s(min(prove_all))
     macros[f"{key}ProveMax"] = fmt_s(max(prove_all))
-    macros[f"{key}ProveSt"] = fmt_s(prove_st)
+    macros[f"{key}Runs"] = str(len(par))
+    if prove_st is not None:
+        macros[f"{key}ProveSt"] = fmt_s(prove_st)
     macros[f"{key}Verify"] = f"{verify_ms:.1f}"
     macros[f"{key}VerifyAll"] = f"{verify_ms + sig_ms:.1f}"
     macros[f"{key}SigMs"] = f"{sig_ms:.2f}"
@@ -172,17 +190,29 @@ for key, plot, label, k, prefix, crname, crprefix in FIXTURES:
     macros[f"{key}Proof"] = f"{proof:,}"
     macros[f"{key}ProofKiB"] = f"{proof / 1024:.0f}"
     macros[f"{key}Rss"] = f"{round(rss):,}"
-    macros[f"{key}RssOver"] = f"{rss / RSS_BUDGET_MIB:.0f}"
+    macros[f"{key}RssOver"] = f"{rss / RSS_BUDGET_MIB:.1f}"
+    macros[f"{key}RssMargin"] = f"{RSS_BUDGET_MIB - rss:.1f}"
     macros[f"{key}RssPerElem"] = f"{rss * 2**20 / 2**log_elems:.0f}"
     macros[f"{key}LogElems"] = str(log_elems)
     for g in PROVE_GROUPS:
         macros[f"{key}{g.replace('-', '').capitalize()}"] = f"{groups[g]:.2f}"
     for g in VERIFY_GROUPS:
         macros[f"{key}V{g.replace('-', '').capitalize()}"] = f"{vgroups[g]:.2f}"
+    base_paths = samples(os.path.join(BM, f"{BASE_RUN}-{crname}-par")) + samples(os.path.join(BM, f"{BASE_RUN}-{crname}-st"))
+    if base_paths:
+        base_par = [load(p) for p in samples(os.path.join(BM, f"{BASE_RUN}-{crname}-par"))]
+        macros[f"{key}BaseProve"] = fmt_s(median_low([r["prove_s"] for r in base_par]))
+        macros[f"{key}BaseRss"] = f"{round(max(peak_rss_mib(p[:-len('.json')] + '.err') for p in base_paths)):,}"
+        assert all(r["proof_bytes"] == proof for r in base_par), f"{crname}: base proof size"
     # Clean-room verifier, honest runs.
-    cr = [load(os.path.join(BM, f"{crprefix}-cr-{crname}-{i}.json")) for i in RUNS]
-    assert all(v["accepted"] and v["description_recognised"] for v in cr), crname
-    macros[f"cr{key}Ms"] = f"{min(v['verify_ms'] for v in cr):.0f}"
+    cr_paths = samples(os.path.join(BM, f"{crprefix}-cr-{crname}"))
+    assert len(cr_paths) >= 3, f"{crname}: {len(cr_paths)} clean-room runs"
+    cr = [load(p) for p in cr_paths]
+    # The clean-room verifier derives the description from the export's shape and compares.
+    assert all(v["accepted"] and v["description_checked"] and v["description_agrees"] for v in cr), crname
+    macros[f"cr{key}Ms"] = f"{median_low([v['verify_ms'] for v in cr]):.0f}"
+    macros[f"cr{key}DeriveMs"] = f"{median_low([v['derive_ms'] for v in cr]):.0f}"
+    macros[f"{key}VerifyAllDerive"] = f"{verify_ms + sig_ms + median_low([v['derive_ms'] for v in cr]):.1f}"
     macros[f"cr{key}Claims"] = str(cr[0]["n_claims"])
     macros[f"cr{key}Stmt"] = f"{cr[0]['statement_bytes']:,}"
 

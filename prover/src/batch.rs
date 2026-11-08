@@ -726,6 +726,47 @@ fn prove_claims_with<'a, C: IOPProverChannel<P, GlobalAllocator>>(
     Ok(bound.point)
 }
 
+/// [`prove_claims_timed`] on the bounded-memory opening channel: the same batching sumcheck and
+/// messages, then the ring switch and the sparse mask relation queued on `channel`, whose
+/// `finish` runs the opening.
+pub fn prove_claims_lowmem(
+    channel: &mut crate::lowmem::Channel<'_>,
+    layout: &Layout,
+    oracle: &FieldBuffer<P>,
+    claims: &[Claim],
+    phases: &mut Vec<(String, f64, f64)>,
+) -> Result<Vec<B128>> {
+    let mut clock = std::time::Instant::now();
+    let mut lap = |phases: &mut Vec<(String, f64, f64)>, name: &str| {
+        phases.push((
+            name.to_string(),
+            clock.elapsed().as_secs_f64(),
+            crate::rusage().1,
+        ));
+        clock = std::time::Instant::now();
+    };
+    check_terms(layout, claims)?;
+    let mu = IPProverChannel::sample(channel);
+    let (terms, _) = weighted_terms(claims, mu);
+    let mut prover = BatchProver::new(layout, oracle, terms);
+    let mask = batch_mask(layout, oracle);
+    lap(phases, "batch: tables");
+    let bound = sumcheck::prove(channel, &mut prover, &mask, layout.n_bit_vars());
+    drop(prover);
+    lap(phases, "batch: sumcheck");
+    IPProverChannel::send_one(channel, bound.mask_at_point);
+    channel.ring_switch(oracle, &bound.point);
+    lap(phases, "batch: ring switch");
+    channel.queue_mask_relation(
+        Mask::weights(&bound.point, MASK_DEGREE)
+            .into_iter()
+            .enumerate()
+            .map(|(j, w)| (layout.batch_offset() + j, w))
+            .collect(),
+    );
+    Ok(bound.point)
+}
+
 /// Verifies [`prove_claims`]. Returns the batched point and `T_bits` there.
 pub fn verify_claims<C: IOPVerifierChannel<B128, Elem = B128>>(
     channel: &mut C,

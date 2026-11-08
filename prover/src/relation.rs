@@ -963,9 +963,10 @@ fn lap(phases: &mut Vec<(String, f64, f64)>, clock: &mut std::time::Instant, nam
     *clock = std::time::Instant::now();
 }
 
-/// Proves with the `T` that [`load_for_proof`] built, with no second copy of the witness. `rng`
-/// must be the generator that drew `T`'s random cells.
-pub fn prove_loaded(rel: &Relation, rng: impl CryptoRng) -> Result<Proven> {
+/// Proves with the `T` that [`load_for_proof`] built, with no second copy of the witness and the
+/// bounded-memory commitment and opening. `rng` must be the generator that drew `T`'s random
+/// cells.
+pub fn prove_loaded(rel: &Relation, rng: impl CryptoRng, cfg: crate::lowmem::Config) -> Result<Proven> {
     let mut phases = Vec::new();
     let mut clock = std::time::Instant::now();
     let placed = rel.placed.as_ref().context("relation loaded without T")?;
@@ -974,7 +975,8 @@ pub fn prove_loaded(rel: &Relation, rng: impl CryptoRng) -> Result<Proven> {
         "T's random cells were not drawn (use load_for_proof)"
     );
     lap(&mut phases, &mut clock, "oracle");
-    let mut proven = prove_with_oracle(rel, &placed.layout, &placed.offsets, &placed.oracle, rng)?;
+    let mut proven =
+        prove_with_oracle_lowmem(rel, &placed.layout, &placed.offsets, &placed.oracle, rng, cfg)?;
     phases.append(&mut proven.phases);
     proven.phases = phases;
     Ok(proven)
@@ -1036,7 +1038,6 @@ pub fn prove_with_oracle(
     oracle: &FieldBuffer<P>,
     rng: impl CryptoRng,
 ) -> Result<Proven> {
-    let domains = &rel.domains;
     let mut phases = Vec::new();
     let mut clock = std::time::Instant::now();
     let compiler = layout.compiler();
@@ -1057,23 +1058,109 @@ pub fn prove_with_oracle(
     let committed = commit_order(oracle);
     let handle = channel.send_oracle(committed.as_view());
     lap(&mut phases, &mut clock, "commit");
+    let sub = prove_subprotocols(&mut channel, rel, layout, offsets, oracle, &mut phases, &mut clock)?;
+    debug_assert!(sub.claims.iter().all(|c| c.holds_on(oracle)));
+    prove_claims_timed(
+        &mut channel,
+        handle,
+        layout,
+        oracle,
+        &committed,
+        &sub.claims,
+        &mut phases,
+    )?;
+    lap(&mut phases, &mut clock, "batch (total)");
+    channel.finish();
+    lap(&mut phases, &mut clock, "opening");
+    Ok(sub.proven(transcript.finalize(), layout, phases, &statement))
+}
+
+/// [`prove_with_oracle`] with the bounded-memory commitment and opening ([`crate::lowmem`]): the
+/// same transcript, with the commitment streamed from `T` and the mask regenerated per pass.
+pub fn prove_with_oracle_lowmem(
+    rel: &Relation,
+    layout: &Layout,
+    offsets: &[Vec<Option<usize>>],
+    oracle: &FieldBuffer<P>,
+    rng: impl CryptoRng,
+    cfg: crate::lowmem::Config,
+) -> Result<Proven> {
+    let mut phases = Vec::new();
+    let mut clock = std::time::Instant::now();
+    let mut transcript = ProverTranscript::new(Challenger::default());
+    let statement = statement_bytes(layout, rel);
+    transcript.observe().write_bytes(&statement);
+    let mut channel = crate::lowmem::Channel::new(&mut transcript, layout, rng, cfg);
+    lap(&mut phases, &mut clock, "ntt and channel");
+    channel.commit(oracle)?;
+    lap(&mut phases, &mut clock, "commit");
+    let sub = prove_subprotocols(&mut channel, rel, layout, offsets, oracle, &mut phases, &mut clock)?;
+    debug_assert!(sub.claims.iter().all(|c| c.holds_on(oracle)));
+    crate::batch::prove_claims_lowmem(&mut channel, layout, oracle, &sub.claims, &mut phases)?;
+    lap(&mut phases, &mut clock, "batch (total)");
+    channel.finish(oracle)?;
+    lap(&mut phases, &mut clock, "opening");
+    Ok(sub.proven(transcript.finalize(), layout, phases, &statement))
+}
+
+/// The claims the sub-protocols leave for the batching, and their records.
+struct SubProofs {
+    claims: Vec<Claim>,
+    n_terms: usize,
+    lookup_s: Vec<(String, usize, f64)>,
+    and_s: f64,
+    and_sent: Vec<[B128; 2]>,
+}
+
+impl SubProofs {
+    fn proven(
+        self,
+        proof: Vec<u8>,
+        layout: &Layout,
+        phases: Vec<(String, f64, f64)>,
+        statement: &[u8],
+    ) -> Proven {
+        Proven {
+            proof,
+            log_elems: layout.log_elems,
+            n_terms: self.n_terms,
+            lookup_s: self.lookup_s,
+            and_s: self.and_s,
+            and_sent: self.and_sent,
+            phases,
+            statement: Sha256::digest(statement).into(),
+        }
+    }
+}
+
+/// The AND-checks, the chains, the row-0 claim and the lookups, in transcript order.
+fn prove_subprotocols<C: IPProverChannel<B128>>(
+    channel: &mut C,
+    rel: &Relation,
+    layout: &Layout,
+    offsets: &[Vec<Option<usize>>],
+    oracle: &FieldBuffer<P>,
+    phases: &mut Vec<(String, f64, f64)>,
+    clock: &mut std::time::Instant,
+) -> Result<SubProofs> {
+    let domains = &rel.domains;
     let mut claims = Vec::new();
     let t_and = std::time::Instant::now();
     let mut and_sent = Vec::new();
     for ((d, offs), cells) in domains.iter().zip(offsets).zip(and_cells(layout, rel)) {
         let Some(cells) = cells else { continue };
-        let end = andcheck::prove_domain(&mut channel, oracle, d, cells)?;
+        let end = andcheck::prove_domain(channel, oracle, d, cells)?;
         for (step, secs) in &end.steps {
             phases.push((format!("{}: and {step}", d.name), *secs, crate::rusage().1));
         }
-        lap(&mut phases, &mut clock, &format!("{}: and-check", d.name));
+        lap(phases, clock, &format!("{}: and-check", d.name));
         and_sent.push([end.sent0, end.evals[0]]);
-        let lambda = IPProverChannel::sample(&mut channel);
+        let lambda = IPProverChannel::sample(channel);
         claims.push(wiring_claim(d, offs, &end, cells, lambda)?);
         claims.push(end.claim);
     }
     let and_s = t_and.elapsed().as_secs_f64();
-    lap(&mut phases, &mut clock, "and-check");
+    lap(phases, clock, "and-check");
     for (di, base) in chain_cells(layout, rel).into_iter().enumerate() {
         let Some(base) = base else { continue };
         let d = &domains[di];
@@ -1083,8 +1170,8 @@ pub fn prove_with_oracle(
             .flat_map(|c| d.cols[ch.inp + c].iter().map(|w| w.0))
             .collect();
         let layers = keccak::layers_from(&keccak::Cols { lb: d.lb, words });
-        lap(&mut phases, &mut clock, &format!("{}: layers", d.name));
-        let (cl, steps) = keccak::prove(&mut channel, oracle, &cols, base, &layers);
+        lap(phases, clock, &format!("{}: layers", d.name));
+        let (cl, steps) = keccak::prove(channel, oracle, &cols, base, &layers);
         drop(layers);
         let mut by_step: Vec<(&str, f64)> = Vec::new();
         for (step, secs) in steps {
@@ -1101,21 +1188,21 @@ pub fn prove_with_oracle(
             ));
         }
         claims.extend(cl);
-        lap(&mut phases, &mut clock, &format!("{}: keccak", d.name));
+        lap(phases, clock, &format!("{}: keccak", d.name));
     }
     if !rel.row0.terms.is_empty() {
-        let lambda = IPProverChannel::sample(&mut channel);
+        let lambda = IPProverChannel::sample(channel);
         claims.push(row0_claim(rel, offsets, lambda)?);
     }
     let n_terms = claims.iter().map(|c| c.terms.len()).sum();
     let mut lookup_s = Vec::new();
     for (lk, cells) in rel.lookups.iter().zip(lookup_cells(layout, rel)) {
         let t = std::time::Instant::now();
-        let gamma = IPProverChannel::sample(&mut channel);
-        let alpha = IPProverChannel::sample(&mut channel);
+        let gamma = IPProverChannel::sample(channel);
+        let alpha = IPProverChannel::sample(channel);
         let pl = lk.placement(domains);
         let (tree_claims, leaf) = lookup::prove_lookup(
-            &mut channel,
+            channel,
             oracle,
             lk,
             domains,
@@ -1124,35 +1211,19 @@ pub fn prove_with_oracle(
             &cells,
             gamma,
             alpha,
-            &mut |step| lap(&mut phases, &mut clock, &format!("{}: {step}", lk.name)),
+            &mut |step| lap(phases, clock, &format!("{}: {step}", lk.name)),
         )?;
         claims.extend(tree_claims);
         claims.push(leaf);
         lookup_s.push((lk.name.clone(), pl.n, t.elapsed().as_secs_f64()));
     }
-    lap(&mut phases, &mut clock, "lookups");
-    debug_assert!(claims.iter().all(|c| c.holds_on(oracle)));
-    prove_claims_timed(
-        &mut channel,
-        handle,
-        layout,
-        oracle,
-        &committed,
-        &claims,
-        &mut phases,
-    )?;
-    lap(&mut phases, &mut clock, "batch (total)");
-    channel.finish();
-    lap(&mut phases, &mut clock, "opening");
-    Ok(Proven {
-        proof: transcript.finalize(),
-        log_elems: layout.log_elems,
+    lap(phases, clock, "lookups");
+    Ok(SubProofs {
+        claims,
         n_terms,
         lookup_s,
         and_s,
         and_sent,
-        phases,
-        statement: Sha256::digest(&statement).into(),
     })
 }
 

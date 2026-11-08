@@ -483,6 +483,7 @@ pub mod gkr;
 pub mod heap;
 pub mod keccak;
 pub mod lookup;
+pub mod lowmem;
 pub mod relation;
 pub mod sumcheck;
 pub mod transparent;

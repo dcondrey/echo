@@ -204,8 +204,9 @@ The test vectors in {{vectors}} exercise the composite proof system on a small
 statement, and {{description}} lists description vectors for seven
 statements. Vectors for complete packed-relation proofs will follow.
 
-The reference prover streams the commitment and the opening: besides T it
-holds bounded working buffers, about 255 MiB in all at 100,000 events with a
+The reference prover streams the commitment and the opening: besides T
+(128 MiB at 100,000 events) it holds only bounded working buffers, and the
+whole process, T included, peaks at about 255 MiB at 100,000 events with a
 step budget of 5 ({{status}}). The wire format does not depend on how the
 prover uses memory: from the same random tape the streamed prover emits the
 same bytes as a prover that holds the whole codeword and its Merkle tree.

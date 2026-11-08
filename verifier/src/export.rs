@@ -47,6 +47,7 @@ pub struct Row0 {
     pub konst: Vec<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Domain {
     pub name: String,
     /// `2^lb` word blocks of 64 rows.
@@ -91,6 +92,7 @@ pub struct PublicRun {
     pub ts: (usize, usize, u64),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lookup {
     pub name: String,
     /// (domain, coordinate forms), numbered in the order the blocks appear.
@@ -100,6 +102,7 @@ pub struct Lookup {
     pub public: Vec<PublicRun>,
 }
 
+#[derive(Debug, Clone)]
 pub struct Relation {
     /// In the statement's order (by name).
     pub domains: Vec<Domain>,

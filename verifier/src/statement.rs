@@ -57,7 +57,7 @@ pub fn utf8_dfa(state: u8, byte: u8) -> u8 {
 
 /// The named constant's field: 4096 rows, row `256 s + b` holding `s | b << 4 | dfa(s, b) << 12`,
 /// `offset 0, upto 0, start 1` with the 4095 nonzero rows.
-fn utf8_dfa_values() -> Vec<u64> {
+pub fn utf8_dfa_values() -> Vec<u64> {
     (1..4096u64)
         .map(|r| {
             let (s, b) = ((r >> 8) as u8, r as u8);

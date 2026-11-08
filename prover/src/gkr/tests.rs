@@ -188,3 +188,57 @@ fn p_flip(p: &[u8], at: usize) -> Vec<u8> {
     q[at] ^= 1;
     q
 }
+
+/// A tree whose large layers are recomputed from the bottom layer proves the same transcript as
+/// the fully stored one, for one-chunk, boundary-sized and small chunks and for tables folded
+/// early or late.
+#[test]
+fn streamed_trees_prove_the_stored_transcript() {
+    let layout = layout();
+    let t = oracle(&layout, 4, false);
+    let cells = Cells::new(layout.extra_offset(), N);
+    let mut rng = StdRng::seed_from_u64(9);
+    let bottom: Vec<B128> = (0..1 << (N + 1)).map(|_| B128::random(&mut rng)).collect();
+    let run = |tree: Tree| {
+        let mut transcript = ProverTranscript::new(Challenger::default());
+        let end = prove_tree(&mut transcript, &t, &cells, tree);
+        (transcript.finalize(), end.point, end.cw, end.h_cw)
+    };
+    for one in [B128::ZERO, B128::ONE] {
+        let want = run(Tree::stored(tree_layers(bottom.clone(), one == B128::ONE)));
+        for (store_log, table_log, chunk_log) in [
+            (1, 1, 1),
+            (1, 1, N + 1),
+            (3, 2, 2),
+            (4, 5, N),
+            (5, 3, 6),
+            (5, 6, 7),
+            (6, 7, 4),
+            (N + 2, 4, 3),
+        ] {
+            let lim = Limits {
+                store_log,
+                table_log,
+                chunk_log,
+            };
+            let got = run(Tree::streamed_with(&bottom, N, one, lim));
+            assert!(got == want, "limits {store_log} {table_log} {chunk_log}");
+        }
+    }
+}
+
+#[test]
+fn fold_in_place_equals_the_pairwise_fold() {
+    let mut rng = StdRng::seed_from_u64(5);
+    let r = B128::random(&mut rng);
+    for log in [1, 5, 12, 13, 14, 17] {
+        let t: Vec<B128> = (0..1 << log).map(|_| B128::random(&mut rng)).collect();
+        let want: Vec<B128> = t
+            .chunks_exact(2)
+            .map(|p| p[0] + r * (p[0] + p[1]))
+            .collect();
+        let mut got = t;
+        fold_in_place(&mut got, r);
+        assert!(got == want, "2^{log}");
+    }
+}

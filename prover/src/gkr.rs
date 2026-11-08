@@ -22,7 +22,7 @@ use binius_utils::rayon::prelude::*;
 
 use super::*;
 use crate::{
-    batch::{EqIndex, basis_table, eq, BitPart, Claim, ClaimSpec, Term},
+    batch::{basis_table, eq, BitPart, Claim, ClaimSpec, EqIndex, Term},
     sumcheck::{self, Mask, RoundProver},
 };
 
@@ -216,29 +216,275 @@ pub(crate) fn tree_layers(bottom: Vec<B128>, plus_one_last: bool) -> Vec<Vec<B12
     let n = bottom.len().trailing_zeros() as usize - 1;
     let mut v = vec![Vec::new(); n + 1];
     v[n] = bottom;
-    for j in (0..n).rev() {
-        let half = v[j + 1].len() / 2;
-        let (lo, hi) = v[j + 1].split_at(half);
-        let one = if plus_one_last && j == n - 1 {
-            B128::ONE
-        } else {
-            B128::ZERO
-        };
-        v[j] = lo.par_iter().zip(hi).map(|(&a, &b)| one + a * b).collect();
-    }
+    combine_down(
+        &mut v,
+        n,
+        n,
+        if plus_one_last { B128::ONE } else { B128::ZERO },
+    );
     v
 }
 
+/// Fills `v[j]` for `j < top` from `v[top]`; the combine of layer `n` into `n - 1` adds `one`.
+fn combine_down(v: &mut [Vec<B128>], top: usize, n: usize, one: B128) {
+    for j in (0..top).rev() {
+        let half = v[j + 1].len() / 2;
+        let (lo, hi) = v[j + 1].split_at(half);
+        let one = if j + 1 == n { one } else { B128::ZERO };
+        v[j] = lo.par_iter().zip(hi).map(|(&a, &b)| one + a * b).collect();
+    }
+}
+
+/// Memory bounds of the streamed prover, as base-2 logarithms of element counts. Layers of at most
+/// `2^store_log` elements are kept; the folded tables of a larger layer's sumcheck are
+/// materialised once they have at most `2^table_log` elements; a streamed chunk is `2^chunk_log`
+/// elements of each half.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    pub store_log: usize,
+    pub table_log: usize,
+    pub chunk_log: usize,
+}
+
+impl Limits {
+    pub const DEFAULT: Self = Self {
+        store_log: 20,
+        table_log: 20,
+        chunk_log: 12,
+    };
+}
+
+/// The bottom layer `V_N` (`2^(N + 1)` elements, in two halves) computed on demand.
+pub(crate) trait Bottom: Sync {
+    /// Writes `V_N[start..start + out.len()]`, a range inside one half.
+    fn fill(&self, start: usize, out: &mut [B128]);
+
+    /// A power of two `a` such that `V_N[i]` and `V_N[i + a]` are often cheaper to compute in
+    /// succession.
+    fn align(&self) -> usize {
+        1
+    }
+}
+
+impl Bottom for Vec<B128> {
+    fn fill(&self, start: usize, out: &mut [B128]) {
+        out.copy_from_slice(&self[start..start + out.len()]);
+    }
+}
+
+/// Per-worker buffers of the streamed passes.
+#[derive(Default)]
+struct Scratch {
+    u: Vec<B128>,
+    v: Vec<B128>,
+}
+
+/// `V_l[base..base + out.len()]` from the bottom layer: `V_l[i]` is the product of
+/// `g(i + t 2^(l + 1))` over `t < 2^(N - 1 - l)`, with `g(p) = one + V_N[p] V_N[2^N + p]`.
+fn layer_chunk(
+    src: &dyn Bottom,
+    one: B128,
+    n: usize,
+    l: usize,
+    base: usize,
+    out: &mut [B128],
+    sc: &mut Scratch,
+) {
+    if l == n {
+        // a range that crosses into the second half is filled in two parts
+        let split = ((1usize << n).saturating_sub(base)).min(out.len());
+        let (u, v) = out.split_at_mut(split);
+        if !u.is_empty() {
+            src.fill(base, u);
+        }
+        if !v.is_empty() {
+            src.fill(base + split, v);
+        }
+        return;
+    }
+    let len = out.len();
+    sc.u.resize(len, B128::ZERO);
+    sc.v.resize(len, B128::ZERO);
+    // visit the terms `a` apart in a row, then the next row of the group
+    let total = 1usize << (n - 1 - l);
+    let g = (src.align() >> (l + 1)).clamp(1, total);
+    let terms = (0..g).flat_map(|lo| (0..total / g).map(move |hi| lo + hi * g));
+    for (first, t) in terms.enumerate().map(|(i, t)| (i == 0, t)) {
+        let p = base + (t << (l + 1));
+        src.fill(p, &mut sc.u);
+        src.fill((1 << n) + p, &mut sc.v);
+        let g = sc.u.iter().zip(&sc.v).map(|(&u, &v)| one + u * v);
+        if first {
+            out.iter_mut().zip(g).for_each(|(o, g)| *o = g);
+        } else {
+            out.iter_mut().zip(g).for_each(|(o, g)| *o *= g);
+        }
+    }
+}
+
+/// A product tree for [`prove_tree`]: the small layers are stored, the large ones are recomputed
+/// from the bottom layer when their sumcheck runs.
+pub(crate) struct Tree<'a> {
+    n: usize,
+    lim: Limits,
+    /// The highest stored layer.
+    top: usize,
+    /// `V_l` for `l <= top`; a layer is emptied once its sumcheck starts.
+    stored: Vec<Vec<B128>>,
+    source: Option<(&'a dyn Bottom, B128)>,
+}
+
+impl<'a> Tree<'a> {
+    /// All layers in memory (from [`tree_layers`]).
+    pub(crate) fn stored(layers: Vec<Vec<B128>>) -> Self {
+        let n = layers.len() - 1;
+        Self {
+            n,
+            lim: Limits::DEFAULT,
+            top: n,
+            stored: layers,
+            source: None,
+        }
+    }
+
+    /// The tree over the bottom layer `src` of `2^(n + 1)` elements, whose lowest combine is
+    /// `one + a b`.
+    pub(crate) fn streamed(src: &'a dyn Bottom, n: usize, one: B128) -> Self {
+        Self::streamed_with(src, n, one, Limits::DEFAULT)
+    }
+
+    pub(crate) fn streamed_with(src: &'a dyn Bottom, n: usize, one: B128, lim: Limits) -> Self {
+        let top = n.min(lim.store_log - 1);
+        let mut stored = vec![Vec::new(); n + 1];
+        let mut at = vec![B128::ZERO; 1 << (top + 1)];
+        let chunk = (1usize << lim.chunk_log).min(at.len());
+        at.par_chunks_mut(chunk)
+            .enumerate()
+            .for_each_init(Scratch::default, |sc, (c, out)| {
+                layer_chunk(src, one, n, top, c * chunk, out, sc)
+            });
+        stored[top] = at;
+        combine_down(&mut stored, top, n, one);
+        Self {
+            n,
+            lim,
+            top,
+            stored,
+            source: Some((src, one)),
+        }
+    }
+}
+
+/// The streamed part of a layer's sumcheck: the first `stop` rounds fold chunks recomputed from
+/// the bottom layer by the challenges `rs` bound so far.
+struct Stream<'a> {
+    src: &'a dyn Bottom,
+    one: B128,
+    n: usize,
+    stop: usize,
+    chunk_log: usize,
+    rs: Vec<B128>,
+}
+
+#[derive(Default)]
+struct Buf {
+    a: Vec<B128>,
+    b: Vec<B128>,
+    sc: Scratch,
+}
+
+/// `x[i] = x[2i] + r (x[2i] + x[2i + 1])` for `i < x.len() / 2`.
+fn fold_chunk(x: &mut [B128], r: B128) {
+    for i in 0..x.len() / 2 {
+        x[i] = x[2 * i] + r * (x[2 * i] + x[2 * i + 1]);
+    }
+}
+
+/// [`fold_chunk`] on the whole table, in parallel and without a second table: wave `w` writes
+/// `[2^w h, 2^(w+1) h)` from `[2^(w+1) h, 2^(w+2) h)`, which earlier waves no longer need.
+fn fold_in_place(t: &mut Vec<B128>, r: B128) {
+    let half = t.len() / 2;
+    let head = half.min(1 << 12);
+    fold_chunk(&mut t[..2 * head], r);
+    let mut done = head;
+    while done < half {
+        let end = (2 * done).min(half);
+        let (out, inp) = t.split_at_mut(2 * done);
+        out[done..end]
+            .par_iter_mut()
+            .zip(inp[..2 * (end - done)].par_chunks_exact(2))
+            .with_min_len(1 << 12)
+            .for_each(|(o, p)| *o = p[0] + r * (p[0] + p[1]));
+        done = end;
+    }
+    t.truncate(half);
+}
+
+impl Stream<'_> {
+    /// Chunk `ci` of layer `l`'s halves into `buf`, folded by `rs`; returns the folded length.
+    fn fetch(&self, l: usize, ci: usize, buf: &mut Buf) -> usize {
+        let c = 1usize << self.chunk_log;
+        buf.a.resize(c, B128::ZERO);
+        buf.b.resize(c, B128::ZERO);
+        let (src, one, n) = (self.src, self.one, self.n);
+        layer_chunk(src, one, n, l, ci * c, &mut buf.a, &mut buf.sc);
+        layer_chunk(src, one, n, l, (1 << l) + ci * c, &mut buf.b, &mut buf.sc);
+        let mut len = c;
+        for &r in &self.rs {
+            fold_chunk(&mut buf.a[..len], r);
+            fold_chunk(&mut buf.b[..len], r);
+            len /= 2;
+        }
+        len
+    }
+}
+
+/// The per-round constants of the summand `E(X) A(X) B(X)`; see [`LayerProver::round`].
+struct Pairs {
+    eqi: EqIndex,
+    c0: B128,
+    c1: B128,
+    zs0: B128,
+    zs1: B128,
+}
+
+impl Pairs {
+    /// Adds the coefficients of the pairs of `(a, b)`, the first of which is pair `base`.
+    #[inline]
+    fn add(&self, acc: &mut [B128; 6], base: usize, a: &[B128], b: &[B128]) {
+        let (zs0, zs1) = (self.zs0, self.zs1);
+        for (i, (a, b)) in a.chunks_exact(2).zip(b.chunks_exact(2)).enumerate() {
+            let w = self.eqi.at(base + i);
+            let (e0, e1) = (self.c0 * w, self.c1 * w);
+            let (a0, a1) = (a[0], a[0] + a[1] + zs0);
+            let (b0, b1) = (b[0], b[0] + b[1] + zs1);
+            let p0 = e0 * a0;
+            let p1 = e0 * a1 + e1 * a0;
+            let p2 = e0 * zs0 + e1 * a1;
+            let p3 = e1 * zs0;
+            acc[0] += p0 * b0;
+            acc[1] += p0 * b1 + p1 * b0;
+            acc[2] += p0 * zs1 + p1 * b1 + p2 * b0;
+            acc[3] += p1 * zs1 + p2 * b1 + p3 * b0;
+            acc[4] += p2 * zs1 + p3 * b1;
+            acc[5] += p3 * zs1;
+        }
+    }
+}
+
 /// The prover of layer `j`'s sumcheck.
-struct LayerProver {
+struct LayerProver<'a> {
     m: usize,
     has_w: bool,
     /// The layer's point (the `m` cube coordinates) and `prod eq(r_k, c_k)` over the bound ones;
     /// `E_k` is never materialised.
     point: Vec<B128>,
     ec: B128,
+    /// `V_(j+1)` while it is the stored layer (its halves are the tables until the first bind).
+    full: Vec<B128>,
     a: Vec<B128>,
     b: Vec<B128>,
+    stream: Option<Stream<'a>>,
     /// `S_(j+1)(0)`, `S_(j+1)(1)`.
     s0: B128,
     s1: B128,
@@ -252,13 +498,89 @@ struct LayerProver {
     k: usize,
 }
 
-impl RoundProver for LayerProver {
+impl<'a> LayerProver<'a> {
+    /// `masks` is `[s0, s1, z_r, r_lo, r_hi]`.
+    fn new(tree: &mut Tree<'a>, j: usize, point: Vec<B128>, masks: [B128; 5]) -> Self {
+        let m = j + 1;
+        let (full, stream) = if m <= tree.top {
+            (std::mem::take(&mut tree.stored[m]), None)
+        } else {
+            let (src, one) = tree.source.expect("a streamed tree");
+            let stop = m.saturating_sub(tree.lim.table_log);
+            let stream = Stream {
+                src,
+                one,
+                n: tree.n,
+                stop,
+                chunk_log: tree.lim.chunk_log.max(stop + 1).min(m),
+                rs: Vec::new(),
+            };
+            (Vec::new(), Some(stream))
+        };
+        let [s0, s1, z_r, r_lo, r_hi] = masks;
+        let mut prover = Self {
+            m,
+            has_w: j >= 1,
+            point,
+            ec: B128::ONE,
+            full,
+            a: Vec::new(),
+            b: Vec::new(),
+            stream,
+            s0,
+            s1,
+            z_r,
+            r_lo,
+            r_hi,
+            eq0: B128::ONE,
+            zp: B128::ONE,
+            k: 0,
+        };
+        if prover.stream.as_ref().is_some_and(|s| s.stop == 0) {
+            prover.materialize();
+        }
+        prover
+    }
+
+    fn tables(&self) -> (&[B128], &[B128]) {
+        if self.full.is_empty() {
+            (&self.a, &self.b)
+        } else {
+            self.full.split_at(self.full.len() / 2)
+        }
+    }
+
+    /// Recomputes the folded tables from the bottom layer and ends the streaming.
+    fn materialize(&mut self) {
+        let st = self.stream.take().expect("a streamed layer");
+        let (l, k) = (self.m, st.rs.len());
+        let out = 1usize << (l - k);
+        let oc = (1usize << st.chunk_log) >> k;
+        let (mut a, mut b) = (vec![B128::ZERO; out], vec![B128::ZERO; out]);
+        a.par_chunks_mut(oc)
+            .zip(b.par_chunks_mut(oc))
+            .enumerate()
+            .for_each_init(Buf::default, |buf, (ci, (ao, bo))| {
+                st.fetch(l, ci, buf);
+                ao.copy_from_slice(&buf.a[..oc]);
+                bo.copy_from_slice(&buf.b[..oc]);
+            });
+        self.a = a;
+        self.b = b;
+    }
+}
+
+impl RoundProver for LayerProver<'_> {
     fn round(&mut self) -> Vec<B128> {
         if self.k == self.m {
             // The w round, linear: (1 + w) E e0 e1 + eq0 Z_j(r) R_j(r_j, w).
-            let main = self.ec * (self.a[0] + self.zp * self.s0) * (self.b[0] + self.zp * self.s1);
+            let (a, b) = self.tables();
+            let main = self.ec * (a[0] + self.zp * self.s0) * (b[0] + self.zp * self.s1);
             let mask = self.eq0 * self.z_r;
             return vec![main + mask * self.r_lo, main + mask * self.r_hi];
+        }
+        if self.stream.as_ref().is_some_and(|s| s.rs.len() == s.stop) {
+            self.materialize();
         }
         let last = self.k == self.m - 1;
         // Per pair i the summand is E(X) A(X) B(X) with E linear and, on the last cube round,
@@ -269,34 +591,46 @@ impl RoundProver for LayerProver {
         } else {
             (B128::ZERO, B128::ZERO)
         };
-        let (a, b) = (&self.a, &self.b);
-        let eqi = EqIndex::new(&self.point[self.k + 1..]);
-        let (c1, c0) = (self.ec, self.ec * (B128::ONE + self.point[self.k]));
+        let pairs = Pairs {
+            eqi: EqIndex::new(&self.point[self.k + 1..]),
+            c0: self.ec * (B128::ONE + self.point[self.k]),
+            c1: self.ec,
+            zs0,
+            zs1,
+        };
         let zero = [B128::ZERO; 6];
-        let mut coeffs = (0..a.len() / 2)
-            .into_par_iter()
-            .with_min_len(1 << 12)
-            .fold(
-                || zero,
-                |mut acc, i| {
-                    let w = eqi.at(i);
-                    let (e0, e1) = (c0 * w, c1 * w);
-                    let (a0, a1) = (a[2 * i], a[2 * i] + a[2 * i + 1] + zs0);
-                    let (b0, b1) = (b[2 * i], b[2 * i] + b[2 * i + 1] + zs1);
-                    let p0 = e0 * a0;
-                    let p1 = e0 * a1 + e1 * a0;
-                    let p2 = e0 * zs0 + e1 * a1;
-                    let p3 = e1 * zs0;
-                    acc[0] += p0 * b0;
-                    acc[1] += p0 * b1 + p1 * b0;
-                    acc[2] += p0 * zs1 + p1 * b1 + p2 * b0;
-                    acc[3] += p1 * zs1 + p2 * b1 + p3 * b0;
-                    acc[4] += p2 * zs1 + p3 * b1;
-                    acc[5] += p3 * zs1;
-                    acc
-                },
-            )
-            .reduce(|| zero, |x, y| std::array::from_fn(|k| x[k] + y[k]));
+        let sum = |x: [B128; 6], y: [B128; 6]| std::array::from_fn(|k| x[k] + y[k]);
+        let mut coeffs = if let Some(st) = &self.stream {
+            // Chunk `ci` of the folded table starts at pair `(ci 2^chunk_log) >> (k + 1)`.
+            let (l, k, c) = (self.m, self.k, 1usize << st.chunk_log);
+            (0..1usize << (l - st.chunk_log))
+                .into_par_iter()
+                .with_min_len(8)
+                .fold(
+                    || (Buf::default(), zero),
+                    |(mut buf, mut acc), ci| {
+                        let len = st.fetch(l, ci, &mut buf);
+                        pairs.add(&mut acc, (ci * c) >> (k + 1), &buf.a[..len], &buf.b[..len]);
+                        (buf, acc)
+                    },
+                )
+                .map(|(_, acc)| acc)
+                .reduce(|| zero, sum)
+        } else {
+            const PAIRS: usize = 1 << 12;
+            let (a, b) = self.tables();
+            a.par_chunks(2 * PAIRS)
+                .zip(b.par_chunks(2 * PAIRS))
+                .enumerate()
+                .fold(
+                    || zero,
+                    |mut acc, (ci, (a, b))| {
+                        pairs.add(&mut acc, ci * PAIRS, a, b);
+                        acc
+                    },
+                )
+                .reduce(|| zero, sum)
+        };
         if self.has_w {
             // the mask part that depends on X: eq_0 Z_j(r) r_hi (1 + X)
             let k = self.z_r * self.r_hi * self.eq0;
@@ -310,12 +644,21 @@ impl RoundProver for LayerProver {
         if self.k < self.m {
             let p = self.point[self.k];
             self.ec *= p * r + (B128::ONE + p) * (B128::ONE + r);
-            for t in [&mut self.a, &mut self.b] {
-                *t = t
-                    .par_chunks_exact(2)
-                    .with_min_len(1 << 12)
-                    .map(|p| p[0] + r * (p[0] + p[1]))
-                    .collect();
+            if let Some(st) = &mut self.stream {
+                st.rs.push(r);
+            } else if !self.full.is_empty() {
+                let fold = |t: &[B128]| -> Vec<B128> {
+                    t.par_chunks_exact(2)
+                        .with_min_len(1 << 12)
+                        .map(|p| p[0] + r * (p[0] + p[1]))
+                        .collect()
+                };
+                let (a, b) = self.tables();
+                (self.a, self.b) = (fold(a), fold(b));
+                self.full = Vec::new();
+            } else {
+                fold_in_place(&mut self.a, r);
+                fold_in_place(&mut self.b, r);
             }
             self.eq0 *= B128::ONE + r;
             self.zp *= r * (B128::ONE + r);
@@ -451,7 +794,7 @@ fn prove_gkr_on<C: IPProverChannel<B128>>(
     alpha: B128,
     leaves: [Vec<B128>; 2],
 ) -> Vec<Claim> {
-    let end = prove_tree(channel, oracle, cells, &layers(&leaves));
+    let end = prove_tree(channel, oracle, cells, Tree::stored(layers(&leaves)));
     debug_assert_eq!(end.point.len(), shape.n + 1);
     let mut claims = end.claims;
     claims.push(leaf_claim(
@@ -470,22 +813,22 @@ pub struct TreeEnd {
     pub h_cw: B128,
 }
 
-/// Proves the masked layers of `v` (from [`tree_layers`]) down to `v[N]`; sends the two roots.
+/// Proves the masked layers of `tree` down to its bottom layer; sends the two roots.
 pub(crate) fn prove_tree<C: IPProverChannel<B128>>(
     channel: &mut C,
     oracle: &FieldBuffer<P>,
     cells: &Cells,
-    v: &[Vec<B128>],
+    mut tree: Tree<'_>,
 ) -> TreeEnd {
-    let n = v.len() - 1;
-    channel.send_many(&v[0]);
+    let n = tree.n;
+    let root = std::mem::take(&mut tree.stored[0]);
+    channel.send_many(&root);
     let r0 = channel.sample();
-    let mut claim = v[0][0] + r0 * (v[0][0] + v[0][1]);
+    let mut claim = root[0] + r0 * (root[0] + root[1]);
     let mut point = vec![r0];
     let mut claims = Vec::with_capacity(n + 1);
     for j in 0..n {
         let m = j + 1;
-        let half = 1 << m;
         let (s0, s1) = {
             let [_, _, c, d] = r_mask(oracle, cells, j + 1);
             (c, c + d)
@@ -496,30 +839,16 @@ pub(crate) fn prove_tree<C: IPProverChannel<B128>>(
         } else {
             (B128::ZERO, B128::ZERO, B128::ZERO)
         };
-        let mut prover = LayerProver {
-            m,
-            has_w: j >= 1,
-            point: point.clone(),
-            ec: B128::ONE,
-            a: v[j + 1][..half].to_vec(),
-            b: v[j + 1][half..].to_vec(),
-            s0,
-            s1,
-            z_r,
-            r_lo,
-            r_hi,
-            eq0: B128::ONE,
-            zp: B128::ONE,
-            k: 0,
-        };
+        let mut prover = LayerProver::new(&mut tree, j, point.clone(), [s0, s1, z_r, r_lo, r_hi]);
         let nv = layer_vars(j);
         let cells_g: Vec<B128> = (0..Mask::n_cells(nv, LAYER_DEGREE))
             .map(|k| oracle.get(cells.g[j] + k))
             .collect();
         let mask = Mask::from_cells(&cells_g, nv, LAYER_DEGREE);
         let bound = sumcheck::prove(channel, &mut prover, &mask, nv);
-        let e0 = prover.a[0] + prover.zp * s0;
-        let e1 = prover.b[0] + prover.zp * s1;
+        let (a, b) = prover.tables();
+        let e0 = a[0] + prover.zp * s0;
+        let e1 = b[0] + prover.zp * s1;
         channel.send_many(&[e0, e1]);
         claims.push(layer_claim(
             cells,

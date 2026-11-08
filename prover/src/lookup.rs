@@ -26,7 +26,7 @@ use binius_math::FieldBuffer;
 
 use crate::{
     batch::{eq_index, Claim, Term},
-    gkr::{prove_tree, tree_layers, z_factor, Cells, TreeEnd},
+    gkr::{prove_tree, z_factor, Bottom, Cells, Tree, TreeEnd},
     relation::{eq_table, linear_terms, operand_word, prefix_terms, Domain, Form},
     B128, P,
 };
@@ -356,19 +356,13 @@ fn square_times(mut x: B128, t: u32) -> B128 {
     x
 }
 
-/// `F(row) = gamma + sum_i alpha^i coord_i(row)` for every row of the domain.
-fn fingerprint(d: &Domain, forms: &[Form], gamma: B128, alpha: B128) -> Vec<B128> {
-    let nb = d.n_blocks();
-    let words: Vec<Vec<u64>> = forms
-        .par_iter()
-        .map(|f| (0..nb).map(|b| operand_word(d, f, b)).collect())
-        .collect();
+/// `sum` over the set bits of each byte value, at each group of 8 forms: `alpha^i` for form `i`.
+fn byte_tables(width: usize, alpha: B128) -> Vec<[B128; 256]> {
     let mut pow = B128::ONE;
-    let tables: Vec<[B128; 256]> = words
-        .chunks(8)
+    (0..width.div_ceil(8))
         .map(|g| {
             let mut a = [B128::ZERO; 8];
-            for x in a.iter_mut().take(g.len()) {
+            for x in a.iter_mut().take((width - 8 * g).min(8)) {
                 *x = pow;
                 pow *= alpha;
             }
@@ -379,90 +373,248 @@ fn fingerprint(d: &Domain, forms: &[Form], gamma: B128, alpha: B128) -> Vec<B128
             }
             t
         })
-        .collect();
-    let mut out = vec![B128::ZERO; nb * 64];
-    out.par_chunks_exact_mut(64)
-        .enumerate()
-        .for_each(|(b, rows)| {
-            for (i, o) in rows.iter_mut().enumerate() {
-                let mut acc = gamma;
-                for (g, t) in words.chunks(8).zip(&tables) {
-                    let mut byte = 0usize;
-                    for (j, w) in g.iter().enumerate() {
-                        byte |= ((w[b] >> i) as usize & 1) << j;
-                    }
-                    acc += t[byte];
-                }
-                *o = acc;
-            }
-        });
-    out
+        .collect()
+}
+
+/// A block placed in the leaf space.
+struct Placed<'a> {
+    side: usize,
+    off: usize,
+    rows: usize,
+    set: usize,
+    twist: u32,
+    gate: Option<&'a Form>,
+    /// A twist deeper than the set has byte groups is read off tables of `(gamma, alpha)^(2^twist)`
+    /// instead of squaring `F` `twist` times.
+    direct: Option<(B128, Vec<[B128; 256]>)>,
+}
+
+/// A coordinate set's columns and fingerprint tables (`F(row)`, byte by byte).
+struct SetTables<'a> {
+    domain: &'a Domain,
+    forms: &'a [Form],
+    tables: Vec<[B128; 256]>,
 }
 
 /// The tree's bottom layer over `(s, z, c)`, index `s + 2 z + 2^(n + 1) c`: `u` at `c = 0`, `v` at
-/// `c = 1`.
-pub fn bottom(
-    lk: &Lookup,
-    domains: &[Domain],
-    pl: &Placement,
+/// `c = 1`, computed from the domain columns for any range. A twisted block's `v` is its set's
+/// `F` squared `twist` times.
+pub struct Leaves<'a> {
+    id: u64,
+    n: usize,
     delta: B128,
     gamma: B128,
-    alpha: B128,
-) -> Vec<B128> {
-    let n = pl.n;
-    let half = 1usize << (n + 1);
-    let mut out = vec![B128::ZERO; 2 * half];
-    let (u, v) = out.split_at_mut(half);
-    for (set, (di, forms)) in lk.sets.iter().enumerate() {
-        let d = &domains[*di];
-        let mut f = fingerprint(d, forms, gamma, alpha);
-        let mut twist = 0;
-        let mut blocks: Vec<(usize, usize)> = (0..2)
-            .flat_map(|s| {
-                lk.sides[s]
-                    .iter()
-                    .enumerate()
-                    .filter(move |(_, b)| b.set == set)
-                    .map(move |(i, _)| (s, i))
+    sets: Vec<SetTables<'a>>,
+    blocks: Vec<Placed<'a>>,
+}
+
+/// The untwisted fingerprints of recently used row ranges, per worker: the blocks of one set at
+/// different twists read the same rows, and a streamed pass visits them back to back.
+#[derive(Default)]
+struct RowsCache {
+    leaves: u64,
+    set: usize,
+    r0: usize,
+    /// `F` squared `twist` times.
+    twist: u32,
+    f: Vec<B128>,
+}
+
+const CACHED_RANGES: usize = 4;
+
+thread_local! {
+    static ROWS: std::cell::RefCell<Vec<RowsCache>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl<'a> Leaves<'a> {
+    pub fn new(
+        lk: &'a Lookup,
+        domains: &'a [Domain],
+        pl: &Placement,
+        delta: B128,
+        gamma: B128,
+        alpha: B128,
+    ) -> Self {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let sets = lk
+            .sets
+            .iter()
+            .map(|(di, forms)| SetTables {
+                domain: &domains[*di],
+                forms,
+                tables: byte_tables(forms.len(), alpha),
             })
             .collect();
-        blocks.sort_by_key(|&(s, i)| lk.sides[s][i].twist);
-        for (s, i) in blocks {
-            let b = &lk.sides[s][i];
-            while twist < b.twist {
-                f.par_iter_mut().for_each(|x| *x = x.square());
-                twist += 1;
-            }
-            let gate: Option<Vec<u64>> = b.gate.as_ref().map(|g| {
-                (0..d.n_blocks())
-                    .into_par_iter()
-                    .map(|w| operand_word(d, g, w))
-                    .collect()
-            });
-            let off = pl.offsets[s][i];
-            let rows = (1usize << b.log_rows(domains, &lk.sets)).min(f.len());
-            u[2 * off..2 * (off + rows)]
-                .par_chunks_exact_mut(2)
-                .zip(v[2 * off..2 * (off + rows)].par_chunks_exact_mut(2))
-                .zip(f[..rows].par_iter())
-                .enumerate()
-                .with_min_len(1 << 10)
-                .for_each(|(r, ((up, vp), &fr))| {
-                    up[s] = match &gate {
-                        None => B128::ONE,
-                        Some(g) if g[r / 64] >> (r % 64) & 1 == 1 => B128::ONE,
-                        Some(_) => B128::ZERO,
-                    };
-                    vp[s] = B128::ONE + fr;
-                });
+        let blocks = (0..2)
+            .flat_map(|s| lk.sides[s].iter().enumerate().map(move |(i, b)| (s, i, b)))
+            .map(|(side, i, b)| Placed {
+                side,
+                off: pl.offsets[side][i],
+                rows: (1usize << b.log_rows(domains, &lk.sets))
+                    .min(domains[lk.sets[b.set].0].n_blocks() * 64),
+                set: b.set,
+                twist: b.twist,
+                gate: b.gate.as_ref(),
+                direct: (lk.sets[b.set].1.len().div_ceil(8) <= 2 * b.twist as usize).then(|| {
+                    let (g, a) = (square_times(gamma, b.twist), square_times(alpha, b.twist));
+                    (g, byte_tables(lk.sets[b.set].1.len(), a))
+                }),
+            })
+            .collect();
+        Self {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            n: pl.n,
+            delta,
+            gamma,
+            sets,
+            blocks,
         }
     }
-    let last = (1usize << n) - 1;
-    for s in 0..2 {
-        u[s + 2 * last] = B128::ONE + delta;
-        v[s + 2 * last] = B128::ONE;
+
+    /// `gamma + sum_i alpha^i coord_i(row)` (by `gamma` and the byte `tables` of `alpha`) for rows
+    /// `r0..r1` of a set, passed to `sink` with their offset from `r0`.
+    fn fingerprints(
+        &self,
+        set: usize,
+        gamma: B128,
+        tables: &[[B128; 256]],
+        r0: usize,
+        r1: usize,
+        mut sink: impl FnMut(usize, B128),
+    ) {
+        let st = &self.sets[set];
+        let mut words = Vec::new();
+        let mut cols: Vec<[u64; 8]> = Vec::new();
+        for b in r0 / 64..=(r1 - 1) / 64 {
+            let (lo, hi) = (r0.max(64 * b) - 64 * b, r1.min(64 * b + 64) - 64 * b);
+            words.clear();
+            words.extend(st.forms.iter().map(|x| operand_word(st.domain, x, b)));
+            cols.clear();
+            cols.extend(words.chunks(8).map(|g| {
+                let mut w = [0u64; 8];
+                w[..g.len()].copy_from_slice(g);
+                transpose_bits(&mut w);
+                w
+            }));
+            for i in lo..hi {
+                let shift = 8 * (i / 8);
+                let mut acc = gamma;
+                for (w, t) in cols.iter().zip(tables) {
+                    acc += t[(w[i % 8] >> shift) as usize & 0xff];
+                }
+                sink(64 * b + i - r0, acc);
+            }
+        }
     }
-    out
+}
+
+/// Transposes the 8x8 bit matrix inside each byte column of 8 words: afterwards byte `c` of
+/// `w[i]` has bit `j` equal to bit `8 c + i` of the original `w[j]`.
+fn transpose_bits(w: &mut [u64; 8]) {
+    for (d, mask) in [
+        (1, 0x5555_5555_5555_5555u64),
+        (2, 0x3333_3333_3333_3333),
+        (4, 0x0f0f_0f0f_0f0f_0f0f),
+    ] {
+        for a in (0..8).filter(|a| a & d == 0) {
+            let t = ((w[a] >> d) ^ w[a + d]) & mask;
+            w[a + d] ^= t;
+            w[a] ^= t << d;
+        }
+    }
+}
+
+impl Bottom for Leaves<'_> {
+    /// Twisted blocks of one set sit one block size apart.
+    fn align(&self) -> usize {
+        let rows = self.blocks.iter().filter(|b| b.twist > 0).map(|b| b.rows);
+        2 * rows.max().unwrap_or(0).max(1)
+    }
+
+    fn fill(&self, start: usize, out: &mut [B128]) {
+        let half = 1usize << (self.n + 1);
+        let (is_v, p0) = if start >= half {
+            (true, start - half)
+        } else {
+            (false, start)
+        };
+        let p1 = p0 + out.len();
+        assert!(p1 <= half, "a fill range stays inside one half");
+        out.fill(B128::ZERO);
+        for blk in &self.blocks {
+            // leaf `s + 2 z` of the block's row `z - off`
+            let s = blk.side;
+            let z_of = |p: usize| if p <= s { 0 } else { (p - s).div_ceil(2) };
+            let (z0, z1) = (z_of(p0).max(blk.off), z_of(p1).min(blk.off + blk.rows));
+            if z0 >= z1 {
+                continue;
+            }
+            let (r0, r1) = (z0 - blk.off, z1 - blk.off);
+            let at = |r: usize| 2 * (blk.off + r) + s - p0;
+            if is_v {
+                if let Some((gamma, tables)) = &blk.direct {
+                    self.fingerprints(blk.set, *gamma, tables, r0, r1, |i, x| {
+                        out[at(r0 + i)] = B128::ONE + x;
+                    });
+                    continue;
+                }
+                ROWS.with_borrow_mut(|cache| {
+                    let hit = cache.iter().position(|c| {
+                        (c.leaves, c.set, c.r0, c.f.len()) == (self.id, blk.set, r0, r1 - r0)
+                            && c.twist <= blk.twist
+                    });
+                    let k = hit.unwrap_or_else(|| {
+                        let mut e = if cache.len() < CACHED_RANGES {
+                            RowsCache::default()
+                        } else {
+                            cache.remove(0)
+                        };
+                        e.f.clear();
+                        let st = &self.sets[blk.set];
+                        self.fingerprints(blk.set, self.gamma, &st.tables, r0, r1, |_, x| {
+                            e.f.push(x)
+                        });
+                        (e.leaves, e.set, e.r0, e.twist) = (self.id, blk.set, r0, 0);
+                        cache.push(e);
+                        cache.len() - 1
+                    });
+                    let e = &mut cache[k];
+                    for x in &mut e.f {
+                        for _ in e.twist..blk.twist {
+                            *x = x.square();
+                        }
+                    }
+                    e.twist = blk.twist;
+                    for (i, &x) in e.f.iter().enumerate() {
+                        out[at(r0 + i)] = B128::ONE + x;
+                    }
+                });
+            } else if let Some(g) = blk.gate {
+                let d = self.sets[blk.set].domain;
+                for b in r0 / 64..=(r1 - 1) / 64 {
+                    let w = operand_word(d, g, b);
+                    for r in r0.max(64 * b)..r1.min(64 * b + 64) {
+                        if w >> (r - 64 * b) & 1 == 1 {
+                            out[at(r)] = B128::ONE;
+                        }
+                    }
+                }
+            } else {
+                (r0..r1).for_each(|r| out[at(r)] = B128::ONE);
+            }
+        }
+        let last = (1usize << self.n) - 1;
+        for s in 0..2 {
+            let p = s + 2 * last;
+            if (p0..p1).contains(&p) {
+                out[p - p0] = if is_v {
+                    B128::ONE
+                } else {
+                    B128::ONE + self.delta
+                };
+            }
+        }
+    }
 }
 
 /// The bottom check `h(c_w) = (1 + c_w) V(p) + Z(p) R(p_c, c_w)` as a claim on the columns,
@@ -588,14 +740,150 @@ pub fn prove_lookup<C: IPProverChannel<B128>>(
     alpha: B128,
     lap: &mut dyn FnMut(&str),
 ) -> Result<(Vec<Claim>, Claim)> {
-    let leaves = bottom(lk, domains, pl, oracle.get(cells.delta), gamma, alpha);
+    let leaves = Leaves::new(lk, domains, pl, oracle.get(cells.delta), gamma, alpha);
     lap("bottom");
-    let v = tree_layers(leaves, true);
+    let tree = Tree::streamed(&leaves, pl.n + 1, B128::ONE);
     lap("layers");
-    let end = prove_tree(channel, oracle, cells, &v);
-    drop(v);
+    let end = prove_tree(channel, oracle, cells, tree);
     lap("tree");
     let leaf = leaf_claim(lk, domains, offsets, pl, cells, gamma, alpha, &end)?;
     lap("leaf");
     Ok((end.claims, leaf))
+}
+
+#[cfg(test)]
+mod tests {
+    use binius_core::word::Word;
+    use binius_field::Random;
+    use rand::{rngs::StdRng, RngExt, SeedableRng};
+
+    use super::*;
+    use crate::relation::Col;
+
+    fn domain(name: &str, lb: usize, rng: &mut StdRng) -> Domain {
+        Domain {
+            name: name.into(),
+            lb,
+            cols: (0..4)
+                .map(|_| Col::Owned((0..1 << lb).map(|_| Word(rng.random::<u64>())).collect()))
+                .collect(),
+            transparent: vec![None; 4],
+            fields: Vec::new(),
+            field_names: Vec::new(),
+            rels: Vec::new(),
+            chain: None,
+        }
+    }
+
+    /// The whole bottom layer by the definition: `F(row)` field by field, no tables.
+    fn reference(
+        lk: &Lookup,
+        domains: &[Domain],
+        pl: &Placement,
+        delta: B128,
+        gamma: B128,
+        alpha: B128,
+    ) -> Vec<B128> {
+        let half = 1usize << (pl.n + 1);
+        let mut out = vec![B128::ZERO; 2 * half];
+        let bit = |d: &Domain, f: &Form, r: usize| operand_word(d, f, r / 64) >> (r % 64) & 1 == 1;
+        for s in 0..2 {
+            for (i, b) in lk.sides[s].iter().enumerate() {
+                let (di, forms) = &lk.sets[b.set];
+                let d = &domains[*di];
+                let rows = 1usize << b.log_rows(domains, &lk.sets);
+                for r in 0..rows {
+                    let at = s + 2 * (pl.offsets[s][i] + r);
+                    let u = b.gate.as_ref().is_none_or(|g| bit(d, g, r));
+                    out[at] = if u { B128::ONE } else { B128::ZERO };
+                    let mut f = gamma;
+                    let mut pow = B128::ONE;
+                    for form in forms {
+                        if bit(d, form, r) {
+                            f += pow;
+                        }
+                        pow *= alpha;
+                    }
+                    out[half + at] = B128::ONE + square_times(f, b.twist);
+                }
+            }
+        }
+        let last = (1usize << pl.n) - 1;
+        for s in 0..2 {
+            out[s + 2 * last] = B128::ONE + delta;
+            out[half + s + 2 * last] = B128::ONE;
+        }
+        out
+    }
+
+    #[test]
+    fn transposed_words_give_each_rows_bytes() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let w: [u64; 8] = std::array::from_fn(|_| rng.random());
+        let mut t = w;
+        transpose_bits(&mut t);
+        for r in 0..64 {
+            let byte = (0..8).fold(0u64, |acc, j| acc | (w[j] >> r & 1) << j);
+            assert_eq!(t[r % 8] >> (8 * (r / 8)) & 0xff, byte, "row {r}");
+        }
+    }
+
+    #[test]
+    fn leaves_fill_any_range_as_the_whole_bottom_layer() {
+        let mut rng = StdRng::seed_from_u64(11);
+        let domains = [domain("a", 2, &mut rng), domain("b", 3, &mut rng)];
+        let form = |cols: &[(usize, u8)], c: bool| -> Form { (cols.to_vec(), c) };
+        // 40 coordinates: five byte-table groups, so twists 1 and 2 square a shared `F` and the
+        // deeper ones would not; set 1 reads shifted rows
+        let coords = |shift: u8| -> Vec<Form> {
+            (0..40)
+                .map(|i| form(&[(i % 4, if i % 3 == 0 { shift } else { 0 })], i == 7))
+                .collect()
+        };
+        let block = |set, gate, twist, rows_log| Block {
+            set,
+            gate,
+            twist,
+            rows_log,
+        };
+        let lk = Lookup {
+            name: "t".into(),
+            sets: vec![(0, coords(0)), (1, coords(1)), (0, coords(0))],
+            sides: [
+                vec![
+                    block(0, None, 0, None),
+                    block(2, Some(form(&[(1, 0), (2, 0)], false)), 0, Some(7)),
+                ],
+                vec![
+                    block(1, Some(form(&[(3, 1)], true)), 0, None),
+                    block(1, Some(form(&[(0, 0)], false)), 1, None),
+                    block(1, None, 2, None),
+                    block(1, None, 3, None),
+                    block(1, None, 6, None),
+                ],
+            ],
+            public: Vec::new(),
+        };
+        let pl = lk.placement(&domains);
+        let (delta, gamma, alpha) = (
+            B128::random(&mut rng),
+            B128::random(&mut rng),
+            B128::random(&mut rng),
+        );
+        let want = reference(&lk, &domains, &pl, delta, gamma, alpha);
+        let leaves = Leaves::new(&lk, &domains, &pl, delta, gamma, alpha);
+        let half = 1usize << (pl.n + 1);
+        for h in 0..2 {
+            for chunk in [1, 2, 3, 64, 100, 128, 1000, half] {
+                let mut got = vec![B128::ZERO; half];
+                for (c, out) in got.chunks_mut(chunk).enumerate() {
+                    leaves.fill(h * half + c * chunk, out);
+                }
+                assert!(
+                    got == want[h * half..(h + 1) * half],
+                    "half {h} chunk {chunk}"
+                );
+            }
+        }
+    }
 }

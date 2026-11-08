@@ -191,22 +191,24 @@ relation, and it specifies the proof-system components, their composition, and t
 relation, including the checkpoint binding gadget ({{gadget}}), whose two
 Keccak chains are proven by the layered GKR of that section. The constraint
 inventory of {{inventory}} is restated over committed bit columns by a
-reference checker that agrees with the relation on every tested mutant. One
-part is not yet complete enough for an independent interoperable
-implementation: the ring switch and the BaseFold opening of the Fiat-Shamir
-transcript are specified by reference to a pinned revision of {{BINIUS64}}.
-A self-contained byte-level description is planned for a later version.
+reference checker that agrees with the relation on every tested mutant. The
+relation description is a function of the profile and ten declared integers
+({{description}}), and the transcript, the ring switch and the
+zero-knowledge BaseFold opening are specified byte for byte in {{opening}},
+written from and checked against the pinned revision of {{BINIUS64}}.
+Whether these sections suffice for an independent interoperable
+implementation is being tested with a verifier written from this document
+({{status}}).
 
 The test vectors in {{vectors}} exercise the composite proof system on a small
-statement. Vectors for the packed relation will follow in the next revision
-of this version.
+statement, and {{description}} lists description vectors for seven
+statements. Vectors for complete packed-relation proofs will follow.
 
-The prover of this version holds the committed oracle, its codeword and its
-Merkle tree in memory, about 7.8 GiB at 100,000 events ({{status}}). A
-later version is expected to stream the commitment and the opening on the
-prover side; whether that leaves the wire format unchanged is not yet
-established, so the wire format of this version should not be assumed
-stable.
+The reference prover streams the commitment and the opening: besides T it
+holds bounded working buffers, about 255 MiB in all at 100,000 events with a
+step budget of 5 ({{status}}). The wire format does not depend on how the
+prover uses memory: from the same random tape the streamed prover emits the
+same bytes as a prover that holds the whole codeword and its Merkle tree.
 
 # Conventions and Definitions
 
@@ -524,7 +526,10 @@ The statement is:
 * the final selection `(anchor, focus, focused)`, as positions of F;
 * the checkpoint values `h_0 .. h_m` for counts n_0 .. n_m, in order, and
   the final content value g;
-* the device's Ed25519 public key ({{signatures}}).
+* the device's Ed25519 public key ({{signatures}});
+* the live row count nb of the final piece table and the row count RB of the
+  record chain, the two sizes of the relation description that no other
+  statement field gives ({{description-inputs}}).
 
 The checkpoint signatures accompany the statement as verification inputs.
 They are not part of the relation, and the proof does not depend on them.
@@ -984,25 +989,39 @@ the multilinear extension of `sum_i mu^i w_i` at the bound point; any
 decomposition of the weight vectors into rank-one terms gives the same
 value.
 
-The ring switch is upstream's: the prover sends 128 values, the verifier
-samples 7, and the result is an evaluation claim on the packed oracle at
-the commitment-order point. Two relations are queued on the oracle, the
-ring-switch indicator with that claim and the batching mask's staircase
-weights with `beta`. The combined opening is upstream's `finish`: a
-batching challenge, one masked inner product, a masking challenge, a
-degree-2 sumcheck over `l` variables, the oracle's evaluation, then the
-BaseFold fold commitments, final message and query openings. Its byte-level
-form is that of {{BINIUS64}} at the pinned commit and is not restated.
+After the batching rounds the verifier holds the point `P` of `l + 7`
+elements, the value `t = T_bits(P)` and `beta` ({{batching}}). The
+commitment-order point `Pc` keeps the 7 bit coordinates and sets
+`Z[k] = P[7 + (l-1-k)]` for `l-1-k < 12` and `1 + P[7 + (l-1-k)]` otherwise,
+for `0 <= k < l` ({{layout}}). The ring switch of {{ringswitch}} on
+`(t, Pc)` ends in the claim `C_rs` and the transparent function `Q_rs` on
+the committed message. Two relations are then queued on the one oracle, in
+this order: the ring-switch relation, with claim `C_rs` and transparent
+`Q_rs`, and the mask relation, with claim `beta` and the transparent `Q_1`
+of {{opening-finish}}, which carries the staircase weights of the batching
+mask on the cells of the batch block. A verifier MUST queue both and MUST
+NOT accept on the ring-switch relation alone. The combined opening of
+{{opening-finish}} settles both relations together: a relation-batching
+challenge, one masked inner product, a masking challenge, a degree-2
+sumcheck over `l` variables, the evaluation of the masked message, the
+folding rounds with their commitments, the final message and the query
+openings.
+
+The text of {{opening}} defines the transcript, the hashes, the Merkle
+trees, the Reed-Solomon code and its folding, the fold arities and query
+count, the ring switch and the opening, with their byte layout and the
+verifier's rejection rules; {{BINIUS64}} is the implementation it was
+checked against.
 
 ## Arithmetization of the Relation {#arith}
 
 The relation is encoded as a step machine over five row domains, to which
 the checkpoint binding gadget ({{gadget}}) adds five more:
 
-* STEP: kE + 3 steps, padded to a power of two, where k is the statement's
-  step budget;
+* STEP: kE + 3 steps and at least one PAD step, padded to a power of two,
+  where k is the statement's step budget;
 * EVENT: E + 2 rows;
-* CONTENT: C rows;
+* CONTENT: C rows and the sentinel row C ({{description-rows}});
 * FINAL: 2E + 4 memory cells;
 * FBYTE: one row per byte of F.
 
@@ -1036,10 +1055,10 @@ instance. Every timestamp is a row index of one row domain:
 * rows 1 .. 2E + 4 hold the memory cells;
 * the steps follow.
 
-Read-only lookups into the content, event and final tables use the same
-technique with 32-bit multiplicative counters in GF(2^32). The write side's
-multiplication by a generator of order 2^32 - 1 is applied as a GF(2)-linear
-map on the counter bits.
+Read-only lookups into the content, event and final tables are product
+identities over GF(2^128) whose multiplicities are committed bit columns
+({{packed}}); the width of each multiplicity is fixed by the row counts
+({{description-lookups}}).
 
 {{inventory}} lists every check of the relation by class:
 
@@ -1123,13 +1142,290 @@ the private blind. Each is one GF(2) equation over bits of row 0 of the named
 columns and a constant, and the prover proves all of them as one random
 linear combination ({{wire}}).
 
+## Relation Description {#description}
+
+The description digest of {{wire}} commits to the structure of the packed
+relation: the domains, their columns and column kinds, the relations with
+their constant bits, the lookups, the two chains and the row-0 equations. This
+section defines that structure as a function of the profile and of ten
+declared integers, and nothing else: no history, witness, individual
+checkpoint count, checkpoint value or session identifier enters it. A verifier computes the
+description from the statement, hashes it as {{wire}} specifies and compares
+the digest with the statement's. The reference program that carries out the
+construction is `spec/ietf/echo-relation-description.py` {{ECHO-REPO}}
+(SHA-256 `a960b4beeeb09f15179d583ff6aa9ac7d580148354554d4be4145ea91e734cdf`;
+the same source is `experiments/echo-wave62-description.py`). It takes the ten
+integers as a JSON object and prints the digest; `--vectors FILE` checks
+a vector file such as `spec/ietf/vectors/echo-description-shapes.json`.
+
+### Declared Inputs {#description-inputs}
+
+| Symbol | Meaning | Declared by |
+|---|---|---|
+| E | event count, 0 .. 100,000 | statement ({{relation}}) |
+| C | content class, a power of two, 64 .. 2^24 | statement |
+| k | step budget, at least 1, with `rows(STEP) <= 2^20` | statement |
+| \|F\| | length of the final text F in bytes, 0 .. 2^20 | statement |
+| P_a, P_f | anchor and focus positions in F, each 0 .. \|F\| | statement (final selection) |
+| foc | the final selection's focused flag, 0 or 1 | statement |
+| N | number of checkpoint values m + 1, at least 1 | statement (the list `h_0 .. h_m`) |
+| nb | number of live rows of the final piece table ({{piece}}): the rows with `alive` set when the replay ends; 0 iff \|F\| = 0, otherwise 1 .. min(\|F\|, 2E + 1) | this section |
+| RB | number of rows of RBLK, a power of two, at least 128 | this section |
+{: title="Inputs of the relation description"}
+
+nb is the number of runs of F that come from distinct live rows; the FBYTE
+flag column ({{inventory}}) marks the first byte of each, so its sum is nb. RB is
+`size(n_blocks + 2)` ({{description-rows}}), where `n_blocks` is the number
+of 168-byte blocks of the record stream of {{binding}}. Both are statement
+inputs in the sense of {{relation}}: the prover sends them with the statement,
+as it sends the checkpoint signatures. The statement bytes of {{wire}} are
+unchanged, since the digest binds them: a verifier that derives the
+description for a wrong nb or RB obtains a digest different from the
+statement's and rejects.
+
+<!-- OWNER: nb and RB are the two description inputs that no public statement field gave. Both are statement inputs now (every verifier needs them, and the digest already depends on them), but they are not free. (1) nb is the number of live rows left by the replay, a fragmentation measure of the edit history that no other public value gives; it enters the relation only as the constant of the `totals` and `flags = live` relations, so hiding it needs a relation change. (2) RB follows the private checkpoint schedule: n_blocks is the sum over consecutive checkpoint counts of ceil(interval / 9), so it lies between ceil(E / 9) and min(E, ceil(E / 9) + N - 1), and RB = size(n_blocks + 2) is determined by E and N unless a power of two falls in that range. A verifier can check a declared RB against the range. For E = 100,000 and N = 101 (the typing fixtures) n_blocks = 11,200 and RB = 16,384, and RB = 16,384 for every N up to 5,000 at that E. RBLK rows after the terminal row continue the chain with zero blocks, so a prover could always declare the upper end of the range and hide n_blocks within it; that needs the exporter to pad RBLK to that size, a change of the relation that this edit does not make. (3) Whether nb and RB should also be explicit fields of the statement bytes, or stay implicit in the digest as now, is open. (4) The content class C already depends on the schedule (the content array is padded at every checkpoint count), so C leaks the same class of information at the granularity of a factor of two. -->
+
+The relation is defined only when the inputs satisfy the bounds of the table
+and `size(kE + 4) <= 2^20`: the clock of the memory argument has 21 bits, so
+the STEP domain has at most 2^20 rows. For E = 100,000 this allows k <= 10.
+A statement outside the bounds has no relation and a verifier MUST reject it.
+The bounds on nb and on P_a and P_f restate what the relation enforces; a
+statement that violates them has a description that no witness satisfies.
+
+### Domains, Rows and Widths {#description-rows}
+
+Let `size(x) = max(128, 2^ceil(log2 x))` and `bitlen(x)` the number of bits
+of x. The twelve domains, in the byte order of their names, are:
+
+| Domain | Rows | Role |
+|---|---|---|
+| cblk | `size(floor(C / 168) + 2)` | content chain |
+| cfin | 2048 | fin block of the content chain |
+| ckpt | `size(N + 1)` | checkpoints |
+| content | `size(C + 1)` | content array, its sentinel row C, padding |
+| dfa | 4096 | UTF-8 transition table (public) |
+| event | `size(E + 2)` | init row, E records, done row |
+| fbyte | `size(max(\|F\|, 1))` | one row per byte of F |
+| final | `size(2E + 4)` | R = 2E + 1 cells, HEAD, TAIL, DUMMY |
+| lkpub | 128 | CONTENT sentinel and TAIL view row (public) |
+| rblk | RB | record chain |
+| rfin | 2048 | fin block of the record chain |
+| step | `size(kE + 4)` | at least one PAD step after the kE + 3 steps |
+{: title="Domains and row counts"}
+
+(The STEP bullet of {{arith}} counts steps; the domain adds the PAD step the
+relation requires after them. The CONTENT bullet counts the array; the domain
+holds C rows, the sentinel row and padding.)
+
+Widths, in bits: positions, lengths and addresses into the content array
+`WP = 25`; cells `WR = 18`; the clock `WT = 21`; the event index `WE = 17`; a
+content byte with its unset marker 9; the automaton state 4. The cell, HEAD,
+TAIL and DUMMY addresses are `R = 2E + 1`, `R`, `R + 1`, `R + 2` with the
+cells numbered from 0. Two more widths follow the rows: `w_a = log2(RB)`
+(the record chain's row index and CKPT's `a`) and `w_b = log2(rows(cblk))`
+(the content chain's row index, CKPT's `b` and CONTENT's block column).
+The multiplicity width of each lookup is in {{description-lookups}}.
+
+### Construction {#description-construction}
+
+The description is built from five gadgets on forms ({{packed}}), every one a
+fixed expansion into columns and relations; columns are numbered in the order
+the construction creates them in their domain.
+
+* `commit(x)` appends a committed column; `field(x, w)` appends the columns
+  `x.0 .. x.(w-1)`. `range(x, lo, hi)` appends a public column that is 1 on
+  rows `lo <= z < hi`; an empty range is stored as `(0, 0)`.
+  `tfield(x, w)` appends the public columns `x.0 .. x.(w-1)`, bit `i` of the
+  public field `x` ({{description-instance}}). A column made by `range` has
+  column kind 1, one made by `tfield` kind 2 with its bit and the index of
+  its field among the domain's field names in byte order.
+* `relate(A, B, C)` appends the relation `A AND B = C`. `const(v, w)` is the
+  list of the w forms that are the constant bits of v, low bit first.
+  `eq(g, xs, ys)` appends, for each i in order, `g AND (xs_i XOR ys_i) = 0`.
+* `prod(a, b)` commits p and appends `a AND b = p`.
+* `add(xs, ys, c_0)` commits, for each i, the carry `c_(i+1)` and appends
+  `(xs_i XOR c_i) AND (ys_i XOR c_i) = c_(i+1) XOR c_i`; the sum bit is
+  `xs_i XOR ys_i XOR c_i`. `sub(xs, ys)` is `add(xs, NOT ys, 1)`; its final
+  carry is 1 iff `xs >= ys`.
+* `nonzero(xs)` commits `o_i` for i >= 1 and appends
+  `o_(i-1) AND xs_i = o_(i-1) XOR xs_i XOR o_i` with `o_0 = xs_0`; it
+  returns the last `o`.
+
+A form is the set of its reads and a constant bit; XOR cancels equal reads,
+and a form is written with its reads sorted by (column, shift) in the
+description. The next-row form `x'` reads every column of x at shift 1.
+
+The construction runs in this order, each step appending to the domains it
+names: STEP; EVENT, with its register and end columns; CONTENT; FINAL and
+FBYTE; the final-selection scalars on EVENT; the lookups EVENT, CONTENT, VIEW,
+FB and DFA, which create the public domains DFA and LKPUB; the checkpoint
+binding gadget ({{gadget}}): RBLK, CBLK, CKPT, the record-image and block
+columns it adds to EVENT and CONTENT, RFIN and CFIN, and the lookups REC,
+FLUSH, HCHK, GCHK, ENDCK and CBYTE; the row-0 equations; MEMORY. The steps
+are the functions `build_step`, `build_event`, `build_content`,
+`build_final`, `build_scalars`, `attach`, `build_binding` and `memory_spec`
+of the reference program, which also fixes the order of the gadget calls
+inside each step; the program is normative for them. Everything in them that
+depends on the declared inputs is in this section.
+
+<!-- OWNER: the per-domain gadget sequences (several hundred calls) are carried by the companion program, not restated as prose or tables here. A listing in the draft would double the program and could drift from it; the program is checked against every export (see the report). Decide whether the draft should carry a pseudo-code listing instead. -->
+
+Where each input enters:
+
+| Input | Enters |
+|---|---|
+| E | rows of STEP, EVENT, FINAL; R = 2E + 1 and the addresses HEAD, TAIL, DUMMY in `PAD addr`, `addr!=HEAD`, `addr-R`, `q!=TAIL`, FREE, `initial selection`, the `nh` tests of the selection and record images; `E-ne` (E), `last e` (E + 1), `ends at E` (E), `n_m = E` (E); the MEMORY coordinates (clock HEAD + 1, TAIL) and public runs: free cells (start 1, count R - 1, only when E >= 1), TAIL, DUMMY |
+| C | the sentinel constant of every content slot (`pos`, `shrink`, `dbyte`, `noop`, `L0start`, `Bstart`, `BLstart`), `L0<=C`, `C-(B+L)`, `a-C`; rows of CONTENT, CBLK and `w_b` |
+| k | rows of STEP, and through them the EVENT and CONTENT multiplicity widths (E also enters the CONTENT width through rows of EVENT) |
+| \|F\| | `Fn-(rank+len)`, `doc = \|F\|`, `totals (last live)`, `totals (last dead)` (\|F\|); rows of FBYTE |
+| P_a, P_f | `sel0.P-k`, `sel1.P-k` (the position as 25 constant bits); the relation `sel0 not HEAD` (`sel1 not HEAD`) is present iff P_a (P_f) is nonzero |
+| foc | the constant bit of the relation `focused` |
+| N | rows of CKPT |
+| nb | `totals (last live)` and `(last dead)` (nb), `flags = live` (nb) |
+| RB | rows of RBLK, `w_a`; because CKPT's columns follow `a` and `b`, the column indices of CKPT's fields and of the row-0 terms that read `sess` |
+{: title="Dependence of the description on the declared inputs"}
+
+### Lookups {#description-lookups}
+
+A lookup lists coordinate sets, queries and table segments ({{wire}}). Each
+table segment has a valid column and coordinates, and the lookup commits for it
+`k` multiplicity columns `lk.m.T.s.j` in the segment's domain; every query's
+coordinate list starts with the constant 1, and the segment's with its valid
+column. The multiplicity width k of a lookup is: VIEW 2; FB, REC, FLUSH and
+CBYTE 1; EVENT `bitlen(rows(STEP))`; CONTENT `bitlen(4 rows(STEP) +
+3 rows(EVENT) + rows(FBYTE))`; DFA `bitlen(rows(CONTENT))`; HCHK, GCHK and ENDCK
+`bitlen(rows(CKPT))`. The lookups, in order, are (the coordinate count includes
+the leading valid column or constant):
+
+| Lookup | Table segments (domain: valid, coordinates) | Queries (domain, gate) | Width |
+|---|---|---|---|
+| EVENT | event: `lk.VALID`; event index, kinds, `cr ck removed B L j`, `flag has_sel foc`, `s0 .. s3`, `nzL`, `rep*fd` | STEP, every row | 254 |
+| CONTENT | content: `ACTIVE`; address, byte, start. lkpub: `VALID_CSENT`; `csent` | STEP slots `pos`, `shrink`, `dbyte`, `noop`, every row; FBYTE, `ACTIVE`; EVENT slots `L0start`, `Bstart`, `BLstart`, every row | 36 |
+| VIEW | final: `ACTIVE`; cell, rank, eligible. lkpub: `VALID_VTAIL`; `vtail` | FINAL, eligible; FINAL, `HEAD_ROW`; EVENT, `sel0.gate`; EVENT, `sel1.gate` | 45 |
+| FB | fbyte: `ACTIVE`; index, address, flag | FINAL, eligible | 52 |
+| DFA | dfa: `VALID`; state, byte, next state | CONTENT, `ACTIVE` | 17 |
+| REC | event, for slot j = 0 .. 8: segment `rep`, then `obs`; each with the index `rk.ij`, j (4 bits) and the 144-bit image of the record | RBLK, slot j gated by `q_j` | 166 |
+| FLUSH | ckpt: `VALID`; n | RBLK, `active XOR q_8`; the next cursor | 18 |
+| HCHK | rblk: `TAG XOR active`; row index (`w_a`), next cursor, the 256 output bits | CKPT, `VALID`; `a`, n, `h` | `274 + w_a` |
+| GCHK | cblk: `TAG XOR ACTIVE`; row index (`w_b`), output bits | CKPT, `LAST`; `b`, `g` | `257 + w_b` |
+| ENDCK | event: `FIRST XOR REC`; index, `end` | CKPT, `LAST`; n, `end` | 43 |
+| CBYTE | content: `ACTIVE`; `cb`, `ct`, byte | CBLK, `ACTIVE`, for each offset t = 0 .. 167; row index, t, block byte t | `17 + w_b` |
+| MEMORY | two sides, below | | 108 |
+{: title="Lookups"}
+
+CONTENT's ungated queries are the four content slots of STEP and the three
+content slots of EVENT (`L0start`, `Bstart`, `BLstart`), in that order with
+FBYTE's gated query between them. A slot that a row does not use holds the
+sentinel address C, so that row queries the public sentinel row of LKPUB. The
+EVENT slots carry the AIR's checks that a replacement starts and ends on
+scalar boundaries (`start[B]`, `start[B + L]` and the start bit of L0): the
+local relations of EVENT force the slots' start bits to 1, and only the
+lookup ties the slots' address, byte and start bit to the content array.
+
+MEMORY is the offline-memory multiset `RS = WS` with coordinates (address 18
+bits, value 69 bits, timestamp 21 bits); the value is `rv0 rv1 rv2` of 25, 25
+and 18 bits and `rv3`. Side 0 holds the reads: STEP, every row
+(`addr rv rts`); FINAL, gated by `ACTIVE` (`cell v ts`). Side 1 holds the
+writes: STEP, every row (`addr wv clk`); the two initial writes of HEAD and of
+row 0 as prefix blocks of 128 STEP rows gated by `FIRST`: HEAD with value
+`(0, 0, 0, 1)` when L0 > 0 and `(0, 0, TAIL, 1)` otherwise, timestamp
+HEAD + 1, and row 0 with value `(0, L0, TAIL, 1)` when L0 > 0 and the free
+value otherwise, timestamp 1. Where the two cases of a value bit differ, the
+coordinate is `ev.nzL` (L0 != 0) or its complement; the L0 bits are the
+`ev.L` columns. The public runs are the rows `(a, value, a + 1)` for the free
+cells a = 1 .. R - 1 (no run when E = 0), for TAIL and for DUMMY. The free
+value is `(2^25 - 1, 0, 2^18 - 1, 0)`; TAIL and DUMMY carry
+`(0, 0, 2^18 - 1, 1)`.
+
+### Chains and Row-0 Equations {#description-row0}
+
+RBLK and CBLK are the two chains. A chain lists the column of `in.0` (the 1,600
+`in` columns are the first columns of the domain, the 1,344 `block` columns
+follow at index 1,600) and the fin domain, RFIN for RBLK and CFIN for CBLK,
+whose one committed column is `fin`.
+
+The row-0 equations are generated in this order; each is one XOR of row-0 bits
+with a constant:
+
+1. for RBLK, then CBLK: for c = 0 .. 1343, `in.c XOR block.c = 0`; for
+   c = 1344 .. 1599, `in.c = 0`;
+2. for each byte b = 0 .. 167 and bit i = 0 .. 7, with `x = 8b + i`:
+   * RBLK `block.x`: for b < 21, equals bit i of byte b of
+     `"echo-bind-v3/genesis" || 0x00`; for 21 <= b < 53, equals
+     CKPT `sess(t div 8).(8 (t mod 8) + i)` with t = b - 21; for
+     53 <= b < 85, equals CBLK `block.(8 (b - 32) + i)`; for 85 <= b < 89,
+     equals EVENT `L.j` with `j = 8 (b - 85) + i` when `j < 25`, else 0; for
+     b >= 89, equals 0;
+   * then CBLK `block.x`: for b < 21, equals bit i of byte b of
+     `"echo-bind-v3/content" || 0x00`; for b >= 53, equals 0; for
+     21 <= b < 53 no equation (the blind).
+
+The equations that equal bit 1 are the `n_constants` of the description. The
+row-0 terms read the columns by index, so they depend on RB and C only through
+the index of CKPT's `sess0.0`, which is `565 + w_a + w_b`.
+
+### Instance Data {#description-instance}
+
+The instance of {{wire}} is also a function of the inputs, with the statement
+data. The row ranges `[lo, hi)`, one per range column, are:
+
+| Domain | Ranges |
+|---|---|
+| step | `FIRST` [0, 1); `NOT_LAST` [0, rows - 1); `LAST` [rows - 1, rows) |
+| event | `FIRST` [0, 1); `REC` [1, E + 1); `DONE_ROW` [E + 1, E + 2); `REC_NEXT` [0, E); `LAST_RECORD` [E, E + 1); `lk.VALID` [0, E + 2) |
+| content | `FIRST` [0, 1); `ACTIVE` [0, C); `END` [C, C + 1) |
+| final | `SPECIAL` [R, rows); `ACTIVE` [0, R + 3); `HEAD_ROW` [R, R + 1); `LAST_CELL` [R + 2, R + 3); `NOT_LAST` [0, rows - 1); `FIRST` [0, 1) |
+| fbyte | `ACTIVE` [0, \|F\|); `FIRST` [0, min(\|F\|, 1)); `NEXT_ACTIVE` [0, max(\|F\| - 1, 0)); `LAST_BYTE` [\|F\| - 1, \|F\|) |
+| dfa | `VALID` [0, 4096) |
+| lkpub | `VALID_CSENT` [0, 1); `VALID_VTAIL` [1, 2) |
+| rblk | `TAG` [0, 1) |
+| cblk | `TAG` [0, 1); `ACTIVE` [1, floor(C / 168) + 1) |
+| ckpt | `VALID` [0, N); `FIRST` [0, 1); `LAST` [N - 1, N) |
+{: title="Row ranges"}
+
+An empty range is `(0, 0)` with `neg = 0`; every range here has `neg = 0`.
+
+A public field is encoded canonically. For an array v of n values below 2^w,
+one per row, let `offset = v[0]`, let `upto` be the least z with
+`v[z] != (z + offset) mod 2^w` (n if none), and if `upto < 64` let both be 0.
+Let `r[z] = v[z] XOR ((z + offset) mod 2^w)` for `z < upto` and `v[z]`
+otherwise, `start` the first z with `r[z] != 0` (0 if none) and `values` the
+run `r[start] .. r[last nonzero]` (empty if none). The width w is the number
+of bit columns of the field. The fields and their arrays are:
+
+| Domain | Field (w) | Array |
+|---|---|---|
+| step | `clk` (21) | `(2E + 5 + z) mod 2^21` |
+| event | `lk.idx` (17); `rk.i0 .. rk.i8` (17) | z; `(z - 1 - j) mod 2^17` |
+| content | `lk.addr` (25) | z |
+| final | `cell` (18) | z for z < R + 3, else 0 |
+| fbyte | `idx` (25); `F` (8) | z; byte z of F, 0 beyond \|F\| |
+| dfa | `dfa` (16) | the named constant `UTF8-DFA-RFC3629` |
+| lkpub | `csent` (35); `vtail` (44) | row 0: `C + 1023 * 2^25`; row 1: `(R + 1) + \|F\| 2^18 + 2^43` |
+| rblk | `rk.idx` (`w_a`) | z |
+| cblk | `ck.idx` (`w_b`) | z |
+| ckpt | `h0 .. h3`, `g0 .. g3`, `sess0 .. sess3` (64) | word i of `h_k` at row k; of `g` at row N - 1 only; of the session at row 0 only (little-endian 64-bit words) |
+{: title="Public fields"}
+
+A field is 0 at the rows its array does not list. The `cell` field is a list
+for R + 3 < 64, that is E <= 29, and a ramp otherwise; F is a ramp only when it
+begins with at least 64 bytes each one more than the last, modulo 256.
+
+### Test Vectors
+
+`spec/ietf/vectors/echo-description-shapes.json` lists the declared inputs and
+the description digest of seven fixture statements, among them those whose
+digests {{status}} lists. The reference program regenerates each digest with
+`--vectors` on that file.
+
 # Proof Format {#wire}
 
 A proof is the byte string of the Fiat-Shamir transcript of {{BINIUS64}}: a
 duplex construction over SHA-256 (`HasherChallenger<Sha256>`). Prover
 messages are appended in protocol order, and challenges are sampled from the
 transcript state. Field elements occupy 16 bytes and Merkle roots 32 bytes.
-The BaseFold opening data follows {{BINIUS64}}.
+The transcript, the ring switch and the opening data are defined in
+{{opening}}.
 
 Before any message, the transcript observes the statement bytes. For the
 packed relation of `echo-relation-native` (the arithmetization of
@@ -1198,18 +1494,19 @@ rejects) and byte `b` of the UTF-8 automaton of {{RFC3629}}; its field
 is `offset 0, upto 0, start 1` with the 4095 nonzero rows. A verifier
 derives every public column from these descriptions and MUST reject an
 export whose column words differ from its descriptor. The description is
-determined by the profile and by the public sizes of the statement (E, C,
-k, the length of F and the checkpoint count), because the arithmetization of
-{{arith}} sizes its index fields to them; its digest therefore differs
-between statements of different sizes and is not one constant per
-profile. A verifier MUST NOT take the description from the prover: it
-MUST derive the description for the statement's sizes, or hold the
-digests of the size classes it accepts, and MUST reject any other digest.
+determined by the profile and by ten declared integers (E, C, k, the length
+of F, the two final positions, the focused flag, the checkpoint count, the
+live row count nb and the record chain row count RB), by the rules of
+{{description}}; its digest therefore differs between statements of
+different shapes and is not one constant per profile. A verifier MUST NOT
+take the description from the prover: it MUST derive the description for
+the statement's declared inputs, or hold the digests of the shapes it
+accepts, and MUST reject any other digest.
 Two identifiers are therefore in play: the profile identifier names the
 family (the semantics of {{history}} and {{piece}}, the binding, the proof
 system and the layout rules of this document), and the description digest
 names one instance layout, a deterministic function of the profile and of
-the public sizes E, the length of F, C, k and the checkpoint count. A
+the ten declared inputs of {{description-inputs}}. A
 verifier that accepts a description it neither derived nor recognises has
 checked that some relation holds, not this one.
 The digests of the five fixture statements of {{status}} are listed there,
@@ -1249,7 +1546,7 @@ variable count and `N` a lookup's depth.
 | per lookup | 2 roots; per layer j < N: G, v_j rounds of 5, e0, e1; h1 | gamma, alpha; r0; per layer: rho, v_j round challenges, r; c_w |
 | batch | G; l + 7 rounds of 2 (c0, c2); beta | mu; rho; l + 7 round challenges |
 | ring switch | 128 values | 7 |
-| opening | per {{BINIUS64}}: sigma, sumcheck, evaluation, fold roots, final message, queries | per {{BINIUS64}} |
+| opening | sigma; `l` rounds of 2 (a0, a1); v; `l` rounds of 1 (b) with the fold roots after the rounds of {{opening-params}}; then the advice of {{opening-merkle}}: for the committed tree and each fold tree a layer, then per query a leaf and its path; the terminal vector | eta; psi; `l` round challenges; `l` round challenges; 232 query indices of `l + 1` bits |
 {: title="Transcript message order of the packed relation protocol"}
 
 The composite protocol of the standalone instruments sends, after the root,
@@ -1586,7 +1883,8 @@ The verifier sees, and the simulator above takes as input, exactly:
 * the statement of {{relation}} and the statement bytes of {{wire}}: the
   profile, the session identifier, E, C, k, F, the final selection, the
   checkpoint values, the device key, and the description of the instance
-  layout, which is a function of the profile and the public sizes;
+  layout, which is a function of the profile and the declared inputs of
+  {{description-inputs}};
 * the checkpoint signatures, which it verifies and the relation does not
   read;
 * the proof bytes of {{wire}}, in transcript order: the oracle root; per
@@ -1609,7 +1907,12 @@ Privacy Considerations state.
 
 The statement reveals E, the content class C, the step budget k, the final
 text and selection, the session identifier, the checkpoint values and the
-device's public key. C reveals the
+device's public key, and, through the description ({{description-inputs}}),
+the checkpoint count, the live row count nb of the final piece table and the
+row count RB of the record chain. nb is the number of live rows the
+replay leaves; RB follows the private checkpoint schedule through the number
+of record blocks and is determined by E and the checkpoint count except near
+a power of two. C reveals the
 size of the content array to within a factor of two. k reveals nothing
 beyond the profile when the application fixes one budget for all its
 statements; an application that picks the smallest budget a history fits
@@ -1692,6 +1995,401 @@ not to be linkable.
 This document has no IANA actions.
 
 --- back
+
+# Commitment and Opening Reference {#opening}
+
+This appendix defines, from the field encoding up to the verifier's
+rejection rules, the transcript, the commitment, the ring switch and the
+combined zero-knowledge BaseFold opening that {{packed}} and {{wire}} use.
+It was written from, and checked against, {{BINIUS64}}; an implementation
+needs nothing else. It describes the one configuration of {{proofsystem}}:
+a single zero-knowledge oracle of 2^l elements, log inverse rate R = 1, and
+SHA-256. Verifier rules decide acceptance. Prover rules state what an honest
+prover sends so that a verifier following this appendix accepts. No count
+in the proof is read from the proof: every length is a function of
+`(l, R)`.
+
+## Conventions {#opening-conv}
+
+* A field element is 16 bytes: the little-endian encoding of a 128-bit
+  integer whose bit i is the coefficient of x^i. Addition is XOR.
+  Multiplication is polynomial multiplication reduced modulo
+  `x^128 + x^7 + x^2 + x + 1` in this bit order. An implementation MUST NOT
+  use the bit-reflected GHASH multiplication of AES-GCM without converting.
+  Every 128-bit string is a valid element. Known answers, as integers:
+  `(1 << 127) * 2 = 0x87`, `3 * 3 = 5`, and
+  `(1 << 127) * (1 << 122) = (7 << 121) + 0x87`.
+* The field is a vector space over GF(2) with basis `x^b`, `b < 128`; the
+  bit `b` of an element is its coordinate on `x^b`.
+* In characteristic 2, `1 + a = 1 - a` and subtraction is addition.
+* For a point `u` of `n` field elements and `0 <= i < 2^n`,
+  `eq_idx(u, i) = prod_k (u[k] if bit k of i is 1, else 1 + u[k])`. The
+  multilinear extension of a vector `v` of length `2^n` is
+  `MLE(v)(u) = sum_i v[i] eq_idx(u, i)`: index bit `k` is variable `k`, and
+  variable 0 is the lowest. `rev_n` reverses the `n` low bits of an
+  integer.
+* `u64le` and `u32le` are little-endian integers.
+* `l` is the oracle's log size, `R` the log inverse rate (1 for this
+  profile), `n = l + R`, and `q` the query count.
+
+## Transcript {#opening-transcript}
+
+The proof is one byte string, read from front to back. A read is either a
+message read, whose bytes the challenger absorbs in the order read, or an
+advice read, whose bytes it does not absorb. Field elements sent by the
+prover and Merkle roots are messages. Layer digests, leaf values, sibling
+digests and the terminal vector ({{opening-merkle}}) are advice. The
+statement bytes of {{wire}} are absorbed without being read from the proof.
+
+The challenger holds a SHA-256 instance H, a mode (sampling or observing),
+a 32-byte buffer and a count `used` of consumed buffer bytes. Initially H
+has absorbed the 32 bytes of SHA-256 of the empty string, the mode is
+sampling, the buffer holds that same digest and `used = 0`.
+
+* `Absorb(x)`: if the mode is sampling, H absorbs `u64le(used)` and the
+  mode becomes observing. Then H absorbs `x`.
+* `Squeeze(m)`: if the mode is observing, the mode becomes sampling and
+  `used = 32`. Then, until `m` bytes are produced: if `used = 32`, the
+  buffer becomes the digest of H, H is reset and absorbs that digest, and
+  `used = 0`; take `min(32 - used, remaining)` bytes from the buffer at
+  `used`, and advance `used` by that number.
+
+A field challenge is `Squeeze(16)` read as a field element. A sampled
+index of `b <= 32` bits is `Squeeze(4)` read as a `u32le` and reduced to its
+low `b` bits. Neither is rejected or reduced further. Consecutive squeezes
+read consecutive bytes of one stream, so a squeeze may start inside a
+digest left partly unused by the previous one.
+
+Known answers: `Squeeze(8) = e3b0c44298fc1c14`; then `Squeeze(24) =
+9afbf4c8996fb92427ae41e4649b934ca495991b7852b855`; then `Absorb(4855)`
+(absorbing `u64le(32)` first) and `Squeeze(16) =
+2e37d271232570e6118ef9dc0bd22b1a`.
+
+## Hashes and Merkle Trees {#opening-merkle}
+
+A leaf of `L` field elements hashes to the SHA-256 {{FIPS180-4}} digest of
+their 16-byte encodings concatenated, with no length or domain prefix.
+
+An inner node is `C(a, b)` for 32-byte children `a` and `b`: one SHA-256
+compression function application, without padding or length block, to the
+64-byte block `a || b`, starting from the state of eight 32-bit words
+`16684ff5 53a717d2 1d4154c8 574f1b56 a37e524e f12dfd41 6303f932 3754018c`
+(the little-endian words of SHA-256 of the 23 ASCII bytes
+`BINIUS SHA-256 COMPRESS`). The output is the eight resulting words, each
+written as four little-endian bytes. This is not the digest byte order of
+SHA-256. Known answer: `C(32 zero bytes, bytes 0 to 31) =
+4731c4e3a3190d19dace68db5752af1b4ecf26305e75e85db86217662bbeff74`.
+
+A tree of depth `d` has `2^d` leaves; leaf `i` is the child `i mod 2` of
+node `floor(i / 2)` one level up, the left child for even `i`, and the root
+is the node above all levels. A commitment is its root. The depth and the
+number of elements per leaf of every tree are fixed by {{opening-params}}
+and are not sent.
+
+A tree of depth `d` is opened at the `q` sampled positions, in sampling
+order, in this advice layout:
+
+1. a decommitted layer of `2^lam` digests, `lam = min(ceil(log2 q), d)`
+   (8 for `q = 232` and `d >= 8`), the nodes `lam` levels below the root;
+   the verifier MUST fold them pairwise with `C` and reject unless the
+   result is the root;
+2. for each position in order: the `L` elements of the leaf, then
+   `d - lam` sibling digests from the leaf level upward.
+
+A path is checked by `h = H_leaf(elements)`, then for each sibling `s`:
+`h = C(h, s)` if the running index is even and `C(s, h)` if odd, and the
+running index is halved; finally `h` MUST equal digest number `i` of the
+decommitted layer, `i` being the halved index. A position that occurs
+several times is opened and checked every time, with its own leaf and
+path; positions are not merged and the layer size depends on `q`, not on
+the number of distinct positions.
+
+The terminal vector is opened in full: the `2^(lt + R)` elements are read
+as advice, cut into `2^R` leaves of `2^lt` elements, and the tree of depth
+`R` over them MUST have the terminal root.
+
+## Reed-Solomon Code and Folding {#opening-rs}
+
+The domain is the Gao-Mateer chain: `beta_127 = 2^121` (as an integer),
+`beta_(i-1) = beta_i^2 + beta_i`, which gives `beta_0 = 1`. Then
+`beta_1 = 295ac0b1f4731af9676aac9fa4b20b09`,
+`beta_2 = 8b49849339334e30987a355cbf0c842b` and
+`beta_3 = f210539fd8dd2772cbc26e38bdbd6c62` (hex). Let `W_b(x)` be the
+product of `(x + s)` over the span of `beta_0 .. beta_(b-1)`, and
+`X_j(x) = prod over the set bits b of j of W_b(x)` (the novel basis; no
+normalisation is needed because `W_b(beta_b) = 1`).
+
+The code of dimension `2^k` and rate `2^-R` encodes a vector `m` of `2^k`
+elements into `2^(k+R)` elements: with `B[rev_k(i)] = m[i]`,
+`C[p] = sum_(j < 2^k) B[j] X_j(sum_b p_b beta_b)`, `p_b` the bits of `p`.
+A reference computation: repeat `B` `2^R` times to length `2^n`
+(`n = k + R`), then for `layer` from `R` to `n - 1`, for `block` from 0 to
+`2^layer - 1`, with `t = sum over the set bits c of block of beta_(1+c)`,
+`start = block 2^(n-layer)`, `half = 2^(n-layer-1)` and every `i` in
+`[start, start + half)`, replace `(u, v) = (D[i], D[i + half])` by
+`u' = u + t v`, `v' = v + u'`. The result `D` is `C`.
+
+The committed codeword of the oracle is the interleaved codeword of the
+message `M` and the mask `K` (each of `2^l` elements, `k = l`): leaf `p`
+holds `(C_M[p], C_K[p])`, in that order, `2^(l+R)` leaves of two elements.
+The ZK oracle is the vector `M || K` encoded with the batch lowest.
+
+Folding a coset. A coset has `2^w` entries at the consecutive positions
+`chunk 2^w + o`, `o < 2^w`, of a codeword, and `w` challenges
+`c_0 .. c_(w-1)`. For each challenge in turn, with `w` reduced by one
+after each: for `o < 2^(w-1)`, `t = sum over the set bits c of o of beta_(1+c) + sum
+over the set bits e of chunk of beta_(1+(w-1)+e)`, `u = D[2o]`,
+`v = D[2o+1] + u`, `u' = u + t v`, `D[o] = u' + c_i (v + u')`. The twiddle `t` does not depend on the length of the codeword. The fold is
+`D[0]` after the last challenge. It is the result of FRI folding a coset
+{{DP24}} and is multilinear in the challenges.
+
+Facts used below: folding every position of the codeword of a message `F` of `2^k`
+elements by `c_0` gives the codeword of the message `(1 + c_0) F[i] +
+c_0 F[i + 2^(k-1)]`, `i < 2^(k-1)`, so the first challenge binds the
+highest message variable; after `k` folds the codeword is constant with the
+value `MLE(F)(x)`, `x[k-1-i] = c_i`; and the position-wise combination
+`(1 + g) C_M[p] + g C_K[p]` is the codeword of `(1 + g) M + g K`.
+
+## Parameters {#opening-params}
+
+Query count. `q` is the least integer with `((1 + 2^-R) / 2)^q <= 2^-96`:
+232, 142, 116 and 106 for `R` = 1 to 4. This profile uses `R = 1`, `q = 232`.
+
+Index bits. A query index has `n = l + R` bits.
+
+Fold arities. The first fold oracle is the codeword of the masked message
+({{opening-finish}}), of dimension `2^l` and `2^n` positions. It and the
+oracles after it are folded by arities `theta_0 .. theta_(K-1)`, and the
+terminal codeword has log dimension `lt = l - sum theta`. The arities are a
+function of `l` alone (with `R = 1`, `q = 232`) and a verifier MUST use
+these:
+
+| l | arities | lt | commit rounds |
+|---|---|---|---|
+| 14, 15 | 3, 3 | 8, 9 | 1, 4, 7 |
+| 16, 17 | 4, 3 | 9, 10 | 1, 5, 8 |
+| 18, 19 | 4, 3, 3 | 8, 9 | 1, 5, 8, 11 |
+| 20, 21 | 4, 4, 3 | 9, 10 | 1, 5, 9, 12 |
+| 22, 23 | 4, 4, 3, 3 | 8, 9 | 1, 5, 9, 12, 15 |
+| 24, 25 | 4, 4, 4, 3 | 9, 10 | 1, 5, 9, 13, 16 |
+| 26 | 4, 4, 4, 3, 3 | 8 | 1, 5, 9, 13, 16, 19 |
+{: title="Fold arities for R = 1 and q = 232"}
+
+The commit rounds are `1, 1 + theta_0, ..., 1 + sum theta`: the first `K`
+are the fold roots and the last the terminal root. The table is derived by
+minimising the proof size over the arity sequences of a code of log
+dimension `l` as follows, and an implementation for another `R` or `q`
+MUST derive the arities this way. For a codeword of `2^g` positions and an
+arity `a`, one reduction costs
+`16 q 2^a + 32 ((g - a - lam) q + 2^lam)` bytes,
+`lam = min(ceil(log2 q), g - a)`. Let `best(0) = 16 * 2^R` with no arities, and for `i >= 1` let
+`best(i)` be the minimum over `1 <= a <= i` of `cost(i + R, a) + best(i -
+a)` if that is strictly below the terminal cost `16 * 2^(i+R)`, with ties
+going to the larger `a`, and the terminal cost with no arity otherwise. The
+arities are the chain of minimising `a` from `i = l`. For `l` in the table
+this equals the true minimum.
+
+Trees. For `k < K`, oracle `k` is the codeword of the message folded by
+`c_0 .. c_(Theta_k - 1)`, `Theta_k = theta_0 + ... + theta_(k-1)`, with
+`2^(n - Theta_k)` positions in `2^(n - Theta_k - theta_k)` leaves of
+`2^theta_k` consecutive elements: depth `n - Theta_k - theta_k`. The
+committed oracle (the root sent first) has depth `n` and two elements per
+leaf. The terminal codeword has `2^(lt + R)` entries in `2^R` leaves of
+`2^lt` elements.
+
+Values at `l = 23` (the 100,000-event layout with `k = 5`): `n = 24`,
+`q = 232`, arities 4, 4, 3, 3, `lt = 9`, 23 phase-B rounds, 24 fold
+challenges including the masking one, commit rounds 1, 5, 9, 12, 15, so
+the four fold roots follow phase-B rounds 0, 4, 8 and 11, and the terminal
+root follows round 14; the nine final challenges are `c_14 .. c_22`. Tree
+depths are 24, 20, 16, 13, 10 with 2, 16, 16, 8, 8 elements per leaf, each
+with a decommitted layer of 256 digests, and the terminal tree has depth 1
+with two leaves of 512 elements.
+
+## Ring Switch {#ringswitch}
+
+Inputs: the evaluation point `Pc` of `7 + l` elements in commitment order
+({{layout}}) and the claimed value `t` of the bit multilinear there. Let
+`Z = Pc[7 .. 7 + l - 1]` and `bit_b(a)` the bit `b` of the element `a`.
+
+Prover: with `M` the committed message, send the 128 values
+`V[b] = sum_(i < 2^l) eq_idx(Z, i) bit_b(M[i])`.
+
+Verifier:
+
+1. Read `V` (128 messages). Reject unless `MLE(V)(Pc[0 .. 6]) = t`.
+2. Compute `V' = TR(V)`, where `TR` is the transpose of the 128 by 128
+   matrix over GF(2) whose row `j` holds the bits of the element `j`:
+   bit `b` of `TR(E)[i]` is bit `i` of `E[b]`.
+3. Squeeze seven field challenges `r_0 .. r_6`; `C_rs = MLE(V')(r)`.
+4. The transparent is the function `Q_rs` on `x` of `l` elements: start
+   with the 128-vector `E = (1, 0, ..., 0)`; for `k = 0 .. l - 1` replace
+   `E` by `E + Vs(E, Z[k]) + Hs(E, x[k])`, with `Vs(E, s)` the vector of
+   `s E[j]` and `Hs(E, s) = TR(Vs(TR(E), s))`; then
+   `Q_rs(x) = sum_(i < 128) eq_idx(r, i) TR(E)[i]`.
+
+The relation is `sum_i M[i] Q_rs(bits(i)) = C_rs`; its transparent vector
+is `Q_rs` on the Boolean cube. The final check of {{opening-finish}} uses
+`Q_rs` at the point `x` reached there.
+
+## Combined Opening {#opening-finish}
+
+### Relations
+
+The opening proves a list of relations `sum_i M[i] Q_m[i] = S_m` on the one
+oracle. The packed relation protocol queues two, in this order:
+
+1. the ring-switch relation, `Q_0 = Q_rs`, `S_0 = C_rs`;
+2. the mask relation, `S_1 = beta` and `Q_1` the multilinear extension (in
+   commitment order) of the vector holding `w_j` at the message index of
+   element `batch_offset + j` of T, zero elsewhere, `0 <= j < 1 + 3 (l + 7)`,
+   where for the batching point `P` of `l + 7` elements
+   `w_0 = prod_j P[j]` and
+   `w_(1 + 3k + d) = P[k]^d prod_(j > k) P[j]`, `d = 0, 1, 2`. At a point
+   `x` of `l` elements it evaluates to
+   `(sum_j w_j eq_idx(y[0 .. 11], j)) eq_idx(y[12 .. l-1], 2^(l-12) - 2)`
+   with `y[j] = x[l-1-j]` for `j < 12` and `1 + x[l-1-j]` otherwise.
+
+### Symbols
+
+The challenge `eta` batches the relations, `psi` is the masking challenge,
+`u_j` and `c_j` (`0 <= j < l`) are the challenges of the two sumchecks,
+`sigma` the mask inner product and `v` the evaluation of the masked
+message. They are unrelated to the symbols of the sub-protocols.
+
+### Prover
+
+1. Sample the mask `K`: `2^l` independent uniform elements, fresh for every
+   proof, from a cryptographically secure generator. The committed
+   codeword and the first root are those of {{opening-rs}}.
+2. After the relations are queued: squeeze `eta`. The transparent vector
+   is `Q = Q_0 + eta Q_1`, the claim `S = S_0 + eta S_1`. Send
+   `sigma = sum_i K[i] Q[i]`.
+3. Squeeze `psi`. The masked message is `M_psi = (1 + psi) M + psi K`
+   elementwise; the claim is `S_psi = (1 + psi) S + psi sigma`.
+4. Phase A, for `j = 0 .. l - 1`: with `M_psi` and `Q` already folded at
+   `u_0 .. u_(j-1)` on their top variables, write `m_b` and `q_b` for the
+   entries whose top bit is `b`, and send `a_0 = sum m_0 q_0` and
+   `a_1 = sum (m_0 q_1 + m_1 q_0)`, the sums over the remaining index.
+   Squeeze `u_j` and fold both vectors, `x -> (1 + u_j) x_0 + u_j x_1`.
+5. Let `r` have `r[l-1-j] = u_j`. Send `v = M_psi(r) = MLE(M_psi)(r)`.
+   There are no outer batching challenges: with one oracle none is sampled.
+6. Phase B, for `j = 0 .. l - 1`: let `F_j` be `M_psi` folded at
+   `c_0 .. c_(j-1)` on its top variable (`F_0 = M_psi`), of `2^(l-j)`
+   entries, and `g_b = MLE(F_j restricted to top bit b)(r[0 .. l-j-2])`.
+   Send `b_j = g_0 + g_1`. If `j + 1` is a commit round, send the root of
+   the next oracle of {{opening-params}}: the codeword of `F_j`, in leaves
+   of `2^theta` entries for a fold oracle and `2^lt` for the terminal one.
+   Then squeeze `c_j`. (The oracle committed at round `1 + Theta_k` is the
+   codeword of `M_psi` folded by `c_0 .. c_(Theta_k - 1)`, which equals the
+   FRI fold of the first oracle by the same challenges.)
+7. After the last round: squeeze the `q` query indices, then write the
+   advice of {{opening-merkle}} for the committed oracle, each fold oracle
+   in order, and the terminal vector.
+
+### Verifier
+
+Let `K`, `theta_k`, `Theta_k`, `lt` and the commit rounds be those of
+{{opening-params}} for `l`. The verifier:
+
+1. Has read the first root as a message and holds the relations. Squeeze
+   `eta`; form `S = S_0 + eta S_1` and the transparent
+   `Q(x) = Q_0(x) + eta Q_1(x)`.
+2. Read `sigma` (message). Squeeze `psi`. Set
+   `sum = (1 + psi) S + psi sigma`.
+3. For `j = 0 .. l - 1`: read `a_0` and `a_1` (messages); set
+   `a_2 = sum + a_1`; squeeze `u_j`; set
+   `sum = a_0 + a_1 u_j + a_2 u_j^2`.
+4. Set `r[l-1-j] = u_j`. Read `v` (message). Reject unless `sum = v Q(r)`.
+5. Set `sum = v`. For `j = 0 .. l - 1`: read `b_j` (message); if `j + 1` is a
+   commit round, read a root (message) and keep it; squeeze `c_j`; set
+   `a_0 = sum + u_j b_j` and `sum = a_0 + b_j c_j`. (A commit round of
+   `l + 1` would put its root after the loop; no `l` of the table has one.)
+   The fold challenges are `ch_0 = psi`, `ch_(1+j) = c_j`.
+6. Squeeze `q` indices `i_0 .. i_(q-1)` of `n` bits each, before reading any
+   advice.
+7. Open the committed tree (depth `n`, 2 elements per leaf) at the `i_s`.
+   For each `s`, with leaf `(x, y)`: `claim_s = (1 + psi) x + psi y`.
+8. For `k = 0 .. K - 1`: `p_s = i_s >> Theta_k` (the position in oracle `k`);
+   open tree `k` (depth `n - Theta_k - theta_k`, `2^theta_k` per leaf) at
+   the coset index `p_s >> theta_k`; reject unless the coset entry at offset
+   `p_s mod 2^theta_k` equals `claim_s`; set `claim_s` to the fold of the
+   coset ({{opening-rs}}) with chunk `p_s >> theta_k` and challenges
+   `c_(Theta_k) .. c_(Theta_k + theta_k - 1)`.
+9. Read the terminal vector and check it against the terminal root
+   ({{opening-merkle}}). With `Theta = sum theta`, reject unless
+   `claim_s` equals the vector entry `i_s >> Theta` for every `s`.
+10. Fold each of the `2^R` cosets of `2^lt` entries of the terminal vector,
+    with chunk = the coset number and challenges `c_Theta .. c_(l-1)`. Reject unless all folds are equal; call the
+    common value `final`.
+11. Reject unless `sum = final`, with `sum` from step 5.
+12. The proof MUST then be fully consumed.
+
+### Sumcheck Conventions
+
+Three round conventions share one transcript and are not interchangeable.
+
+| Protocol | Sent per round | Derived | Variable order |
+|---|---|---|---|
+| masked sumcheck of the sub-protocols | `c_0, c_2 .. c_d` | `c_1 = claim + c_0 + c_2 + ..` | low to high |
+| opening, phase A | `a_0, a_1` | `a_2 = sum + a_1` | top variable first |
+| opening, phase B | `b` | `a_0 = sum + u b`, `u` the matching phase-A challenge | top variable first |
+{: title="Round messages"}
+
+### Order of the Opening
+
+After the batching rounds and `beta`, the proof carries, in this order,
+where M is a message and A is advice:
+
+| Item | Kind | Count |
+|---|---|---|
+| ring-switch values `V` | M | 128 elements |
+| `sigma` | M | 1 element |
+| phase A rounds | M | `l` times 2 elements |
+| `v` | M | 1 element |
+| phase B: `b_j`, then the root if `j + 1` is a commit round | M | `l` elements and `K + 1` roots |
+| decommitted layer, then `q` leaves with paths, for the committed tree and each fold tree | A | per {{opening-merkle}} |
+| terminal vector | A | `2^(lt + R)` elements |
+{: title="Opening byte order"}
+
+Challenges in order: seven ring-switch challenges, `eta`, `psi`, `u_0 ..
+u_(l-1)`, `c_0 .. c_(l-1)`, then the `q` indices. The first root precedes
+every challenge of the packed relation protocol.
+
+### Rejection
+
+A verifier MUST reject on: a short read of any message or advice; the
+ring-switch check of step 1 of {{ringswitch}}; a decommitted layer that
+does not fold to its root; a path that does not end at its layer digest; a
+coset entry that differs from the claim; a terminal vector that does not
+fold to its root; a terminal claim mismatch; cosets of the terminal vector
+that fold to different values; the check `sum = v Q(r)`; the final check
+`sum = final`; and bytes left in the proof.
+
+### Sizes
+
+For `l = 23` the opening, from the first root to the last advice byte and
+including the root, takes 563,504 bytes:
+
+| Part | Bytes |
+|---|---|
+| six roots (committed, four fold, terminal) | 192 |
+| `sigma`, phase A, `v`, phase B messages (71 elements) | 1,136 |
+| committed tree: layer 8,192; 232 times (32 + 16 * 32) | 134,400 |
+| fold tree 0: layer 8,192; 232 times (256 + 12 * 32) | 156,672 |
+| fold tree 1: layer 8,192; 232 times (256 + 8 * 32) | 126,976 |
+| fold tree 2: layer 8,192; 232 times (128 + 5 * 32) | 75,008 |
+| fold tree 3: layer 8,192; 232 times (128 + 2 * 32) | 52,736 |
+| terminal vector (1,024 elements) | 16,384 |
+{: title="Opening bytes at l = 23"}
+
+The sizes follow for any `l`: roots `32 (K + 2)`; messages `16 (3 l + 2)`;
+per tree `32 * 2^lam + q (16 L + 32 (d - lam))`; terminal `16 * 2^(lt+R)`.
+The ring switch adds 2,048 bytes. In the toy vector of {{vectors}}
+(`l = 14`, arities 3, 3, `lt = 8`) the ring-switch values end at byte 7,616
+of the 197,088-byte proof, `sigma` starts there, and the terminal vector
+ends at the last byte, so the opening after the ring switch takes 189,472
+bytes.
 
 # Test Vectors {#vectors}
 

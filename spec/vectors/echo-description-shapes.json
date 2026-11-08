@@ -1,0 +1,136 @@
+{
+ "generator": "echo-relation-description.py",
+ "shape_keys": [
+  "E",
+  "C",
+  "final_len",
+  "step_budget",
+  "checkpoints",
+  "anchor",
+  "focus",
+  "focused",
+  "live_pieces",
+  "record_rows"
+ ],
+ "vectors": [
+  {
+   "fixture": "w1 (worst-case, E = 2)",
+   "shape": {
+    "E": 2,
+    "C": 512,
+    "final_len": 3,
+    "step_budget": 9,
+    "checkpoints": 2,
+    "anchor": 0,
+    "focus": 1,
+    "focused": 1,
+    "live_pieces": 3,
+    "record_rows": 128
+   },
+   "description_bytes": 795465,
+   "description_digest": "525918565e84f7f478f9ed8ab163288bcb46f2ca182e879f250341e4b9151028"
+  },
+  {
+   "fixture": "mixed (E = 1,709, k = 9; k = 5 gives the same sizes)",
+   "shape": {
+    "E": 1709,
+    "C": 512,
+    "final_len": 4,
+    "step_budget": 9,
+    "checkpoints": 3,
+    "anchor": 0,
+    "focus": 0,
+    "focused": 1,
+    "live_pieces": 2,
+    "record_rows": 256
+   },
+   "description_bytes": 796151,
+   "description_digest": "1e4ef42cddbe84eb26e116933f159d0382d99d9ec05a22b38eff13f14a5a4a28"
+  },
+  {
+   "fixture": "typing-100k (E = 100,000, k = 9)",
+   "shape": {
+    "E": 100000,
+    "C": 131072,
+    "final_len": 169007,
+    "step_budget": 9,
+    "checkpoints": 101,
+    "anchor": 55825,
+    "focus": 55825,
+    "focused": 1,
+    "live_pieces": 76194,
+    "record_rows": 16384
+   },
+   "description_bytes": 807488,
+   "description_digest": "2e47474a31245941a843d836d5cf5e9936f5a82923644b05489f5a9cf8374c73"
+  },
+  {
+   "fixture": "typing-100k (E = 100,000, k = 5)",
+   "shape": {
+    "E": 100000,
+    "C": 131072,
+    "final_len": 169007,
+    "step_budget": 5,
+    "checkpoints": 101,
+    "anchor": 55825,
+    "focus": 55825,
+    "focused": 1,
+    "live_pieces": 76194,
+    "record_rows": 16384
+   },
+   "description_bytes": 807380,
+   "description_digest": "dae417e931043b0200eb07fb71137b46a650c80012dd62a7a0e7dfcedd6df5e4"
+  },
+  {
+   "fixture": "empty history (E = 0)",
+   "shape": {
+    "E": 0,
+    "C": 256,
+    "final_len": 3,
+    "step_budget": 9,
+    "checkpoints": 1,
+    "anchor": 0,
+    "focus": 0,
+    "focused": 1,
+    "live_pieces": 1,
+    "record_rows": 128
+   },
+   "description_bytes": 795384,
+   "description_digest": "2bb358e5da201d4e9e77ef2e97d6119b77f71babb3a846e6b3d574e9a2db61f9"
+  },
+  {
+   "fixture": "tiny (E = 3)",
+   "shape": {
+    "E": 3,
+    "C": 512,
+    "final_len": 7,
+    "step_budget": 9,
+    "checkpoints": 2,
+    "anchor": 1,
+    "focus": 1,
+    "focused": 1,
+    "live_pieces": 3,
+    "record_rows": 128
+   },
+   "description_bytes": 795510,
+   "description_digest": "c215a2f3d27e8cba2ff863a41aac9a7e13017f4000dba34d8817cf9b6f03ffaa"
+  },
+  {
+   "fixture": "initial-selection control (E = 0, anchor = focus = 1)",
+   "shape": {
+    "E": 0,
+    "C": 256,
+    "final_len": 3,
+    "step_budget": 9,
+    "checkpoints": 1,
+    "anchor": 1,
+    "focus": 1,
+    "focused": 1,
+    "live_pieces": 1,
+    "record_rows": 128
+   },
+   "description_bytes": 795474,
+   "description_digest": "5ca595c1ef7b8817ccb2120ecdf364d4df7ac03a5a48fef0c2c60a48c9fc10de"
+  }
+ ]
+}

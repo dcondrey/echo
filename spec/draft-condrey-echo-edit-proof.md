@@ -1153,7 +1153,7 @@ checkpoint count, checkpoint value or session identifier enters it. A verifier c
 description from the statement, hashes it as {{wire}} specifies and compares
 the digest with the statement's. The reference program that carries out the
 construction is `spec/ietf/echo-relation-description.py` {{ECHO-REPO}}
-(SHA-256 `a960b4beeeb09f15179d583ff6aa9ac7d580148354554d4be4145ea91e734cdf`;
+(SHA-256 `32ea583bdd1c7a3ef6451bd6a50436f3b89c2e73988be0a202454acd187f0452`;
 the same source is `experiments/echo-wave62-description.py`). It takes the ten
 integers as a JSON object and prints the digest; `--vectors FILE` checks
 a vector file such as `spec/ietf/vectors/echo-description-shapes.json`.
@@ -1164,13 +1164,13 @@ a vector file such as `spec/ietf/vectors/echo-description-shapes.json`.
 |---|---|---|
 | E | event count, 0 .. 100,000 | statement ({{relation}}) |
 | C | content class, a power of two, 64 .. 2^24 | statement |
-| k | step budget, at least 1, with `rows(STEP) <= 2^20` | statement |
+| k | step budget, at least 1, with `rows(STEP) <= 2^20`; when E = 0, k does not change the description | statement |
 | \|F\| | length of the final text F in bytes, 0 .. 2^20 | statement |
 | P_a, P_f | anchor and focus positions in F, each 0 .. \|F\| | statement (final selection) |
 | foc | the final selection's focused flag, 0 or 1 | statement |
-| N | number of checkpoint values m + 1, at least 1 | statement (the list `h_0 .. h_m`) |
+| N | number of checkpoint values m + 1, 1 .. 2^20 - 1 | statement (the list `h_0 .. h_m`) |
 | nb | number of live rows of the final piece table ({{piece}}): the rows with `alive` set when the replay ends; 0 iff \|F\| = 0, otherwise 1 .. min(\|F\|, 2E + 1) | this section |
-| RB | number of rows of RBLK, a power of two, at least 128 | this section |
+| RB | number of rows of RBLK, a power of two with `size(ceil(E / 9) + 2) <= RB <= size(E + 2)` | this section |
 {: title="Inputs of the relation description"}
 
 nb is the number of runs of F that come from distinct live rows; the FBYTE
@@ -1181,7 +1181,21 @@ inputs in the sense of {{relation}}: the prover sends them with the statement,
 as it sends the checkpoint signatures. The statement bytes of {{wire}} are
 unchanged, since the digest binds them: a verifier that derives the
 description for a wrong nb or RB obtains a digest different from the
-statement's and rejects.
+statement's and rejects. The RB bounds hold because a block holds at most
+nine records and every block holds at least one, so `ceil(E / 9) <= n_blocks
+<= E`; a wrong RB inside them is caught by the digest.
+
+The ten inputs travel with the export as one object `shape` with exactly the
+keys `E`, `C`, `final_len`, `step_budget`, `checkpoints`, `anchor`, `focus`,
+`focused`, `live_pieces` (nb) and `record_rows` (RB), each a non-negative
+integer; the export's own `step_budget` MUST equal the shape's. A verifier
+MUST reject a `shape` with another key or outside the bounds above, derives
+the description from it, and reads the public fields against it: the final
+text F is the FBYTE field `F` on rows `[0, |F|)`, the checkpoint values the
+CKPT rows `[0, N)` ({{wire}}), and a value on any other row is an error.
+The length of F is checked one way only: the field `F` cannot tell trailing
+zero bytes of F from padding, so the zero bytes from |F| on are not checked
+against the text; |F| is bound through the digest, which depends on it.
 
 <!-- OWNER: nb and RB are the two description inputs that no public statement field gave. Both are statement inputs now (every verifier needs them, and the digest already depends on them), but they are not free. (1) nb is the number of live rows left by the replay, a fragmentation measure of the edit history that no other public value gives; it enters the relation only as the constant of the `totals` and `flags = live` relations, so hiding it needs a relation change. (2) RB follows the private checkpoint schedule: n_blocks is the sum over consecutive checkpoint counts of ceil(interval / 9), so it lies between ceil(E / 9) and min(E, ceil(E / 9) + N - 1), and RB = size(n_blocks + 2) is determined by E and N unless a power of two falls in that range. A verifier can check a declared RB against the range. For E = 100,000 and N = 101 (the typing fixtures) n_blocks = 11,200 and RB = 16,384, and RB = 16,384 for every N up to 5,000 at that E. RBLK rows after the terminal row continue the chain with zero blocks, so a prover could always declare the upper end of the range and hide n_blocks within it; that needs the exporter to pad RBLK to that size, a change of the relation that this edit does not make. (3) Whether nb and RB should also be explicit fields of the statement bytes, or stay implicit in the digest as now, is open. (4) The content class C already depends on the schedule (the content array is padded at every checkpoint count), so C leaks the same class of information at the granularity of a factor of two. -->
 
@@ -1335,7 +1349,9 @@ coordinate is `ev.nzL` (L0 != 0) or its complement; the L0 bits are the
 `ev.L` columns. The public runs are the rows `(a, value, a + 1)` for the free
 cells a = 1 .. R - 1 (no run when E = 0), for TAIL and for DUMMY. The free
 value is `(2^25 - 1, 0, 2^18 - 1, 0)`; TAIL and DUMMY carry
-`(0, 0, 2^18 - 1, 1)`.
+`(0, 0, 2^18 - 1, 1)`. In the description each run's address is the coordinate
+bits `[0, 18)`, its value the next 69 bits, and its timestamp the 21 bits from
+bit 87, equal to the address plus 1.
 
 ### Chains and Row-0 Equations {#description-row0}
 
@@ -1375,7 +1391,7 @@ data. The row ranges `[lo, hi)`, one per range column, are:
 | event | `FIRST` [0, 1); `REC` [1, E + 1); `DONE_ROW` [E + 1, E + 2); `REC_NEXT` [0, E); `LAST_RECORD` [E, E + 1); `lk.VALID` [0, E + 2) |
 | content | `FIRST` [0, 1); `ACTIVE` [0, C); `END` [C, C + 1) |
 | final | `SPECIAL` [R, rows); `ACTIVE` [0, R + 3); `HEAD_ROW` [R, R + 1); `LAST_CELL` [R + 2, R + 3); `NOT_LAST` [0, rows - 1); `FIRST` [0, 1) |
-| fbyte | `ACTIVE` [0, \|F\|); `FIRST` [0, min(\|F\|, 1)); `NEXT_ACTIVE` [0, max(\|F\| - 1, 0)); `LAST_BYTE` [\|F\| - 1, \|F\|) |
+| fbyte | `ACTIVE` [0, \|F\|); `FIRST` [0, min(\|F\|, 1)); `NEXT_ACTIVE` [0, max(\|F\| - 1, 0)); `LAST_BYTE` [max(\|F\| - 1, 0), \|F\|) |
 | dfa | `VALID` [0, 4096) |
 | lkpub | `VALID_CSENT` [0, 1); `VALID_VTAIL` [1, 2) |
 | rblk | `TAG` [0, 1) |
@@ -1517,8 +1533,9 @@ session identifier, the checkpoint values and the final content value
 64-bit words of the 32-byte values: word i of checkpoint k is the value of
 field `hi` at row k, the content value sits at row m alone, and a verifier
 MUST reject a content value at an earlier row. The checkpoint count m + 1
-is the end of CKPT's VALID column, the row range `[0, m + 1)`, and the session also as constants of the row-0 equations
-({{gadget}}). A row-0 equation `e` is the XOR of the listed row-0
+is the end of CKPT's VALID column, the row range `[0, m + 1)`. The row-0
+equations ({{gadget}}) read the session from row 0 of the `sess` columns;
+their constants do not depend on it. A row-0 equation `e` is the XOR of the listed row-0
 bits `(domain, column)` and of its constant, which is 1 when `e` is listed
 among the constants; a chain's `in` and `block` runs are the 1,600 and 1,344
 committed columns from the given first columns, and the fin domain has one
@@ -1563,9 +1580,10 @@ The verifier:
 
 1. checks the checkpoint signatures under the statement's device key
    ({{signatures}});
-2. derives the placement and the layout from the statement alone and
-   recomputes the statement bytes, rejecting a description digest it does
-   not recognise ({{wire}});
+2. derives the relation description from the statement's declared inputs
+   ({{description}}), rejecting inputs outside their bounds, and the
+   placement and the layout from the statement alone, and recomputes the
+   statement bytes ({{wire}});
 3. replays the transcript of {{packed}}: for each constrained domain the
    univariate extrapolation, the sumcheck rounds and the wiring claim; for
    each chain domain the top claim on the shifted `in` and `block` columns
@@ -1618,31 +1636,40 @@ sent operand, a public init row against the honest proof) alter a finished
 proof or its statement and test the transcript binding only.
 The clean-room verifier implements this document at description tag
 `ECHO-wave62-packed-relation-6`, chains, row-0 claim and signatures
-included; it is a recognised-digest verifier, accepting a relation
-description by its digest from a fixed list rather than deriving the
-description from the profile and the statement, which is the next step; it was written with the Keccak wiring derived from {{FIPS202}}
-rather than copied, and its tests check that wiring against a reference
-round and the Keccak-f zero vector. It accepts the prover's proofs for the
-five fixture statements below and rejects a flipped byte early in the proof, a
-flipped byte in the opening, an altered checkpoint value (at the signature
-step), a flipped signature byte, and a relation whose description it does
-not recognise. It bounds the untrusted description before sizing anything
-from it: an export of at most 2^28 bytes, at most 2^30 rows and 2^16
-columns per domain, 2^20 relations per domain, 256 domains, 256 lookups
-and 2^36 column cells in all, each limit tested by a unit test; the
-100,000-event layouts have about 2^31 cells. The description digests it
-recognises are those of the fixtures, at the step budgets they are proved
-with:
+included. It derives the relation description from the export's declared
+inputs by the rules of {{description}}, written from that section and its
+companion program by a worker that did not read the exporter or the
+prover, and accepts a proof only if the derived description and the
+derived public columns equal the export's; it holds no list of digests. It
+was written with the Keccak wiring derived from {{FIPS202}} rather than
+copied, and its tests check that wiring against a reference round and the
+Keccak-f zero vector. It derives the descriptions of the five fixture
+statements below and of seven statements withheld from its author (worst-case
+histories of 5, 64 and 300 events, prefixes of 37 and 400 events of the
+mixed fixture, and two histories at checkpoint-schedule boundaries), and
+accepts the prover's proofs for all twelve; it rejects a flipped byte
+early in the proof, a flipped byte in the opening, an altered checkpoint
+value (at the signature step), a flipped signature byte, and an export
+whose declared inputs differ in one value from those its relation was
+built for. It bounds the untrusted export before sizing anything from it:
+the declared inputs by the bounds of {{description-inputs}}, and an export
+of at most 2^28 bytes, at most 2^30 rows and 2^16 columns per domain, 2^20
+relations per domain, 256 domains, 256 lookups and 2^36 column cells in
+all, each limit tested by a unit test; the 100,000-event layouts have about
+2^31 cells. Deriving the description takes 9 to 26 ms at 100,000 events,
+outside the verification time below; a verifier that sees many statements
+of one shape can keep the digest. The fixture statements' description
+digests are:
 
 ~~~
 w1 (E = 2, k = 9)
-  c2e62f8b0b482bc5a76e5d9c8020e8c740fe8a893043e0dba6ab8c5da4ee84d2
+  525918565e84f7f478f9ed8ab163288bcb46f2ca182e879f250341e4b9151028
 mixed (E = 1,709, k = 9 and k = 5; both budgets give the same sizes)
-  85b7d7bdc4b3fe4b4b0c0437179b16b98dd930572384adde285598d8c66a4174
+  1e4ef42cddbe84eb26e116933f159d0382d99d9ec05a22b38eff13f14a5a4a28
 typing-100k (E = 100,000, k = 9)
-  967595dfb07b40367c9b929e4b901bf7c63f900f9a55495c0699776dc06e9e16
+  2e47474a31245941a843d836d5cf5e9936f5a82923644b05489f5a9cf8374c73
 typing-100k (E = 100,000, k = 5)
-  c91b8a01af6156c4b15b130f56ec8da3864b2aefbbda130601b2308ace2fcd4e
+  dae417e931043b0200eb07fb71137b46a650c80012dd62a7a0e7dfcedd6df5e4
 ~~~
 
 Measured on an Apple M4 (10 cores) at rate 1/2 on the relation with the

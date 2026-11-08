@@ -31,31 +31,6 @@ fn direct(layout: &Layout) -> bool {
     layout.size() >= DIRECT && layout.align() <= 4096
 }
 
-/// Freed direct blocks kept for reuse until [`release`]: (size, address), at most `CACHE` of them
-/// and `CACHE_BYTES` in all (the cache is resident memory no live buffer uses).
-const CACHE: usize = 64;
-const CACHE_BYTES: usize = 32 << 20;
-/// Bytes in the cache now.
-static CACHED: AtomicUsize = AtomicUsize::new(0);
-static FREE: std::sync::Mutex<([(usize, usize); CACHE], usize)> =
-    std::sync::Mutex::new(([(0, 0); CACHE], 0));
-
-/// A cached block of exactly `size` bytes, if any.
-fn take_cached(size: usize) -> *mut u8 {
-    let mut f = FREE.lock().unwrap_or_else(|e| e.into_inner());
-    let (blocks, n) = &mut *f;
-    match blocks[..*n].iter().position(|&(s, _)| s == size) {
-        Some(i) => {
-            let (_, addr) = blocks[i];
-            *n -= 1;
-            blocks[i] = blocks[*n];
-            CACHED.fetch_sub(size, Relaxed);
-            addr as *mut u8
-        }
-        None => std::ptr::null_mut(),
-    }
-}
-
 /// Fresh zeroed pages, or null.
 unsafe fn map(size: usize) -> *mut u8 {
     // SAFETY: an anonymous private mapping with no address hint has no preconditions.
@@ -123,12 +98,7 @@ unsafe impl GlobalAlloc for Counting {
             return b;
         }
         let p = if direct(&layout) {
-            let c = take_cached(layout.size());
-            if c.is_null() {
-                unsafe { map(layout.size()) }
-            } else {
-                c
-            }
+            unsafe { map(layout.size()) }
         } else {
             unsafe { System.alloc(layout) }
         };
@@ -139,22 +109,14 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // fresh mapped pages (an arena's included: it never reuses a block) are already zero; a
-        // cached block is cleared
+        // fresh mapped pages (an arena's included: it never reuses a block) are already zero
         let b = bump(&layout);
         if !b.is_null() {
             grow(layout.size());
             return b;
         }
         let p = if direct(&layout) {
-            let c = take_cached(layout.size());
-            if c.is_null() {
-                unsafe { map(layout.size()) }
-            } else {
-                // SAFETY: the cached block is `layout.size()` writable bytes.
-                unsafe { std::ptr::write_bytes(c, 0, layout.size()) };
-                c
-            }
+            unsafe { map(layout.size()) }
         } else {
             unsafe { System.alloc_zeroed(layout) }
         };
@@ -168,18 +130,9 @@ unsafe impl GlobalAlloc for Counting {
         if in_arena(ptr) {
             // returned with the whole arena
         } else if direct(&layout) {
-            let mut f = FREE.lock().unwrap_or_else(|e| e.into_inner());
-            let (blocks, n) = &mut *f;
-            if *n < CACHE && CACHED.load(Relaxed) + layout.size() <= CACHE_BYTES {
-                blocks[*n] = (layout.size(), ptr as usize);
-                *n += 1;
-                CACHED.fetch_add(layout.size(), Relaxed);
-            } else {
-                drop(f);
-                // SAFETY: `ptr` came from `map(layout.size())` (the same size class decides both).
-                let rc = unsafe { libc::munmap(ptr.cast(), layout.size()) };
-                assert_eq!(rc, 0, "munmap of a direct block failed");
-            }
+            // SAFETY: `ptr` came from `map(layout.size())` (the same size class decides both).
+            let rc = unsafe { libc::munmap(ptr.cast(), layout.size()) };
+            assert_eq!(rc, 0, "munmap of a direct block failed");
         } else {
             unsafe { System.dealloc(ptr, layout) };
         }
@@ -302,22 +255,10 @@ impl<T> Drop for Frozen<T> {
 }
 
 /// Returns free memory to the system, so memory freed by one phase stops counting as resident
-/// before the next allocates: unmaps the cached direct blocks, then asks malloc for maximal
-/// pressure relief (macOS `malloc_zone_pressure_relief` over every zone).
+/// before the next allocates: asks malloc for maximal pressure relief (macOS
+/// `malloc_zone_pressure_relief` over every zone). Direct blocks need nothing: they are unmapped
+/// when freed.
 pub fn release() {
-    let cached: Vec<(usize, usize)> = {
-        let mut f = FREE.lock().unwrap_or_else(|e| e.into_inner());
-        let (blocks, n) = &mut *f;
-        let out = blocks[..*n].to_vec();
-        *n = 0;
-        CACHED.store(0, Relaxed);
-        out
-    };
-    for (size, addr) in cached {
-        // SAFETY: every cached block came from `map(size)` and is no longer referenced.
-        let rc = unsafe { libc::munmap(addr as *mut libc::c_void, size) };
-        assert_eq!(rc, 0, "munmap of a cached block failed");
-    }
     #[cfg(target_os = "macos")]
     {
         unsafe extern "C" {

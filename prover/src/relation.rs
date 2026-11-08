@@ -228,7 +228,20 @@ pub fn load_for_proof(path: &Path, rng: &mut impl CryptoRng) -> Result<Relation>
 }
 
 fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation> {
-    let doc: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    let bytes = std::fs::read(path)?;
+    // the parsed tree lives in an arena unmapped with it, so its small blocks do not stay resident
+    // for the proof; the reserve is address space (the tree takes ~20x its text)
+    // SAFETY: `from_slice` keeps nothing it allocates beyond the result it returns.
+    let parsed = unsafe {
+        crate::heap::Frozen::new(64 * bytes.len().max(1 << 16), || {
+            serde_json::from_slice::<Value>(&bytes)
+        })
+    };
+    drop(bytes);
+    let doc: &Value = match &*parsed {
+        Ok(v) => v,
+        Err(e) => return Err(anyhow!("{}: {e}", path.display())),
+    };
     ensure!(
         doc["shift"] == "zero-fill" && doc["word_bits"] == 64,
         "unexpected export format"
@@ -407,7 +420,7 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
             Value::Object(s)
         })
         .collect();
-    drop(doc);
+    drop(parsed);
     crate::heap::release();
     // `T`: each committed column read into its offset, then viewed there
     let t_build = std::time::Instant::now();

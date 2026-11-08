@@ -9,8 +9,11 @@
 
 use std::{collections::HashMap, mem::MaybeUninit};
 
-use binius_hash::StdHashSuite;
-use binius_hash_prover::{ParallelDigest, ParallelHashSuite, ParallelPseudoCompression};
+use binius_hash::{sha256::Sha256Compression, StdHashSuite};
+use binius_hash_prover::{
+    sha256::portable::{compress256_multi, sha256_multi},
+    ParallelDigest, ParallelHashSuite, ParallelPseudoCompression,
+};
 use binius_iop::merkle_tree::MerkleTreeScheme;
 use binius_iop_prover::merkle_tree::{prover::BinaryMerkleTreeProver, ProverDigest};
 use binius_utils::rayon::prelude::*;
@@ -62,6 +65,111 @@ pub fn fold_level(cur: &[Digest]) -> Vec<Digest> {
     collect_digests(cur.len() / 2, |out| {
         Compression::default().parallel_compress(cur, out)
     })
+}
+
+const LANES: usize = 4;
+const IV: [u32; 8] = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+
+fn digest_of(bytes: [u8; 32]) -> Digest {
+    bytes.into()
+}
+
+/// The digests of `2^k` leaves folded to their subtree root, entirely on the calling thread and
+/// in the same node format as [`fold_level`].
+fn fold_to_root(mut level: Vec<[u8; 32]>, init: &[u32; 8]) -> Digest {
+    while level.len() > 1 {
+        let half = level.len() / 2;
+        for start in (0..half).step_by(LANES) {
+            let n = LANES.min(half - start);
+            let mut blocks = [[0u8; 64]; LANES];
+            for (j, block) in blocks.iter_mut().enumerate().take(n) {
+                block[..32].copy_from_slice(&level[2 * (start + j)]);
+                block[32..].copy_from_slice(&level[2 * (start + j) + 1]);
+            }
+            let mut states = [*init; LANES];
+            compress256_multi(&mut states, &blocks);
+            for (j, state) in states.iter().enumerate().take(n) {
+                for (c, w) in level[start + j].chunks_exact_mut(4).zip(state) {
+                    c.copy_from_slice(&w.to_ne_bytes());
+                }
+            }
+        }
+        level.truncate(half);
+    }
+    digest_of(level[0])
+}
+
+/// Roots of the `2^k`-leaf subtrees over the consecutive (pi, omega) leaves of each chunk, all
+/// chunks in one parallel region.
+pub fn pair_group_roots(chunks: &[(&[B128], &[B128])], k: usize) -> Vec<Vec<Digest>> {
+    let init = *Sha256Compression::default().initial_state();
+    let n = 1usize << k;
+    let per = chunks.first().map_or(0, |c| c.0.len() >> k);
+    let flat: Vec<Digest> = (0..chunks.len() * per)
+        .into_par_iter()
+        .map(|i| {
+            let (pi, om) = chunks[i / per];
+            let (p, o) = (&pi[(i % per) * n..][..n], &om[(i % per) * n..][..n]);
+            let mut level = vec![[0u8; 32]; n];
+            for (lv, (p, o)) in level
+                .chunks_mut(LANES)
+                .zip(p.chunks(LANES).zip(o.chunks(LANES)))
+            {
+                // One 64-byte block per leaf: the two scalars, then the SHA-256 padding for 32 bytes.
+                let mut blocks = [[0u8; 64]; LANES];
+                for (j, block) in blocks.iter_mut().enumerate() {
+                    block[32] = 0x80;
+                    block[56..].copy_from_slice(&256u64.to_be_bytes());
+                    if j < p.len() {
+                        block[..16].copy_from_slice(&u128::from(p[j]).to_le_bytes());
+                        block[16..32].copy_from_slice(&u128::from(o[j]).to_le_bytes());
+                    }
+                }
+                let mut states = [IV; LANES];
+                compress256_multi(&mut states, &blocks);
+                for (slot, state) in lv.iter_mut().zip(&states) {
+                    for (c, w) in slot.chunks_exact_mut(4).zip(state) {
+                        c.copy_from_slice(&w.to_be_bytes());
+                    }
+                }
+            }
+            fold_to_root(level, &init)
+        })
+        .collect();
+    flat.chunks(per.max(1)).map(<[Digest]>::to_vec).collect()
+}
+
+/// Roots of the `2^k`-leaf subtrees over consecutive leaves of `leaf_len` scalars in each chunk,
+/// all chunks in one parallel region.
+pub fn leaf_group_roots(chunks: &[&[B128]], leaf_len: usize, k: usize) -> Vec<Vec<Digest>> {
+    let init = *Sha256Compression::default().initial_state();
+    let n = 1usize << k;
+    let per = chunks.first().map_or(0, |c| c.len() / (n * leaf_len));
+    let flat: Vec<Digest> = (0..chunks.len() * per)
+        .into_par_iter()
+        .map(|i| {
+            let vals = &chunks[i / per][(i % per) * n * leaf_len..][..n * leaf_len];
+            let mut level = vec![[0u8; 32]; n];
+            let mut bufs = vec![vec![0u8; leaf_len * 16]; LANES];
+            for (lv, group) in level.chunks_mut(LANES).zip(vals.chunks(LANES * leaf_len)) {
+                for (j, buf) in bufs.iter_mut().enumerate() {
+                    if let Some(leaf) = group.chunks(leaf_len).nth(j) {
+                        for (c, x) in buf.chunks_exact_mut(16).zip(leaf) {
+                            c.copy_from_slice(&u128::from(*x).to_le_bytes());
+                        }
+                    }
+                }
+                let out = sha256_multi::<LANES>(std::array::from_fn(|j| &bufs[j][..]));
+                for (slot, d) in lv.iter_mut().zip(out) {
+                    *slot = d;
+                }
+            }
+            fold_to_root(level, &init)
+        })
+        .collect();
+    flat.chunks(per.max(1)).map(<[Digest]>::to_vec).collect()
 }
 
 pub struct Tree {
@@ -120,6 +228,26 @@ impl TreeBuilder {
         self.next += 1;
         let mut cur = leaves;
         for t in 0..=self.b {
+            let depth = self.log_len - t;
+            if depth <= self.keep {
+                let start = blk << (self.b - t);
+                self.layers[depth][start..start + cur.len()].clone_from_slice(&cur);
+            }
+            if t < self.b {
+                cur = fold_level(&cur);
+            }
+        }
+    }
+
+    /// A block given as the roots of its `2^k`-leaf subtrees, `k <= log_len - keep` so that no
+    /// retained layer lies below them.
+    pub fn push_roots(&mut self, k: usize, roots: Vec<Digest>) {
+        assert!(k <= self.log_len - self.keep && k <= self.b);
+        assert_eq!(roots.len(), 1 << (self.b - k));
+        let blk = self.next;
+        self.next += 1;
+        let mut cur = roots;
+        for t in k..=self.b {
             let depth = self.log_len - t;
             if depth <= self.keep {
                 let start = blk << (self.b - t);
@@ -209,5 +337,43 @@ impl Probe {
                 }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use binius_field::Random;
+    use rand::{rngs::StdRng, SeedableRng};
+
+    fn root_of(leaves: Vec<Digest>) -> Digest {
+        Tree::full(leaves).root
+    }
+
+    /// The fused hashing reproduces the library's leaf digests and folds, for pair leaves and
+    /// for multi-block leaves, at subtree sizes that do and do not fill a lane batch.
+    #[test]
+    fn fused_roots_equal_library_roots() {
+        let mut rng = StdRng::seed_from_u64(9);
+        let vals: Vec<B128> = (0..1usize << 12).map(|_| B128::random(&mut rng)).collect();
+        for k in [1usize, 2, 3, 6] {
+            let (pi, om) = vals.split_at(1 << 11);
+            let fused = pair_group_roots(&[(pi, om)], k).pop().unwrap();
+            let leaves = hash_pairs(pi, om);
+            let expect: Vec<Digest> = leaves
+                .chunks(1 << k)
+                .map(|c| root_of(c.to_vec()))
+                .collect();
+            assert_eq!(fused, expect, "pairs k={k}");
+            for leaf_len in [4usize, 16] {
+                let fused = leaf_group_roots(&[&vals], leaf_len, k).pop().unwrap();
+                let leaves = hash_leaves(&vals, leaf_len);
+                let expect: Vec<Digest> = leaves
+                    .chunks(1 << k)
+                    .map(|c| root_of(c.to_vec()))
+                    .collect();
+                assert_eq!(fused, expect, "leaves len={leaf_len} k={k}");
+            }
+        }
     }
 }

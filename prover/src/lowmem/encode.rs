@@ -47,6 +47,25 @@ impl SendPtr {
 unsafe impl Send for SendPtr {}
 unsafe impl Sync for SendPtr {}
 
+/// `n` zero scalars without touching their pages: the first writer (a parallel task) faults
+/// them in, instead of a sequential fill.
+pub fn zeroed(n: usize) -> Vec<B128> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let layout = std::alloc::Layout::array::<B128>(n).expect("arena size");
+    // SAFETY: the all-zero bit pattern is `B128::ZERO` (a plain 128-bit integer), the block comes
+    // from the global allocator with the layout `Vec` will free it with, and it is fully
+    // initialised.
+    unsafe {
+        let p = std::alloc::alloc_zeroed(layout).cast::<B128>();
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        Vec::from_raw_parts(p, n, n)
+    }
+}
+
 pub fn rev(l: usize, x: usize) -> usize {
     if l == 0 {
         0
@@ -106,6 +125,24 @@ impl Src<'_> {
             let w = w0 + u;
             let run = (RUN - (w & (RUN - 1))).min(out.len() - u);
             let e = w ^ h;
+            if P::WIDTH == 1
+                && std::mem::size_of::<P>() == std::mem::size_of::<B128>()
+                && std::mem::align_of::<P>() >= std::mem::align_of::<B128>()
+            {
+                // SAFETY: with one scalar per packed element `packed[e..e + run]` is `run`
+                // consecutive scalars in the same representation (checked against the
+                // iterator path by `read_pi_copy_matches_iterator`); the source cannot overlap
+                // `out`, which the caller owns.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        packed[e..e + run].as_ptr().cast::<B128>(),
+                        out[u..u + run].as_mut_ptr(),
+                        run,
+                    );
+                }
+                u += run;
+                continue;
+            }
             let first = e >> P::LOG_WIDTH;
             let last = (e + run - 1) >> P::LOG_WIDTH;
             for (o, v) in out[u..u + run]
@@ -182,9 +219,9 @@ impl Workspace {
     fn prepare(&mut self, count: usize, n: usize, pair: bool) {
         let need = count * n * (1 + pair as usize);
         if self.arena.len() < need {
-            self.arena.resize(need, B128::ZERO);
+            self.arena = Vec::new();
+            self.arena = zeroed(need);
         }
-        self.arena[..need].fill(B128::ZERO);
         (self.n, self.count, self.pair) = (n, count, pair);
     }
 }
@@ -355,6 +392,9 @@ impl Code {
             } else {
                 Vec::new()
             };
+            for z in zp.iter_mut().chain(zo.iter_mut()) {
+                z.fill(B128::ZERO);
+            }
             let mut bp = [B128::ZERO; TASK];
             let mut bo = [B128::ZERO; TASK];
             let (bp, bo) = (&mut bp[..run], &mut bo[..run]);
@@ -444,6 +484,32 @@ mod tests {
     use binius_field::Random;
     use binius_iop_prover::fri::{encode_masked, MaskedCodeword};
     use rand::{rngs::StdRng, SeedableRng};
+
+    /// The copy path of `Src::read_pi` yields what the packed-field iterator yields, at unaligned
+    /// starts and across run boundaries.
+    #[test]
+    fn read_pi_copy_matches_iterator() {
+        let l = 14;
+        let mut rng = StdRng::seed_from_u64(3);
+        let vals: Vec<B128> = (0..1usize << l).map(|_| B128::random(&mut rng)).collect();
+        let t = FieldBuffer::<P>::from_values(&vals);
+        let mask = MaskSource::draw(MaskKind::Stream, &mut rng, l);
+        let src = Src { t: &t, mask: &mask, l };
+        let h = high(l);
+        for (w0, len) in [(0usize, 1usize << l), (5, 9000), (4090, 20), (4096, 4096)] {
+            let mut got = vec![B128::ZERO; len];
+            src.read_pi(w0, &mut got);
+            let want: Vec<B128> = (w0..w0 + len)
+                .map(|w| {
+                    let e = w ^ h;
+                    P::iter_slice(&t.as_ref()[e >> P::LOG_WIDTH..=e >> P::LOG_WIDTH])
+                        .nth(e & (P::WIDTH - 1))
+                        .unwrap()
+                })
+                .collect();
+            assert_eq!(got, want);
+        }
+    }
 
     /// The chunked encoder reproduces `encode_masked` for the same generator state, at every
     /// chunk size from one position to the whole vector.

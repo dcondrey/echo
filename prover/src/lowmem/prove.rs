@@ -30,9 +30,12 @@ use binius_verifier::config::B1;
 use rand::{rngs::StdRng, CryptoRng, SeedableRng};
 
 use super::{
-    encode::{high, rev, Chunk, Code, Input, Src, Which, Workspace},
+    encode::{high, rev, zeroed, Chunk, Code, Input, Src, Which, Workspace},
     mask::{MaskKind, MaskSource},
-    tree::{hash_leaves, hash_pairs, verify_layer, Digest, Probe, Tree, TreeBuilder},
+    tree::{
+        hash_leaves, hash_pairs, leaf_group_roots, pair_group_roots, verify_layer, Digest, Probe,
+        Tree, TreeBuilder,
+    },
 };
 use crate::{committed_point, eq_scalars, Challenger, Layout, B128, LOG_PACKING, P};
 
@@ -40,8 +43,6 @@ const TASK_LOG: usize = 13;
 /// Merkle layers are retained down to subtrees of this many levels; the rest of a queried leaf's
 /// branch is rebuilt from the leaves of its subtree.
 const SUBTREE_LOG: usize = 9;
-/// Leaves hashed and folded per tree block.
-const HASH_BLOCK_LOG: usize = 15;
 
 /// The process's current resident set in MiB (zero off macOS).
 fn resident_mib() -> f64 {
@@ -611,16 +612,27 @@ impl<'a> Channel<'a> {
         let log_len = l + r;
         let vl = verify_layer(self.fri.n_queries, log_len);
         let keep = self.cfg.keep.max(vl).max(log_len.saturating_sub(SUBTREE_LOG));
-        let bb = cs.min(HASH_BLOCK_LOG);
-        let mut tb = TreeBuilder::new(log_len, bb, keep);
-        let all: Vec<usize> = (0..code.n_chunks()).collect();
+        let mut tb = TreeBuilder::new(log_len, cs, keep);
+        let k = (log_len - tb.keep()).min(cs);
         let src = Src { t, mask: &mask, l };
-        self.for_chunks(&code, src, Which::Pair, &all, |_, o| {
-            for s in 0..1usize << (cs - bb) {
-                let range = s << bb..(s + 1) << bb;
-                tb.push(hash_pairs(&o.pi[range.clone()], &o.om[range]));
+        let h = code.group_log(self.k());
+        let mut ws = std::mem::take(&mut self.ws);
+        for group in 0..code.n_chunks() >> h {
+            self.omega_passes += 1;
+            code.encode_group(&mut ws, Input::Masked(src), group, h, Which::Pair);
+            let chunks: Vec<Chunk<'_>> = (0..1usize << h).map(|a| ws.chunk(a)).collect();
+            if k > 0 {
+                let pairs: Vec<_> = chunks.iter().map(|c| (c.pi, c.om)).collect();
+                for roots in pair_group_roots(&pairs, k) {
+                    tb.push_roots(k, roots);
+                }
+            } else {
+                for c in &chunks {
+                    tb.push(hash_pairs(c.pi, c.om));
+                }
             }
-        });
+        }
+        self.ws = ws;
         let tree0 = tb.finish();
         self.tr.message().write(&tree0.root);
         self.state = Some(Committed { mask, tree0 });
@@ -747,7 +759,7 @@ impl<'a> Channel<'a> {
         let size0 = 1usize << (l - ks);
         let mut arena = self.ws.take_arena();
         if arena.len() < 2 * size0 {
-            arena.resize(2 * size0, B128::ZERO);
+            arena = zeroed(2 * size0);
         }
         let mut len = 0usize; // zero until the tables are dense
         for _ in 0..l {
@@ -824,15 +836,25 @@ impl<'a> Channel<'a> {
                     let log_len = l + r - a0;
                     let vl = verify_layer(self.fri.n_queries, log_len);
                     let keep = self.cfg.keep.max(vl).max(log_len.saturating_sub(SUBTREE_LOG));
-                    let bb = (cs1 - a0).min(HASH_BLOCK_LOG);
-                    let mut tb = TreeBuilder::new(log_len, bb, keep);
-                    let all: Vec<usize> = (0..code.n_chunks()).collect();
-                    self.for_chunks(&code, src, Which::PiPrime(gamma), &all, |_, o| {
-                        for s in 0..1usize << (cs1 - a0 - bb) {
-                            let range = (s << bb) << a0..((s + 1) << bb) << a0;
-                            tb.push(hash_leaves(&o.pi[range], 1 << a0));
+                    let mut tb = TreeBuilder::new(log_len, cs1 - a0, keep);
+                    let k = (log_len - tb.keep()).min(cs1 - a0);
+                    let h = code.group_log(2 * self.k());
+                    let mut ws = std::mem::take(&mut self.ws);
+                    for group in 0..code.n_chunks() >> h {
+                        self.omega_passes += 1;
+                        code.encode_group(&mut ws, Input::Masked(src), group, h, Which::PiPrime(gamma));
+                        let chunks: Vec<&[B128]> = (0..1usize << h).map(|a| ws.chunk(a).pi).collect();
+                        if k > 0 {
+                            for roots in leaf_group_roots(&chunks, 1 << a0, k) {
+                                tb.push_roots(k, roots);
+                            }
+                        } else {
+                            for c in &chunks {
+                                tb.push(hash_leaves(c, 1 << a0));
+                            }
                         }
-                    });
+                    }
+                    self.ws = ws;
                     let tree = tb.finish();
                     self.tr.message().write(&tree.root);
                     tree1 = Some(tree);

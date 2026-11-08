@@ -1153,7 +1153,7 @@ checkpoint count, checkpoint value or session identifier enters it. A verifier c
 description from the statement, hashes it as {{wire}} specifies and compares
 the digest with the statement's. The reference program that carries out the
 construction is `spec/ietf/echo-relation-description.py` {{ECHO-REPO}}
-(SHA-256 `32ea583bdd1c7a3ef6451bd6a50436f3b89c2e73988be0a202454acd187f0452`;
+(SHA-256 `440d7bf294ba889e1fac05f8c8e36d2ea49a997a314ab7b5363c053e4ed80d7f`;
 the same source is `experiments/echo-wave62-description.py`). It takes the ten
 integers as a JSON object and prints the digest; `--vectors FILE` checks
 a vector file such as `spec/ietf/vectors/echo-description-shapes.json`.

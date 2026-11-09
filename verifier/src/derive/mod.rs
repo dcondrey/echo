@@ -218,16 +218,19 @@ pub fn canonical_field(v: &[u64], width: usize) -> RawField {
         offset = 0;
         upto = 0;
     }
-    let rest: Vec<u64> = v
-        .iter()
-        .enumerate()
-        .map(|(z, &x)| if z < upto { x ^ ramp_at(z, offset) } else { x })
-        .collect();
-    let first = rest.iter().position(|&x| x != 0);
-    let last = rest.iter().rposition(|&x| x != 0);
-    match (first, last) {
-        (Some(a), Some(b)) => (offset, upto as u64, a as u64, rest[a..=b].to_vec()),
-        _ => (offset, upto as u64, 0, Vec::new()),
+    let rest = |z: usize| {
+        if z < upto {
+            v[z] ^ ramp_at(z, offset)
+        } else {
+            v[z]
+        }
+    };
+    match (0..v.len()).find(|&z| rest(z) != 0) {
+        Some(a) => {
+            let b = (a..v.len()).rfind(|&z| rest(z) != 0).unwrap_or(a);
+            (offset, upto as u64, a as u64, (a..=b).map(rest).collect())
+        }
+        None => (offset, upto as u64, 0, Vec::new()),
     }
 }
 

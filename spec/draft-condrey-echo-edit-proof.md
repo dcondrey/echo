@@ -206,7 +206,7 @@ statements. Vectors for complete packed-relation proofs will follow.
 
 The reference prover streams the commitment and the opening: besides T
 (128 MiB at 100,000 events) it holds only bounded working buffers, and the
-whole process, T included, peaks at about 241 MiB at 100,000 events with a
+whole process, T included, peaks at about 242 MiB at 100,000 events with a
 step budget of 5 ({{status}}). The wire format does not depend on how the
 prover uses memory: from the same random tape the streamed prover emits the
 same bytes as a prover that holds the whole codeword and its Merkle tree.
@@ -1655,10 +1655,10 @@ the declared inputs by the bounds of {{description-inputs}}, and an export
 of at most 2^28 bytes, at most 2^30 rows and 2^16 columns per domain, 2^20
 relations per domain, 256 domains, 256 lookups and 2^36 column cells in
 all, each limit tested by a unit test; the 100,000-event layouts have about
-2^31 cells. Deriving the description takes 3.4 to 3.6 ms at 100,000 events
-(7 ms on a first run), outside the verification time below; the native
+2^31 cells. Deriving the description takes 2.9 to 3.5 ms at 100,000 events
+(median 3.0 ms), outside the verification time below; the native
 proof check, the signatures and this derivation together take about
-11.8 ms for a typing statement, and a verifier that sees many
+11.1 ms for a typing statement, and a verifier that sees many
 statements of one shape can keep the digest. The fixture statements' description
 digests are:
 
@@ -1680,14 +1680,14 @@ paused, load below 3, and two proofs by a fixed reference binary within
 its quiet-machine time before and after the runs); peak RSS is that of the whole process, the
 maximum over the five all-core and three single-threaded runs; k is the
 statement's step budget. The signature check runs outside the proof and
-took 2.65 ms for the 101 typing checkpoints:
+took 2.54 ms for the 101 typing checkpoints:
 
 | E | k | l | Prove (s) | Verify (ms) | Proof (bytes) | Peak RSS (MiB) |
 |---|---|---|---|---|---|---|
-| 2 | 9 | 16 | 0.065 | 2.7 | 447,776 | 48 |
-| 1,709 | 9 and 5 | 19 | 0.138 and 0.147 | 3.7 | 609,776 | 83 |
-| 100,000 | 9 | 24 | 4.10 | 5.6 | 964,544 | 394 |
-| 100,000 | 5 | 23 | 2.38 | 5.6 | 910,528 | 241 |
+| 2 | 9 | 16 | 0.063 | 2.7 | 447,776 | 48 |
+| 1,709 | 9 and 5 | 19 | 0.145 and 0.141 | 3.3 | 609,776 | 81 |
+| 100,000 | 9 | 24 | 4.52 | 5.7 | 964,544 | 395 |
+| 100,000 | 5 | 23 | 2.47 | 5.6 | 910,528 | 242 |
 {: title="Measured prover and verifier"}
 
 # Security Considerations {#security}

@@ -27,7 +27,7 @@
         "record_rows": 128
       },
       "public_sha256": "4840d098df1731e777f1634503894bb055fca9b0b62d4740cf85e6053f52ebf7",
-      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 build/ietf-vectors/w1.json --worst=1",
+      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 --legacy-r7 build/ietf-vectors/w1.json --worst=1",
       "proof_command": "CARGO_TARGET_DIR=/Volumes/C/rust-target-p3 cargo +1.99.0 run --release --locked --manifest-path experiments/wave61-native-prover/Cargo.toml --bin echo-relation-native -- build/ietf-vectors/w1.json --no-controls --seed 1 --mask parrand --proof-out build/ietf-vectors/w1.proof",
       "trace_sha256": "023aaeae40676e6e7e1bc34fff036576ca7d0d9ddc97659e808eaea71df03f84",
       "trace_bytes": 723169,
@@ -59,7 +59,7 @@
         "record_rows": 256
       },
       "public_sha256": "36eb4879478163f41be9d133187ceae10bc3b7ab7cd4c371103670b055b0d773",
-      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 build/ietf-vectors/mixed.json spec/ietf/vectors/packed/mixed.history.json",
+      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 --legacy-r7 build/ietf-vectors/mixed.json spec/ietf/vectors/packed/mixed.history.json",
       "proof_command": "CARGO_TARGET_DIR=/Volumes/C/rust-target-p3 cargo +1.99.0 run --release --locked --manifest-path experiments/wave61-native-prover/Cargo.toml --bin echo-relation-native -- build/ietf-vectors/mixed.json --no-controls --seed 1 --mask parrand --proof-out build/ietf-vectors/mixed.proof",
       "trace_sha256": "470248f7913d837ca56a11a3e1f62ee98f5400523c1c304130936f8c7ef5974c",
       "trace_bytes": 894120,
@@ -91,7 +91,7 @@
         "record_rows": 256
       },
       "public_sha256": "79a2de89405488a3d0b713f15878567fb1126d7b5df1fc7c7be7ad4fd182a189",
-      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 --step-budget=5 build/ietf-vectors/mixed-k5.json spec/ietf/vectors/packed/mixed.history.json",
+      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 --legacy-r7 --step-budget=5 build/ietf-vectors/mixed-k5.json spec/ietf/vectors/packed/mixed.history.json",
       "proof_command": "CARGO_TARGET_DIR=/Volumes/C/rust-target-p3 cargo +1.99.0 run --release --locked --manifest-path experiments/wave61-native-prover/Cargo.toml --bin echo-relation-native -- build/ietf-vectors/mixed-k5.json --no-controls --seed 1 --mask parrand --proof-out build/ietf-vectors/mixed-k5.proof",
       "trace_sha256": "470248f7913d837ca56a11a3e1f62ee98f5400523c1c304130936f8c7ef5974c",
       "trace_bytes": 894120,
@@ -122,7 +122,7 @@
         "live_pieces": 76194,
         "record_rows": 16384
       },
-      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 --step-budget=5 build/ietf-vectors/typing-100k-k5.json build/ietf-vectors/typing-100000.json",
+      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 --legacy-r7 --step-budget=5 build/ietf-vectors/typing-100k-k5.json build/ietf-vectors/typing-100000.json",
       "proof_command": "CARGO_TARGET_DIR=/Volumes/C/rust-target-p3 cargo +1.99.0 run --release --locked --manifest-path experiments/wave61-native-prover/Cargo.toml --bin echo-relation-native -- build/ietf-vectors/typing-100k-k5.json --no-controls --seed 1 --mask parrand --proof-out build/ietf-vectors/typing-100k-k5.proof",
       "trace_sha256": "ad24c5b55bc10f0537ce46ba8816c250274a8cde37abf06e41bb61feb34556c8",
       "trace_bytes": 1689225,
@@ -153,7 +153,7 @@
         "live_pieces": 76194,
         "record_rows": 16384
       },
-      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 build/ietf-vectors/typing-100k.json build/ietf-vectors/typing-100000.json",
+      "export_command": "uv run --no-project --with numpy --with cryptography python experiments/echo-wave62-export-bits.py --binary --pow2 --legacy-r7 build/ietf-vectors/typing-100k.json build/ietf-vectors/typing-100000.json",
       "proof_command": "CARGO_TARGET_DIR=/Volumes/C/rust-target-p3 cargo +1.99.0 run --release --locked --manifest-path experiments/wave61-native-prover/Cargo.toml --bin echo-relation-native -- build/ietf-vectors/typing-100k.json --no-controls --seed 1 --mask parrand --proof-out build/ietf-vectors/typing-100k.proof",
       "trace_sha256": "7b7aa9d97a5a82aac1481af0711cd1fb25e7fee040739a46b8c23694cc2d1de2",
       "trace_bytes": 1697697,
@@ -165,5 +165,6 @@
         "log_elems": 24
       }
     }
-  ]
+  ],
+  "profile": "legacy-r7"
 }

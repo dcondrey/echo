@@ -1,5 +1,13 @@
 # Packed-relation vectors
 
+These are the archived r7 vectors. The deriving verifier requires the
+explicit `--legacy-r7` option to accept this description; its default r8
+profile adds the record-trailer constraints and repeats every lookup with
+independent challenges. Inputs cannot select the legacy profile. The
+regeneration script selects legacy export construction to preserve these
+proofs byte for byte. Legacy description vectors likewise require
+`echo-relation-description.py --legacy-r7 --vectors FILE`.
+
 `manifest.json` fixes the proof, statement and description SHA-256 digests
 for the five r7 seed-1 proofs. `w1`, `mixed` and `mixed-k5` include complete
 proofs and verifier inputs (`*.public.json`); the 100,000-event proofs are

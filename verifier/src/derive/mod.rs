@@ -315,6 +315,11 @@ fn lb_of(rows: u64) -> usize {
 
 /// The description and the instance data of a shape, with empty statement-data fields.
 pub fn derive(sh: &Shape) -> Derived {
+    derive_with_profile(sh, false)
+}
+
+/// Legacy r7 omits the record-trailer constraints; only explicit archival checks may select it.
+pub fn derive_with_profile(sh: &Shape, legacy_r7: bool) -> Derived {
     let mut step = domains::build_step(sh);
     let mut event = domains::build_event(sh);
     let mut content = domains::build_content(sh);
@@ -336,7 +341,7 @@ pub fn derive(sh: &Shape) -> Derived {
     doms.insert("final", fin.fin);
     doms.insert("fbyte", fin.fbyte);
     let mut specs = binding::attach(sh, &mut doms, &qs);
-    let (bind_specs, chains, eqs) = binding::build_binding(sh, &mut doms);
+    let (bind_specs, chains, eqs) = binding::build_binding(sh, &mut doms, legacy_r7);
     specs.extend(bind_specs);
     let mem = binding::memory_spec(sh, &doms);
 
@@ -456,6 +461,17 @@ pub fn derive(sh: &Shape) -> Derived {
         sides,
         public: mem.public,
     });
+    if !legacy_r7 {
+        let repeated = lookups
+            .iter()
+            .cloned()
+            .map(|mut lk| {
+                lk.name.push_str(".repeat");
+                lk
+            })
+            .collect::<Vec<_>>();
+        lookups.extend(repeated);
+    }
 
     let mut row0 = Row0::default();
     for (e, (terms, k)) in eqs.iter().enumerate() {

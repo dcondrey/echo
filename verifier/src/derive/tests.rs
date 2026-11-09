@@ -17,7 +17,7 @@ fn the_vectors_reproduce_their_digests() {
     assert_eq!(vectors.len(), 7);
     for v in vectors {
         let sh = Shape::from_json(&v["shape"]).unwrap();
-        let d = derive(&sh);
+        let d = derive_with_profile(&sh, true);
         let bytes = crate::statement::description_bytes(&d.rel);
         assert_eq!(
             bytes.len() as u64,
@@ -34,6 +34,26 @@ fn the_vectors_reproduce_their_digests() {
     }
 }
 
+#[test]
+fn current_vectors_reproduce_their_digests() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/ietf/vectors/echo-description-shapes-r8.json"
+    );
+    let doc: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    for v in doc["vectors"].as_array().unwrap() {
+        let d = derive(&Shape::from_json(&v["shape"]).unwrap());
+        assert_eq!(
+            hex(&d.description_digest()),
+            v["description_digest"].as_str().unwrap()
+        );
+        assert_eq!(
+            crate::statement::description_bytes(&d.rel).len() as u64,
+            v["description_bytes"].as_u64().unwrap()
+        );
+    }
+}
+
 fn base() -> Shape {
     Shape {
         e: 2,
@@ -46,6 +66,60 @@ fn base() -> Shape {
         foc: true,
         nb: 3,
         rb: 128,
+    }
+}
+
+#[test]
+fn active_record_trailers_are_zero_and_legacy_is_explicit() {
+    let current = derive(&base());
+    let legacy = derive_with_profile(&base(), true);
+    assert_ne!(current.description_digest(), legacy.description_digest());
+    let di = current
+        .rel
+        .domains
+        .iter()
+        .position(|d| d.name == "rblk")
+        .unwrap();
+    let col = |name: &str| {
+        current.col_names[di]
+            .iter()
+            .position(|c| c == name)
+            .unwrap()
+    };
+    let active = col("active");
+    let start = col("block.0");
+    let added = &current.rel.domains[di].rels[legacy.rel.domains[di].rels.len()..];
+    assert_eq!(added.len(), 48);
+    for bit in 1295..=1344 {
+        for enabled in [false, true] {
+            let value = |form: &Form| {
+                form.0.iter().fold(form.1, |acc, &(c, shift)| {
+                    assert_eq!(shift, 0);
+                    acc ^ (c == active && enabled || c == start + bit)
+                })
+            };
+            let rejects = added
+                .iter()
+                .any(|[a, b, c]| value(a) & value(b) != value(c));
+            assert_eq!(
+                rejects,
+                enabled && (1296..1344).contains(&bit),
+                "bit {bit}, active {enabled}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lookup_repetitions_use_the_same_committed_multiplicities() {
+    let current = derive(&base());
+    let legacy = derive_with_profile(&base(), true);
+    assert_eq!(current.rel.lookups.len(), 2 * legacy.rel.lookups.len());
+    let (first, second) = current.rel.lookups.split_at(legacy.rel.lookups.len());
+    for (a, b) in first.iter().zip(second) {
+        let mut expected = a.clone();
+        expected.name.push_str(".repeat");
+        assert_eq!(&expected, b);
     }
 }
 

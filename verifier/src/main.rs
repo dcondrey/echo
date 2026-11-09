@@ -1,6 +1,8 @@
 //! Usage: echo-wave62-verifier EXPORT.json PROOF.bin [--flip BYTE] [--any-description]
 //!        echo-wave62-verifier EXPORT.json --digest-only
 //!        echo-wave62-verifier --shape SHAPE.json
+//! `--legacy-r7` explicitly selects the archived relation without trailer constraints or
+//! repeated lookups. It must not be enabled by an untrusted export or a production policy.
 //!
 //! Verifies the proof against the export's public part and prints one JSON line. The verifier
 //! derives the relation description and the instance data from the export's declared inputs
@@ -52,7 +54,12 @@ fn reject(name: &str, reason: String, extra: Value) -> Result<i32> {
 }
 
 fn run() -> Result<i32> {
-    let args: Vec<String> = std::env::args().collect();
+    let raw_args: Vec<String> = std::env::args().collect();
+    let legacy_r7 = raw_args.iter().any(|a| a == "--legacy-r7");
+    let args: Vec<String> = raw_args
+        .into_iter()
+        .filter(|a| a != "--legacy-r7")
+        .collect();
     if args.len() == 3 && args[1] == "--shape" {
         let v = read_json(&args[2])?;
         let sh = derive::Shape::from_json(if v.get("shape").is_some() {
@@ -61,7 +68,7 @@ fn run() -> Result<i32> {
             &v
         })
         .context("shape")?;
-        let d = derive::derive(&sh);
+        let d = derive::derive_with_profile(&sh, legacy_r7);
         println!("{}", hex(&d.description_digest()));
         return Ok(0);
     }
@@ -94,7 +101,7 @@ fn run() -> Result<i32> {
                 json!({}),
             );
         }
-        let d = derive::derive(&sh);
+        let d = derive::derive_with_profile(&sh, legacy_r7);
         derive_ms = Some(ms(t0));
         derived = Some((sh, d));
     }
@@ -103,6 +110,7 @@ fn run() -> Result<i32> {
     let derived_digest = derived.as_ref().map(|(_, d)| hex(&d.description_digest()));
     let agrees = derived_digest.as_deref() == Some(export_digest.as_str());
     let digests = json!({
+        "profile": if legacy_r7 { "legacy-r7" } else { "r8" },
         "description_digest": export_digest,
         "description_derived_digest": derived_digest,
         "description_agrees": if any { Value::Null } else { Value::Bool(agrees) },

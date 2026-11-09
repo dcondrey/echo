@@ -33,6 +33,7 @@ fn committed_packed_vectors_verify_against_the_derived_relation() {
         );
         let out = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
             .args([&public, &proof])
+            .arg("--legacy-r7")
             .output()
             .unwrap();
         assert!(out.status.success(), "{name}: {:?}", out);
@@ -40,7 +41,17 @@ fn committed_packed_vectors_verify_against_the_derived_relation() {
         assert_eq!(result["accepted"], true, "{name}: {result}");
         assert_eq!(result["description_agrees"], true, "{name}: {result}");
         assert_eq!(result["description_checked"], true, "{name}: {result}");
+        assert_eq!(result["profile"], "legacy-r7");
         assert_eq!(result["description_digest"], vector["description_sha256"]);
+        let current = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
+            .args([&public, &proof])
+            .output()
+            .unwrap();
+        assert_eq!(
+            current.status.code(),
+            Some(1),
+            "legacy profile must not be selected by input"
+        );
         checked += 1;
     }
     assert_eq!(checked, 3);

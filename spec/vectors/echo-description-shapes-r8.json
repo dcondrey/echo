@@ -1,0 +1,137 @@
+{
+  "generator": "echo-relation-description.py",
+  "shape_keys": [
+    "E",
+    "C",
+    "final_len",
+    "step_budget",
+    "checkpoints",
+    "anchor",
+    "focus",
+    "focused",
+    "live_pieces",
+    "record_rows"
+  ],
+  "vectors": [
+    {
+      "fixture": "w1 (worst-case, E = 2)",
+      "shape": {
+        "E": 2,
+        "C": 512,
+        "final_len": 3,
+        "step_budget": 9,
+        "checkpoints": 2,
+        "anchor": 0,
+        "focus": 1,
+        "focused": 1,
+        "live_pieces": 3,
+        "record_rows": 128
+      },
+      "description_bytes": 1014632,
+      "description_digest": "ea61c7322e4dba471424eefa6eb90b80b2ef1eb1bcb20c6992c4dbdc27f68c84"
+    },
+    {
+      "fixture": "mixed (E = 1,709, k = 9; k = 5 gives the same sizes)",
+      "shape": {
+        "E": 1709,
+        "C": 512,
+        "final_len": 4,
+        "step_budget": 9,
+        "checkpoints": 3,
+        "anchor": 0,
+        "focus": 0,
+        "focused": 1,
+        "live_pieces": 2,
+        "record_rows": 256
+      },
+      "description_bytes": 1016019,
+      "description_digest": "8108397a805c6de804b5982f3211a5e1969e0f70e6e7e06614f57fa40cb995d5"
+    },
+    {
+      "fixture": "typing-100k (E = 100,000, k = 9)",
+      "shape": {
+        "E": 100000,
+        "C": 131072,
+        "final_len": 169007,
+        "step_budget": 9,
+        "checkpoints": 101,
+        "anchor": 55825,
+        "focus": 55825,
+        "focused": 1,
+        "live_pieces": 76194,
+        "record_rows": 16384
+      },
+      "description_bytes": 1037716,
+      "description_digest": "06f254c90fd9c9e4437bbd5353e312d547d35a37daaaa4aeef64474ea623d566"
+    },
+    {
+      "fixture": "typing-100k (E = 100,000, k = 5)",
+      "shape": {
+        "E": 100000,
+        "C": 131072,
+        "final_len": 169007,
+        "step_budget": 5,
+        "checkpoints": 101,
+        "anchor": 55825,
+        "focus": 55825,
+        "focused": 1,
+        "live_pieces": 76194,
+        "record_rows": 16384
+      },
+      "description_bytes": 1037503,
+      "description_digest": "b4a7043b90fb2846fcdc40ab2cbe2f9793f7667764a6b8b08fc0bb00912d89aa"
+    },
+    {
+      "fixture": "empty history (E = 0)",
+      "shape": {
+        "E": 0,
+        "C": 256,
+        "final_len": 3,
+        "step_budget": 9,
+        "checkpoints": 1,
+        "anchor": 0,
+        "focus": 0,
+        "focused": 1,
+        "live_pieces": 1,
+        "record_rows": 128
+      },
+      "description_bytes": 1014516,
+      "description_digest": "547ec5213a0e58e68af77b811075446e6d861ff090e68b8939e86a01c79bc2d2"
+    },
+    {
+      "fixture": "tiny (E = 3)",
+      "shape": {
+        "E": 3,
+        "C": 512,
+        "final_len": 7,
+        "step_budget": 9,
+        "checkpoints": 2,
+        "anchor": 1,
+        "focus": 1,
+        "focused": 1,
+        "live_pieces": 3,
+        "record_rows": 128
+      },
+      "description_bytes": 1014677,
+      "description_digest": "e1953bbb33d514b628961a83e066f22c0777f1a52d9a44e5be3e843e049c13b4"
+    },
+    {
+      "fixture": "initial-selection control (E = 0, anchor = focus = 1)",
+      "shape": {
+        "E": 0,
+        "C": 256,
+        "final_len": 3,
+        "step_budget": 9,
+        "checkpoints": 1,
+        "anchor": 1,
+        "focus": 1,
+        "focused": 1,
+        "live_pieces": 1,
+        "record_rows": 128
+      },
+      "description_bytes": 1014606,
+      "description_digest": "94b482321fb3a53287ec6e5b49561780cf775a05176e28df70bc5e8f1e01020f"
+    }
+  ],
+  "revision": "r8: zero record trailers and two independent lookup fingerprints"
+}

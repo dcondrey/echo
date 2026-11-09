@@ -209,7 +209,11 @@ pub struct Chain {
     pub fin: &'static str,
 }
 
-pub fn build_binding(sh: &Shape, doms: &mut Doms) -> (Vec<Spec>, Vec<Chain>, Vec<Equation>) {
+pub fn build_binding(
+    sh: &Shape,
+    doms: &mut Doms,
+    legacy_r7: bool,
+) -> (Vec<Spec>, Vec<Chain>, Vec<Equation>) {
     let (e_cnt, c) = (sh.e, sh.c);
     // RBLK: the record chain
     let n_r = sh.rb;
@@ -266,6 +270,11 @@ pub fn build_binding(sh: &Shape, doms: &mut Doms) -> (Vec<Spec>, Vec<Chain>, Vec
     for j in 0..SLOTS {
         for (i, bit) in slots[j].iter().enumerate() {
             sr.relate(&format!("zero slot {j}[{i}]"), &active.x(&q[j]), bit);
+        }
+    }
+    if !legacy_r7 {
+        for (i, bit) in r_blk.iter().enumerate().skip(SLOTS * REC_BITS) {
+            sr.relate(&format!("zero trailer[{i}]"), &active, bit);
         }
     }
 

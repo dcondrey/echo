@@ -129,6 +129,7 @@ struct Committed {
 }
 
 struct Rs {
+    pad_point: Vec<B128>,
     eq_lo: Vec<B128>,
     eq_hi: Vec<B128>,
     eq_r: Vec<B128>,
@@ -707,6 +708,7 @@ impl<'a> Channel<'a> {
         let suffix = &cp[LOG_PACKING..];
         let (lo, hi) = suffix.split_at(suffix.len().min(LOG_PACKING));
         self.rs = Some(Rs {
+            pad_point: elems.to_vec(),
             eq_lo: eq_ind_partial_eval::<B128>(lo).as_ref().to_vec(),
             eq_hi: eq_ind_partial_eval::<B128>(hi).as_ref().to_vec(),
             eq_r: eq_r.as_ref().to_vec(),
@@ -985,6 +987,12 @@ impl<'a> Channel<'a> {
                 value
             })
             .collect();
+        if self.cfg.salted {
+            if !crate::pad_guard::check(&rs.pad_point, &xs) {
+                return Err(crate::pad_guard::Failure.into());
+            }
+            self.lap("joint pad-rank guard");
+        }
         let tree1 = tree1.expect("pi' committed");
         let cs0 = self.cs();
         let mut op0 = Opening::new(&st.tree0, nq, xs.clone());

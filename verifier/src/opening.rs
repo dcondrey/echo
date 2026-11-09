@@ -7,6 +7,12 @@ use crate::{B128, eq_index, mask_weights};
 pub const QUERIES: usize = 232;
 pub const SALTED_DOMAIN: &[u8] = b"ECHO-r8-salted-opening-1";
 
+pub fn bind_statement(statement: &mut Vec<u8>) {
+    let padding = (16 - (statement.len() + SALTED_DOMAIN.len()) % 16) % 16;
+    statement.resize(statement.len() + padding, 0);
+    statement.extend_from_slice(SALTED_DOMAIN);
+}
+
 pub fn arities(l: usize) -> &'static [usize] {
     match l {
         14..=15 => &[3, 3],
@@ -284,6 +290,9 @@ pub fn verify_profile(
         challenges.push(c);
     }
     let positions: Vec<_> = (0..QUERIES).map(|_| reader.query(l + 1)).collect();
+    if salted {
+        crate::pad_guard::verify(&batch_point[7..], &positions)?;
+    }
     let leaves = open_tree(
         reader,
         roots[0],
@@ -330,6 +339,24 @@ pub fn verify_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statement_padding_separates_transcript_hash_inputs_from_leaves() {
+        for n in [0, 1, 15, 16, 17, 255, 256, 257] {
+            let mut bytes = vec![0xa5; n];
+            bind_statement(&mut bytes);
+            assert!(bytes.len().is_multiple_of(16));
+            assert!(bytes.ends_with(SALTED_DOMAIN));
+            assert_eq!(&bytes[..n], vec![0xa5; n]);
+            assert!(
+                bytes[n..bytes.len() - SALTED_DOMAIN.len()]
+                    .iter()
+                    .all(|&b| b == 0)
+            );
+            assert!(bytes.len() - n - SALTED_DOMAIN.len() < 16);
+            assert_eq!((40 + bytes.len()) % 16, 8);
+        }
+    }
 
     #[test]
     fn custom_compression_byte_order() {

@@ -26,6 +26,26 @@ fn hex(b: &[u8]) -> String {
 static HEAP: echo_wave61_native_prover::heap::Counting = echo_wave61_native_prover::heap::Counting;
 
 fn main() -> Result<()> {
+    let retry = !std::env::args().any(|a| a == "--seed");
+    with_rank_retries(retry, run)
+}
+
+fn with_rank_retries(retry: bool, mut attempt: impl FnMut(f64, usize) -> Result<()>) -> Result<()> {
+    let mut overhead = 0.0;
+    for attempts in 0..1024 {
+        let start = Instant::now();
+        match attempt(overhead, attempts) {
+            Err(e) if retry && e.is::<echo_wave61_native_prover::pad_guard::Failure>() => {
+                overhead += start.elapsed().as_secs_f64();
+                echo_wave61_native_prover::heap::take_marks();
+            }
+            result => return result,
+        }
+    }
+    anyhow::bail!("joint pad-rank guard failed on 1024 fresh attempts")
+}
+
+fn run(retry_overhead: f64, retries: usize) -> Result<()> {
     let path = std::env::args()
         .nth(1)
         .ok_or_else(|| anyhow::anyhow!("usage: echo-relation-native EXPORT.json"))?;
@@ -62,16 +82,22 @@ fn main() -> Result<()> {
         None => rand::make_rng(),
     };
     // `--mask parrand` regenerates the opening mask as upstream's `par_rand` does (byte-identical
-    // to the upstream channel's proofs for a fixed `--seed`); the default is the AES-256 counter-mode stream
-    let mut cfg = echo_wave61_native_prover::lowmem::Config::default();
+    // to archived proofs for a fixed `--seed`); r8 defaults to ChaCha20.
+    let mut cfg = echo_wave61_native_prover::lowmem::Config {
+        salted: argv.iter().any(|a| a == "--salted-opening"),
+        ..Default::default()
+    };
+    if cfg.salted {
+        cfg.mask = echo_wave61_native_prover::lowmem::MaskKind::ChaCha20;
+    }
     if let Some(i) = argv.iter().position(|a| a == "--mask") {
         cfg.mask = match argv.get(i + 1).map(String::as_str) {
             Some("parrand") => echo_wave61_native_prover::lowmem::MaskKind::ParRand,
             Some("stream") => echo_wave61_native_prover::lowmem::MaskKind::Stream,
-            _ => anyhow::bail!("--mask parrand|stream"),
+            Some("chacha20") => echo_wave61_native_prover::lowmem::MaskKind::ChaCha20,
+            _ => anyhow::bail!("--mask parrand|stream|chacha20"),
         };
     }
-    cfg.salted = argv.iter().any(|a| a == "--salted-opening");
     let t0 = Instant::now();
     // the export is read straight into T: building T (columns placed, random cells drawn) is
     // proving work and is added to prove_s below; the rest of the load is input parsing
@@ -90,7 +116,7 @@ fn main() -> Result<()> {
         use echo_wave61_native_prover::transcript_vectors::finish;
         std::fs::write(path, serde_json::to_vec(&finish())?)?;
     }
-    let prove_s = t1.elapsed().as_secs_f64() + build_s;
+    let prove_s = t1.elapsed().as_secs_f64() + build_s + retry_overhead;
     // `--proof-out PATH` writes the honest proof for an external verifier
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--proof-out") {
@@ -122,7 +148,7 @@ fn main() -> Result<()> {
         println!(
             "{}",
             serde_json::json!({"export": path, "log_elems": proven.log_elems, "description_sha256": hex(&rel.description),
-			"statement_sha256": hex(&proven.statement), "prove_s": prove_s, "and_check_prove_s": proven.and_s,
+			"statement_sha256": hex(&proven.statement), "prove_s": prove_s, "rank_guard_retries": retries, "retry_overhead_s": retry_overhead, "and_check_prove_s": proven.and_s,
 			"verify_s": verify_s, "checkpoints": n_checkpoints, "signatures_verify_s": signatures_s,
 			"proof_bytes": proven.proof.len(), "prove_phases": prove_phases, "heap_phases_mib": heap_phases,
 			"witness_build_s": build_s, "seed": seed,
@@ -320,7 +346,7 @@ fn main() -> Result<()> {
 		"checkpoints": n_checkpoints, "signatures_verify_s": signatures_s, "control_signatures": sig_controls,
 		"control_chains_rejected": chain_controls,
 		"control_final_text_fresh_proof": final_text_control,
-		"load_s": load_s, "prove_s": prove_s, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
+		"load_s": load_s, "prove_s": prove_s, "rank_guard_retries": retries, "retry_overhead_s": retry_overhead, "verify_s": verify_s, "proof_bytes": proven.proof.len(),
 		"control_flipped_bit_rejected": control_rejected, "control_multiplicity_rejected": mult_rejected,
 		"control_public_init_rejected": public_rejected,
 		"control_univariate_byte_rejected": univariate_rejected, "control_a_star_byte_rejected": a_star_rejected,
@@ -361,4 +387,46 @@ fn main() -> Result<()> {
         "a fresh proof against an altered final text was accepted"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+    use echo_wave61_native_prover::pad_guard::Failure;
+
+    #[test]
+    fn retry_only_the_rank_guard_with_fresh_randomness() {
+        for retry in [false, true] {
+            let mut calls = 0;
+            let result = with_rank_retries(retry, |_, _| {
+                calls += 1;
+                anyhow::bail!("input rejected")
+            });
+            assert!(result.unwrap_err().to_string().contains("input rejected"));
+            assert_eq!(calls, 1);
+        }
+        let mut calls = 0;
+        let error = with_rank_retries(false, |_, _| {
+            calls += 1;
+            Err(Failure.into())
+        })
+        .unwrap_err();
+        assert!(error.is::<Failure>());
+        assert_eq!(calls, 1);
+        for success_at in [0, 1023, 1024] {
+            let mut calls = 0;
+            let result = with_rank_retries(true, |overhead, retries| {
+                assert_eq!(retries, calls);
+                assert!(overhead >= 0.0);
+                calls += 1;
+                if retries == success_at {
+                    Ok(())
+                } else {
+                    Err(Failure.into())
+                }
+            });
+            assert_eq!(result.is_ok(), success_at < 1024);
+            assert_eq!(calls, (success_at + 1).min(1024));
+        }
+    }
 }

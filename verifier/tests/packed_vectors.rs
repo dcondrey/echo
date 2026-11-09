@@ -92,25 +92,35 @@ fn salted_r8_vector_verifies_and_binds_every_salt_byte() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed-r8");
     let manifest: Value =
         serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    for vector in manifest["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|v| v["committed"] == true)
+    {
+        let name = vector["name"].as_str().unwrap();
+        let public = dir.join(format!("{name}.public.json"));
+        let proof = dir.join(format!("{name}.proof"));
+        assert_eq!(
+            digest(&std::fs::read(&proof).unwrap()),
+            vector["proof_sha256"]
+        );
+        assert_eq!(
+            digest(&std::fs::read(&public).unwrap()),
+            vector["public_sha256"]
+        );
+        let out = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
+            .args([&public, &proof])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(result["description_agrees"], true);
+        assert_eq!(result["profile"], "r8");
+    }
     let vector = &manifest["vectors"][0];
     let public = dir.join("w1.public.json");
     let proof = dir.join("w1.proof");
-    assert_eq!(
-        digest(&std::fs::read(&proof).unwrap()),
-        vector["proof_sha256"]
-    );
-    assert_eq!(
-        digest(&std::fs::read(&public).unwrap()),
-        vector["public_sha256"]
-    );
-    let out = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
-        .args([&public, &proof])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(result["description_agrees"], true);
-    assert_eq!(result["profile"], "r8");
     let salt = vector["transcript_checks"]["message_bytes"]
         .as_u64()
         .unwrap()

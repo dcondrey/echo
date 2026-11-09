@@ -54,15 +54,46 @@ impl AddAssign for B128 {
 impl Mul for B128 {
     type Output = Self;
     fn mul(self, rhs: Self) -> Self {
-        let (mut a, mut b, mut out) = (self.0, rhs.0, 0);
-        for _ in 0..128 {
-            out ^= a & 0u128.wrapping_sub(b & 1);
-            let carry = a >> 127;
-            a = (a << 1) ^ (0x87 & 0u128.wrapping_sub(carry));
-            b >>= 1;
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("aes")
+            && std::arch::is_aarch64_feature_detected!("neon")
+        {
+            // SAFETY: both instruction-set requirements are checked above.
+            return Self(unsafe { multiply_arm(self.0, rhs.0) });
         }
-        Self(out)
+        Self(multiply_portable(self.0, rhs.0))
     }
+}
+
+fn multiply_portable(mut a: u128, mut b: u128) -> u128 {
+    let mut out = 0;
+    for _ in 0..128 {
+        out ^= a & 0u128.wrapping_sub(b & 1);
+        let carry = a >> 127;
+        a = (a << 1) ^ (0x87 & 0u128.wrapping_sub(carry));
+        b >>= 1;
+    }
+    out
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "aes,neon")]
+unsafe fn multiply_arm(a: u128, b: u128) -> u128 {
+    use std::arch::aarch64::vmull_p64;
+    let (a0, a1, b0, b1) = (a as u64, (a >> 64) as u64, b as u64, (b >> 64) as u64);
+    let low = vmull_p64(a0, b0);
+    let high = vmull_p64(a1, b1);
+    let middle = vmull_p64(a0 ^ a1, b0 ^ b1) ^ low ^ high;
+    let (low, high) = (low ^ (middle << 64), high ^ (middle >> 64));
+    let carry = (high >> 127) ^ (high >> 126) ^ (high >> 121);
+    low ^ high
+        ^ (high << 1)
+        ^ (high << 2)
+        ^ (high << 7)
+        ^ carry
+        ^ (carry << 1)
+        ^ (carry << 2)
+        ^ (carry << 7)
 }
 
 impl MulAssign for B128 {
@@ -152,6 +183,23 @@ impl Default for SkipDomain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_backend_matches_portable_polynomial_multiplication() {
+        for i in 0..128 {
+            for j in 0..128 {
+                let (a, b) = (1u128 << i, 1u128 << j);
+                assert_eq!((B128(a) * B128(b)).0, multiply_portable(a, b));
+            }
+        }
+        let mut x = 0x1347_afe3_81bc_1675_e231_9e12_34b8_8029u128;
+        for _ in 0..1000 {
+            x ^= x << 23;
+            x ^= x >> 29;
+            let y = x.rotate_left(79) ^ u128::MAX;
+            assert_eq!((B128(x) * B128(y)).0, multiply_portable(x, y));
+        }
+    }
 
     #[test]
     fn polynomial_encoding_and_inverses() {

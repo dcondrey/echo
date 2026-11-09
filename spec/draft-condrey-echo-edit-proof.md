@@ -211,16 +211,16 @@ Earlier versions had a known specification gap: a normative reference to
 makes that reference informative: the field and subfield encodings,
 transcript, sumcheck, AND-check, lookups, ring switch, opening and wire
 format are defined here. The independent transcript checker of {{vectors}}
-reproduces the prover's intermediate challenges and claims and checks the
-complete opening without Binius code. It does not check the ECHO relation's
-linear weight construction or signatures; that remains the role of the
-second verifier, which shares seven direct Binius dependencies. A complete
-implementation independent of those dependencies remains an
-interoperability milestone. The reproduced nonzero record-trailer control
-in {{binding-security}}, the multiplicity-degree bound in
-{{multiplicity-security}}, and the extraction and hiding obligations in
-{{security}} remain adoption blockers. The deterministic vectors preserve
-the current implementation and do not certify its semantic correctness.
+reproduces the prover's intermediate challenges and claims, Merkle paths
+and opening equations without Binius code. A separate complete verifier
+also constructs ECHO's linear weights, derives the relation, checks the
+rank guard and verifies signatures; it has no Binius dependency.
+Revision r8 repairs the record-trailer mismatch and local lookup bound,
+enforces joint pad rank and salts the first tree. Complete refinement,
+knowledge extraction, adaptive zero knowledge, the guard's retry analysis
+and external cryptographic review remain adoption work ({{security}}).
+Deterministic vectors establish interoperability, not those theorems.
+
 
 The reference prover streams the commitment and the opening: besides T
 (128 MiB at 100,000 events) it holds only bounded working buffers, and the
@@ -908,7 +908,12 @@ is `1 + u v`, every other a product. Its mask cells are, in order,
 `R_1 .. R_N` (four cells `a, b, c, d` each, `R_j(u, w) = a + b u + c w +
 d u w`), with `v_0 = 1` and `v_j = j + 2` for `j >= 1`.
 
-1. The verifier samples `gamma`, `alpha`.
+1. Use the lookup's `gamma`, `alpha` from the joint challenge block.
+   Immediately after the row-0 claim and before any lookup message, the
+   verifier squeezes 48 consecutive field elements: `gamma_i, alpha_i`
+   for the 24 lookups in description order. There is no prover message
+   between these samples. Store all pairs and consume each at its lookup;
+   do not resample challenges for the `.repeat` executions.
 2. The prover sends the two roots. The verifier rejects unless
    `root_0 = root_1 * F_pub` and `root_0 != 0`, samples `r_0` and sets
    the claim `root_0 + r_0 (root_0 + root_1)` at the point `(r_0)`.
@@ -1490,8 +1495,9 @@ they are, with `u64le` a little-endian 64-bit integer and `u8` one byte:
 layout      = "ECHO-wave61-native-step1" || u64le(l)
               || u64le(log_inv_rate) || u64le(12) || u64le(13)
               || u64le(extra_cells)
-statement   = layout || description_digest || device_key || instance
-              || "ECHO-r8-salted-opening-1"
+base        = layout || description_digest || device_key || instance
+statement   = base || zero_bytes(p) || "ECHO-r8-salted-opening-1"
+p           = (-len(base) - 24) mod 16
 description_digest = SHA-256(description)
 device_key  = the 32-byte Ed25519 public key of the device
 
@@ -1599,7 +1605,8 @@ variable count and `N` a lookup's depth.
 | per constrained domain | 64 univariate values; G; log_n rounds of 5 (c0, c2..c5); A*, B*, C* | max(log_n - 3, 0) coordinates; z; rho; log_n round challenges; lambda |
 | per chain domain | 1 value (top claim); per round 12 .. 1: 128 values, G, 11 + lb rounds of 5 (c0, c2..c5), L*, A*, B* | z; lb coordinates; lambda; per round: z, rho, 11 + lb round challenges, nu |
 | row 0 | none | lambda, if the description has row-0 terms |
-| per lookup | 2 roots; per layer j < N: G, v_j rounds of 5, e0, e1; h1 | gamma, alpha; r0; per layer: rho, v_j round challenges, r; c_w |
+| joint lookup challenge block | none | 48 consecutive field elements, paired in lookup order |
+| per lookup | 2 roots; per layer j < N: G, v_j rounds of 5, e0, e1; h1 | stored gamma, alpha; r0; per layer: rho, v_j round challenges, r; c_w |
 | batch | G; l + 7 rounds of 2 (c0, c2); beta | mu; rho; l + 7 round challenges |
 | ring switch | 128 values | 7 |
 | opening | sigma; `l` rounds of 2 (a0, a1); v; `l` rounds of 1 (b) with the fold roots after the rounds of {{opening-params}}; then the advice of {{opening-merkle}}: for the committed tree and each fold tree a layer, then per query a leaf and its path; the terminal vector | eta; psi; `l` round challenges; `l` round challenges; 232 query indices of `l + 1` bits |
@@ -1628,7 +1635,8 @@ The verifier:
    each chain domain the top claim on the shifted `in` and `block` columns
    and the fin column, then per round the 128 sent values, the sumcheck and
    the three revealed operands, down to a claim on the committed `in`
-   columns; the row-0 claim; for each lookup the public factor, the root
+   columns; the row-0 claim; the single joint lookup-challenge block; for
+   each lookup the public factor, the root
    conditions, every layer's rounds and the leaf claim; then the batching
    rounds and the division by `W(P)`, rejecting `W(P) = 0`;
 4. checks the ring switch and the BaseFold opening; and
@@ -1661,7 +1669,7 @@ protocol, and the packed relation protocol of {{packed}} over the exported
 relation: its twelve domains and twenty-four lookups, the two Keccak chains of
 the checkpoint binding gadget ({{gadget}}) by the chain protocol of
 {{chainproto}}, the row-0 claim, and the checkpoint signatures of
-{{signatures}}. Its 73 tests include tamper, truncation, statement-binding
+{{signatures}}. Its 77 tests include tamper, truncation, statement-binding
 and signature controls, and its end-to-end binary rejects nineteen altered
 witnesses, transcripts and signature lists, eight of them against the
 chains and six against the signatures (a prefix, a reordering, a flipped
@@ -1698,28 +1706,28 @@ the declared inputs by the bounds of {{description-inputs}}, and an export
 of at most 2^28 bytes, at most 2^30 rows and 2^16 columns per domain, 2^20
 relations per domain, 256 domains, 256 lookups and 2^36 column cells in
 all, each limit tested by a unit test; the 100,000-event layouts have about
-2^31 cells. Deriving the description takes 2.9 to 3.5 ms at 100,000 events
+2^31 cells. The following timings describe archived r7, not r8. Deriving the description takes 2.9 to 3.5 ms at 100,000 events
 (median 3.0 ms), outside the verification time below. Adding this separately
 measured derivation cost to the native proof and signature checks gives
 about 11.1 ms; this is an arithmetic projection, not a measured integrated
 deriving verifier. The second verifier's proof and signature check itself
 takes about 110 ms at typing k = 5, excluding derivation, comparison,
 parsing and process start. Caching a shape alone does not bring that
-implementation below 10 ms. The fixture statements' description
+implementation below 10 ms. The current r8 fixture statements' description
 digests are:
 
 ~~~
 w1 (E = 2, k = 9)
-  525918565e84f7f478f9ed8ab163288bcb46f2ca182e879f250341e4b9151028
+  ea61c7322e4dba471424eefa6eb90b80b2ef1eb1bcb20c6992c4dbdc27f68c84
 mixed (E = 1,709, k = 9 and k = 5; both budgets give the same sizes)
-  1e4ef42cddbe84eb26e116933f159d0382d99d9ec05a22b38eff13f14a5a4a28
+  8108397a805c6de804b5982f3211a5e1969e0f70e6e7e06614f57fa40cb995d5
 typing-100k (E = 100,000, k = 9)
-  2e47474a31245941a843d836d5cf5e9936f5a82923644b05489f5a9cf8374c73
+  06f254c90fd9c9e4437bbd5353e312d547d35a37daaaa4aeef64474ea623d566
 typing-100k (E = 100,000, k = 5)
-  dae417e931043b0200eb07fb71137b46a650c80012dd62a7a0e7dfcedd6df5e4
+  b4a7043b90fb2846fcdc40ab2cbe2f9793f7667764a6b8b08fc0bb00912d89aa
 ~~~
 
-Measured on an Apple M4 (10 cores) at rate 1/2 on the relation with the
+Archived r7 measurements on an Apple M4 (10 cores) at rate 1/2 on the relation with the
 checkpoint binding gadget and the signed checkpoints, as wall-clock times
 with all cores, each the median of five runs in one window (our other jobs
 paused, load below 3, and two proofs by a fixed reference binary within
@@ -1734,7 +1742,7 @@ took 2.54 ms for the 101 typing checkpoints:
 | 1,709 | 9 and 5 | 19 | 0.145 and 0.141 | 3.3 | 609,776 | 81 |
 | 100,000 | 9 | 24 | 4.52 | 5.7 | 964,544 | 395 |
 | 100,000 | 5 | 23 | 2.47 | 5.6 | 910,528 | 242 |
-{: title="Measured prover and verifier"}
+{: title="Archived r7 prover and verifier (final7)"}
 
 # Security Considerations {#security}
 
@@ -1827,8 +1835,11 @@ table rows and does not exploit further structure.
 Revision r8 appends a second execution of each lookup, in the same order,
 with `.repeat` appended to its name. It reuses the identical committed
 multiplicity columns and tuple forms; its challenges and mask cells are
-distinct. For a fixed false multiset equality, both fingerprints must
-vanish. Conditional on fixed committed columns and correct sub-protocol
+distinct. All 48 fingerprint challenges are drawn in one verifier block
+before any lookup proof message. Sequential repetitions would allow an
+adversary to grind the two challenge blocks separately; their product
+bound would not be a round-by-round bound. For a fixed false multiset
+equality, the joint block must make both fingerprints vanish. Conditional on fixed committed columns and correct sub-protocol
 reductions, independent uniform challenges give failure at most
 `(D_L/q)^2` for lookup L. The union bound is `sum_L D_L^2/q^2` over the
 twelve distinct equalities, not over twenty-four independent statements.
@@ -1932,18 +1943,78 @@ verifier MUST NOT select that profile from untrusted input.
 The remaining refinement steps still need a complete argument rather than
 reliance on witness-generator assertions or mutation tests.
 
-For binding, define the authenticated object to contain the session,
-blind, L0, canonical records, ordered checkpoint counts, and the absorbed
-content prefix of length 168b, not arbitrary unused capacity bytes or
-machine padding. The relevant game gives an adversary control of both
-blinds and asks for two distinct admissible authenticated objects with
-identical h values and g. A secret-key PRF theorem is not a proof of this
-chosen-blind binding game. Distinct framed inputs and equal truncated
-outputs are a duplex binding event, not necessarily a collision of the
-1600-bit permutation. A reduction for these particular tags, intermediate
-outputs, variable lengths and reduced-round permutation remains open.
-The generic 2^128 collision work factor for a 256-bit output is an
-intuition, not an established advantage bound for this construction.
+### Chosen-Blind Binding in the Ideal-Permutation Model
+
+Define the authenticated object to contain the session, blind, L0,
+canonical records, ordered checkpoint counts and the absorbed content
+prefix of length 168b. Unused capacity bytes and machine continuation
+rows are outside its identity. An adversary chooses both objects,
+including both blinds, and wins if they are distinct admissible objects
+with identical ordered h values and final g. No secret-key assumption or
+device honesty is used in this game.
+
+Replace f by a uniformly random permutation on 1600 bits, accessible in
+both directions. Count Q distinct permutation-table entries revealed by
+the adversary and by evaluation of its two submitted objects. Write
+`cap(S)` for the last 256 bits and `out(S)` for the first 256 bits. A
+fresh forward call samples its output uniformly from unused states; a
+fresh inverse call samples its input uniformly from unused states.
+Repeated calls reveal no new entry. Mark these bad events:
+
+* a fresh forward output has capacity zero, a capacity equal to an
+  earlier forward-origin output, or a capacity equal to an earlier
+  inverse-origin input;
+* a fresh inverse input has capacity zero or a capacity equal to an
+  earlier forward-origin output;
+* a fresh forward output has the same out value as an earlier
+  forward-origin output.
+
+Here an entry's origin is the direction of the call that first revealed
+it; later calls in either direction do not change its origin. After j
+entries, a fresh forward call tests at most `2j + 1` forbidden 256-bit
+values across its capacity and output prefix, and a fresh inverse call
+at most `j + 1`. Each forbidden value covers at most 2^1344 states.
+Consequently, for `Q < 2^1600`,
+
+~~~
+Pr[bad] <= Q^2 2^1344 / (2^1600 - Q)
+        = Q^2 / (2^256 (1 - Q/2^1600)).
+~~~
+
+Outside bad, every state reachable from a zero-state genesis uses only
+forward-origin entries. For the first inverse-origin entry on such a
+path, its input capacity would be zero or the capacity of a reachable
+forward-origin predecessor. If the inverse entry was revealed last, the
+second bad event occurs; if that predecessor was revealed last, the
+first occurs. This also covers inverse queries selected to have equal
+published prefixes: their entries cannot become reachable outside bad.
+
+Reachable forward outputs have distinct nonzero capacities. Thus an
+input with nonzero capacity identifies at most one reachable predecessor;
+capacity zero identifies the genesis boundary. Two equal reachable full
+states therefore have the same backward path to genesis, including every
+absorbed block. A reachable cycle cannot attach to genesis without
+repeating a nonzero output capacity or reaching capacity zero. Outside
+the third bad event, equal published out values identify equal full
+states, so this backward uniqueness applies to each h and to g.
+
+The fixed-length genesis encoding then fixes session, blind and L0.
+Equal record block paths fix every canonical record: valid event tags
+are nonzero, zero slots occur only after the last record of a block, and
+r8 constrains the six-byte trailer. Counting the nonzero records along
+each selected prefix fixes each checkpoint count, including repetitions.
+The content path fixes its block count and all absorbed content bytes.
+Distinct admissible authenticated objects therefore cannot win outside
+bad. This proves the displayed bound in the ideal-permutation game even
+when the device chooses both blinds and every signature.
+
+This is not a black-box reduction from the public, fixed
+Keccak-p[1600,12] algorithm to a secret-key PRP assumption. Its
+instantiation relies on the ideal-permutation heuristic for that
+permutation and needs cryptanalytic review. TurboSHAKE's analysis does
+not automatically establish this unpadded mode. The binding result also
+does not supply the separate semantic-refinement or knowledge-extraction
+arguments needed to obtain an authenticated object from an accepted proof.
 
 With an adversarial device, valid signatures establish only authorization
 of the individual indexed checkpoint messages by that key. They do not
@@ -2001,16 +2072,99 @@ composition is:
    consistently with the adaptive Fiat-Shamir transcript. This requires
    O4 and a compiler/simulator argument for the actual hash construction.
 
-O2 is the unproved assertion that the pad jointly covers the 128
-ring-switch values and every opened message value, for every supported
-shape except a quantitatively bounded bad set of challenges and query
-patterns. Surjectivity of the ring-switch map by itself is insufficient.
-Writing the algebraic view as `A_c w + B_c r`, for witness w, randomness r
-and challenges c, the exact requirement is
-`A_c(w-w') in image(B_c)` for every pair of valid witnesses for one public
-statement. A separating row u with `u^T B_c = 0` and
-`u^T A_c(w-w') != 0` would be an explicit leak. Rank screens at selected
-sizes establish only those instances, not a bound over all challenges.
+### Enforced Joint Pad Rank {#pad-guard}
+
+Revision r8 checks a sufficient condition for O2 on every proof. This is
+an exact field-rank check, not a rank estimate or a sampled screen. Let e
+be the l element-index coordinates of the final batch point P. After the
+232 opening positions have been sampled, deduplicate them to a list of
+m distinct positions. Only these m first-tree leaves disclose unmasked
+message values. Later cosets disclose the masked message and its folds;
+expanding those cosets into additional unmasked disclosures is unnecessary
+for the simulator in step 4 above.
+
+Use the first 512 cells of the existing 4096-cell pad; do not change the
+pad size or reuse any mask cells. For `0 <= k < 512`, its logical T index
+is `j_k = (2^l - 4096) + k`. In the novel-basis coefficient order of
+{{opening-rs}}, these are coefficients k. For query position p, let
+`x_p = sum_b p_b beta_b` and set `C[p,k] = X_k(x_p)`. Set
+`w_k = eq(e,j_k)` and `Omega[b,k] = bit_b(w_k)` for `0 <= b < 128`.
+The bit is the polynomial-basis coordinate, embedded as 0 or 1 in L.
+
+Both prover and verifier MUST reject unless the `(m + 128) x 512` matrix
+formed by stacking C above Omega has rank `m + 128` over L. Ordinary
+Gaussian elimination suffices. The existing pad cells beyond these 512
+may be fixed arbitrarily when applying this test. The prover MUST discard
+all proof bytes on failure; a retry uses fresh randomness for the whole
+proof. The guard changes no field message and uses no prover-supplied rank
+or matrix. It is bound by the r8 statement tag. Boolean-point controls
+fail; coefficient rows are also checked against the streamed encoder.
+
+Here is the algebraic argument. A pad vector p contributes `C p` to the
+opened message values and contributes
+`s_b(p) = sum_k w_k bit_b(p_k)` to ring-switch value b. The joint map is
+GF(2)-linear. Every GF(2)-functional on its output has the form
+`sum_i Tr(a_i (Cp)_i) + sum_b Tr(d_b s_b(p))`, where Tr is the absolute
+trace L to GF(2). For a fixed k, the second term is an arbitrary
+GF(2)-linear function of w_k, with values in the trace-dual coordinates
+of p_k. Thus a functional vanishing for every p is equivalent to an
+L-linear dependence among the C rows and the 128 rows `bit_b(w_k)`.
+More explicitly, using the trace-dual basis theta_b, its coefficient of
+p_k is `sum_i a_i C[i,k] + sum_b theta_b Tr(d_b w_k)`; the second summand
+ranges over every GF(2)-linear map L to L, hence every L-linear
+combination of Omega's rows. Full row rank forces all coefficients to
+zero. Therefore the joint map is onto and its output on uniform p is
+uniform, for any fixed values of the other cells.
+
+This discharges the joint linear-algebra condition for accepted r8
+transcripts. The following completeness bound assumes independent uniform
+interactive challenges; it is not an adaptive Fiat-Shamir simulation theorem.
+Write q = 2^128 and N = 2^(l+1). Up to an invertible change of basis, the
+512 weights span the subset products of the first nine coordinates of e,
+times `beta = product_{b=9..11}(1+e_b) product_{b=12..l-1} e_b`.
+The probability beta vanishes is at most `(l-9)/q`.
+
+For a d-dimensional binary subspace V of L and uniform a, failure of
+`dim(V+aV)=2d` has probability at most
+`[1+(2^d-1)^2]/q`: apart from a=0, failure requires a=v/w for nonzero
+v,w in V. Starting with V=span(1), six doublings therefore give dimension
+64 except with probability
+`A = sum_{d in {1,2,4,8,16,32}} [1+(2^d-1)^2]/q`.
+For dimension 64 and nonzero a, the expected number of nonzero elements
+of V intersect aV, averaged over all a, is `(2^64-1)^2/q < 1`.
+Markov's inequality bounds intersection dimension at least 33 by
+`1/(2^33-1)`; adding 1/q covers a=0. Thus the seventh coordinate gives
+dimension at least 96 except for these events. For dimension d >= 96,
+V+aV is proper only if some nonzero lambda in the trace-orthogonal
+complement of V has lambda*a in that complement. A union bound is at
+most `(2^(128-d)-1) 2^(128-d)/q <= 2^-64`. The eighth coordinate
+therefore spans L except with probability
+`epsilon = A + 1/q + 1/(2^33-1) + 2^-64 < 2^-32`.
+The ninth coordinate cannot reduce this span. Consequently Omega has
+row rank 128 except with probability `epsilon+(l-9)/q`.
+
+Condition on this full rank and j previously accepted distinct query
+rows. The stacked matrix has a kernel of dimension `512-128-j`, a
+space of polynomials of degree below 512 in the novel basis. Such a
+space has at most 128+j common roots: dividing by the product of its
+common linear factors proves this dimension bound. The j previous
+positions are already roots, so at most 128 new positions can fail.
+Repeated positions add no row. Each next uniform query therefore fails
+with probability at most 128/N, yielding the guard-failure bound
+`p_l <= epsilon + (l-9)/q + 232*128/N`.
+
+At the smallest supported l=14 this is below 10/11; the expected number
+of fresh attempts is below 11. With 1024 independent attempts the
+probability of exhaustion is below 2^-145. These are deliberately loose
+analytic bounds, not measured retry rates. The exact rational values
+for every supported l are generated by `pad-guard-bound.py` and recorded
+in `vectors/pad-guard-bound-r8.json`. The reference CLI permits at most
+1024 attempts, includes discarded-attempt time in prove_s, and reports
+its retry count. Deterministic test mode returns the guard error without
+retrying. Neither these bounds nor the legacy rank screens establish
+the effect of guard conditioning in the adaptive Fiat-Shamir simulator.
+
+### Salted Commitment Hiding
 
 Revision r8 removes O4's dependence on entropy of unopened algebraic
 leaves by salting the first tree. Model the leaf hash as a random oracle
@@ -2036,11 +2190,21 @@ Bad events include rho = 0, a vanishing operand/layer factor, a zero
 lookup product, a zero required high coordinate, psi = 0, a vanishing Q,
 and failure of the joint pad condition or a successful salt guess. Each local
 polynomial event can be bounded by its degree/q; the isolated pad-span
-estimate below 2^-95 does not bound O2. No total statistical-distance
-bound or compiled zero-knowledge theorem is claimed until the joint pad
-condition and adaptive simulation are proved. {{D25}} supplies
+estimate below 2^-95 is separate from the exact rank guard. No total
+statistical-distance bound or compiled zero-knowledge theorem is claimed
+until the adaptive simulation and the guard's conditioning are proved. {{D25}} supplies
 background, but its different masking construction does not prove this
 composition or hiding of ring-switch values.
+
+The r8 implementation uses ChaCha20 with a fresh independent 256-bit key
+for the opening mask K. Cell w is the little-endian 128-bit integer from
+bytes `16w .. 16w+15` of stream zero. This uses the stream-generator
+pseudorandomness assumption directly. The archived AES-CTR algebraic mask
+has a generic PRP/PRF switching loss of order `2^(2l)/2^128`; being below
+the birthday limit is insufficient for a 96-bit statistical claim at
+l = 24. AES remains suitable for the separate salt argument above, which
+uses permutation sampling without replacement directly. Public seed-1
+parrand vectors are reproducibility fixtures and provide no privacy.
 
 Implementations MUST allocate disjoint mask cells and draw fresh
 cryptographic randomness for each proof. The fixed-seed vectors test byte
@@ -2161,7 +2325,8 @@ implementation's limits).
 # Privacy Considerations
 
 The history, intermediate documents, deletions, timestamps and selections
-are witness data and are not revealed by a proof. The statement is public by
+are witness data. Hiding them is the intended property; the complete
+compiled zero-knowledge argument remains open as described in {{zk}}. The statement is public by
 design. Because the final text is public, a proof concerns a document its
 author has chosen to publish. Session identifiers link proofs and checkpoint
 values from one session, and the device key in the statement links every
@@ -2289,6 +2454,17 @@ the number of distinct positions.
 The terminal vector is opened in full: the `2^(lt + R)` elements are read
 as advice, cut into `2^R` leaves of `2^lt` elements, and the tree of depth
 `R` over them MUST have the terminal root.
+
+The r8 statement padding in {{wire}} also separates full SHA-256 input
+lengths. Each challenger refresh hashes 32 bytes. Each challenger hash
+following absorption has a 32-byte previous buffer, an 8-byte consumption
+count and a multiple of 16 bytes of statement or field/root messages:
+its length is 8 modulo 16. Every leaf hash has a positive multiple of 16
+bytes, at least 64 in r8. Thus these full SHA-256 calls never have an
+identical input across the transcript and leaf roles. This does not turn
+SHA-256 into a proven random oracle. The custom compression used for
+internal nodes still requires its stated binding assumption and a
+compiler analysis that covers that primitive.
 
 ## Reed-Solomon Code and Folding {#opening-rs}
 
@@ -2551,18 +2727,19 @@ does not fold to its root; a path that does not end at its layer digest; a
 coset entry that differs from the claim; a terminal vector that does not
 fold to its root; a terminal claim mismatch; cosets of the terminal vector
 that fold to different values; the check `sum = v Q(r)`; the final check
-`sum = final`; and bytes left in the proof.
+`sum = final`; failure of the exact joint pad-rank guard ({{pad-guard}});
+and bytes left in the proof.
 
 ### Sizes
 
 For `l = 23` the opening, from the first root to the last advice byte and
-including the root, takes 563,504 bytes:
+including the root, takes 570,928 bytes in r8:
 
 | Part | Bytes |
 |---|---|
 | six roots (committed, four fold, terminal) | 192 |
 | `sigma`, phase A, `v`, phase B messages (71 elements) | 1,136 |
-| committed tree: layer 8,192; 232 times (32 + 16 * 32) | 134,400 |
+| committed tree: layer 8,192; 232 times (64 + 16 * 32) | 141,824 |
 | fold tree 0: layer 8,192; 232 times (256 + 12 * 32) | 156,672 |
 | fold tree 1: layer 8,192; 232 times (256 + 8 * 32) | 126,976 |
 | fold tree 2: layer 8,192; 232 times (128 + 5 * 32) | 75,008 |
@@ -2572,7 +2749,8 @@ including the root, takes 563,504 bytes:
 
 The sizes follow for any `l`: roots `32 (K + 2)`; messages `16 (3 l + 2)`;
 per tree `32 * 2^lam + q (16 L + 32 (d - lam))`; terminal `16 * 2^(lt+R)`.
-The ring switch adds 2,048 bytes. In the toy vector (`l = 14`, arities 3,
+The ring switch adds 2,048 bytes. In the archived unsalted toy vector
+(which is not an r8 packed proof) (`l = 14`, arities 3,
 3, `lt = 8`; {{vectors}}) the ring-switch values end at byte 7,616
 of the 197,088-byte proof, `sigma` starts there, and the terminal vector
 ends at the last byte, so the opening after the ring switch takes 189,472
@@ -2582,30 +2760,37 @@ bytes.
 
 ## Complete Packed-Relation Proofs
 
-`spec/ietf/vectors/packed/manifest.json` in {{ECHO-REPO}} records the
+`spec/ietf/vectors/packed-r8/manifest.json` in {{ECHO-REPO}} records the
 inputs, proof sizes, proof SHA-256 digests, statement and description
-SHA-256 digests, and exact generator commands for five deterministic
-proofs. The commands use `--no-controls --seed 1 --mask parrand`; these
-proofs reproduce the recorded reference bytes. Fixed randomness and the
-synthetic device keys MUST NOT be used for private histories.
+digests, and generator commands for five r8 proofs. Commands use
+`--no-controls --seed 1 --mask parrand --salted-opening`. Fixed randomness
+and synthetic device keys MUST NOT be used for private histories.
 
 | Vector | Events | Step budget | Proof bytes | Distribution |
 |---|---|---|---|---|
-| w1 | 2 | 9 | 447,776 | full proof and public input |
-| mixed | 1,709 | 9 | 609,776 | full proof and public input |
-| mixed-k5 | 1,709 | 5 | 609,776 | full proof and public input |
-| typing-100k-k5 | 100,000 | 5 | 910,528 | digest and regeneration command |
-| typing-100k | 100,000 | 9 | 964,544 | digest and regeneration command |
-{: title="Complete packed-relation vectors"}
+| w1 | 2 | 9 | 594,336 | full proof and public input |
+| mixed | 1,709 | 9 | 757,456 | full proof and public input |
+| mixed-k5 | 1,709 | 5 | 757,456 | full proof and public input |
+| typing-100k-k5 | 100,000 | 5 | 1,160,240 | digest and regeneration command |
+| typing-100k | 100,000 | 9 | 1,216,144 | digest and regeneration command |
+{: title="Complete r8 packed-relation vectors"}
 
-All five MUST verify against their derived descriptions and signatures.
-The two mixed proofs are byte-identical. `mixed.history.json` supplies the
-synthetic history; `w1` uses the exporter's `--worst=1` generator; the typing
-history uses `echo-wave59-typing-fixture.py` with 100000 events and seed 59.
-The manifest fixes the history digests. The companion
-`spec/ietf/vectors/regenerate-packed.py` regenerates the proofs and fails on
-any changed digest. The verifier's `packed_vectors` integration test
-accepts each committed vector without reading files outside the repository.
+All five MUST verify against their derived descriptions, exact rank guard
+and signatures. The mixed proofs are byte-identical. The shared synthetic
+history is `spec/ietf/vectors/packed/mixed.history.json`; w1 uses the
+exporter's `--worst=1` generator; the typing history uses
+`echo-wave59-typing-fixture.py` with 100000 events and seed 59. The manifest
+fixes their digests. `spec/ietf/vectors/regenerate-packed.py --profile r8`
+regenerates the proofs and fails on any changed digest. The non-ignored
+`packed_vectors` integration test accepts every committed small vector.
+
+The original r7 proofs, public inputs, traces, digests and commands remain
+in `spec/ietf/vectors/packed/`. They byte-match the original p3-ref files
+and require `--legacy-r7` at the verifier. Their checkpoint values and
+signatures also occur unchanged in r8. Proof and description digests
+change in r8 because of the trailer constraints, repeated lookups, salted
+leaves and padded statement domain. A legacy proof is not a current-profile
+conformance vector.
 
 ## Intermediate Transcript Vectors
 
@@ -2614,7 +2799,7 @@ records actual prover messages, field challenges, unmasked input and final
 sumcheck claims, the ring-switch claim, and both opening phases' claims.
 The manifest fixes the trace digests for all five layouts. The prover's
 `transcript-vectors` feature and `--trace-out FILE` enable this diagnostic;
-it is off in normal builds. `regenerate-packed.py --trace` regenerates and
+it is off in normal builds. `regenerate-packed.py --profile r8 --trace` regenerates and
 checks it without changing a proof byte.
 
 `spec/ietf/check-transcript.py` uses only the Python standard library. It
@@ -2628,17 +2813,18 @@ indices, and consumes the entire proof. The checks cover:
 
 | Vector | Sumchecks | Field challenges | FRI queries |
 |---|---|---|---|
-| w1 | 180 | 2,086 | 232 |
-| mixed, mixed-k5 | 212 | 2,685 | 232 |
-| typing-100k-k5 | 276 | 4,263 | 232 |
-| typing-100k | 277 | 4,293 | 232 |
+| w1 | 328 | 3,592 | 232 |
+| mixed, mixed-k5 | 392 | 4,731 | 232 |
+| typing-100k-k5 | 520 | 7,674 | 232 |
+| typing-100k | 522 | 7,729 | 232 |
 {: title="Independent transcript and opening checks"}
 
 These are conformance checks, not a second complete ECHO verifier. The
 checker takes the subprotocols' final linear claim values from the trace;
-it does not independently build their weight vectors, derive the relation
-or check device signatures. The Rust integration test covers those paths,
-using the shared dependencies listed in {{status}}. The trace checker also
+it does not independently build their weight vectors, derive the relation,
+check device signatures or enforce the joint rank guard. The independent
+Rust verifier and its integration tests cover those paths; its dependencies
+are listed in {{status}}. The trace checker also
 has controls for incorrect challenges and claims, altered Merkle advice,
 and truncated or extended proofs. Interoperability evidence does not
 resolve the security obligations in {{security}}.

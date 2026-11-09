@@ -11,6 +11,7 @@ use crate::{B128, P};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaskKind {
+    ChaCha20,
     /// Upstream's `par_rand`: cell `i` is `P::random` of `StdRng` seeded with the base seed XOR
     /// the little-endian index. Reproduces upstream masks exactly; slow, for paired tests.
     ParRand,
@@ -18,13 +19,9 @@ pub enum MaskKind {
     /// little-endian 128-bit counter `w`, read little endian (RustCrypto `aes`, on the ARMv8
     /// AES instructions when the CPU has them, its constant-time software backend otherwise).
     ///
-    /// Generator model: upstream draws every cell from a ChaCha12 instance keyed by fresh secret
-    /// randomness (the per-index child seeds are the base seed XOR the index, a PRF of that
-    /// secret). Here AES-256 in counter mode is keyed directly by the 32 secret bytes drawn from
-    /// the channel generator at the same point, so the cells are the cipher's output under a
-    /// uniform key, indistinguishable from uniform independent cells under AES's PRP/PRF
-    /// security (at most `2^l` blocks per key, far below the birthday bound). The seed is fresh
-    /// per proof and the same cell is returned on every regeneration within a proof.
+    /// Retained for legacy proofs and independent leaf salts. Replacing this entire row by
+    /// independent uniform cells incurs a 128-bit-block PRP/PRF switching term; r8 uses
+    /// ChaCha20 for the algebraic mask instead.
     Stream,
 }
 
@@ -57,6 +54,18 @@ impl MaskSource {
     /// The cells at positions `w0 .. w0 + out.len()`.
     pub fn fill(&self, w0: usize, out: &mut [B128]) {
         match self.kind {
+            MaskKind::ChaCha20 => {
+                let mut rng = chacha20::ChaCha20Rng::from_seed(self.seed);
+                rng.set_word_pos(4 * w0 as u128);
+                let mut bytes = [0u8; 4096];
+                for run in out.chunks_mut(256) {
+                    let bytes = &mut bytes[..16 * run.len()];
+                    rng.fill_bytes(bytes);
+                    for (cell, block) in run.iter_mut().zip(bytes.as_chunks::<16>().0) {
+                        *cell = B128::new(u128::from_le_bytes(*block));
+                    }
+                }
+            }
             MaskKind::Stream => {
                 let aes = self.aes.as_ref().expect("a Stream source holds its cipher");
                 let mut blocks = [GenericArray::default(); 256];
@@ -91,6 +100,24 @@ impl MaskSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chacha_stream_seeks_across_cell_and_chunk_boundaries() {
+        let src = MaskSource::draw(MaskKind::ChaCha20, &mut StdRng::seed_from_u64(8), 14);
+        let mut rng = chacha20::ChaCha20Rng::from_seed(src.seed);
+        let mut expected = vec![0; 1200 * 16];
+        rng.fill_bytes(&mut expected);
+        for start in [0, 1, 3, 4, 255, 256, 257] {
+            for count in [255, 256, 257, 600] {
+                let mut cells = vec![B128::default(); count];
+                src.fill(start, &mut cells);
+                for (j, cell) in cells.iter().enumerate() {
+                    let at = 16 * (start + j);
+                    assert_eq!(u128::from(*cell).to_le_bytes(), expected[at..at + 16]);
+                }
+            }
+        }
+    }
 
     /// A Stream cell is AES-256 of its position as a little-endian counter, at any offset and
     /// across the 256-cell batches.

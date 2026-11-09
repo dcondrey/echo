@@ -512,4 +512,5 @@ pub(crate) fn prover_ntt(
     NeighborsLastMultiThread::new(GaoMateerPreExpanded::generate(log_domain), log_num_shares)
 }
 
+pub mod pad_guard;
 mod salted;

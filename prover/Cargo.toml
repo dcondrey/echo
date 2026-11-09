@@ -31,6 +31,7 @@ binius-utils = { path = "../../build/upstream-binius64-ca91c46/crates/utils" }
 binius-transcript = { path = "../../build/upstream-binius64-ca91c46/crates/transcript" }
 binius-verifier = { path = "../../build/upstream-binius64-ca91c46/crates/verifier" }
 aes = "=0.8.4"
+chacha20 = { version = "=0.10.2", default-features = false, features = ["rng"] }
 libc = "=0.2.191"
 ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std", "zeroize"] }
 rand = { version = "=0.10.3", default-features = false, features = ["std", "std_rng", "sys_rng"] }

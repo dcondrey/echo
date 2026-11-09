@@ -11,6 +11,7 @@ pub mod device;
 pub mod export;
 pub mod layout;
 pub mod lookup;
+pub mod pad_guard;
 pub mod public;
 pub mod statement;
 pub mod sumcheck;

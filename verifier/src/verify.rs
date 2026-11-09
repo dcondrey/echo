@@ -162,7 +162,7 @@ pub fn verify_profile(rel: &Relation, proof: Vec<u8>, salted: bool) -> Result<Re
 
     let mut statement = statement_bytes(&layout, rel);
     if salted {
-        statement.extend_from_slice(crate::opening::SALTED_DOMAIN);
+        crate::opening::bind_statement(&mut statement);
     }
     let description: [u8; 32] = Sha256::digest(description_bytes(rel)).into();
     let cols = Columns::new(rel, &place);
@@ -191,9 +191,18 @@ pub fn verify_profile(rel: &Relation, proof: Vec<u8>, salted: bool) -> Result<Re
             let lambda = IPVerifierChannel::sample(&mut channel);
             claims.push(row0_claim(&cols, lambda));
         }
-        for ((lk, pl), cells) in rel.lookups.iter().zip(&placements).zip(&tree_cells) {
-            let gamma = IPVerifierChannel::sample(&mut channel);
-            let alpha = IPVerifierChannel::sample(&mut channel);
+        let challenges = salted.then(|| channel.sample_many(2 * rel.lookups.len()));
+        for (i, ((lk, pl), cells)) in rel
+            .lookups
+            .iter()
+            .zip(&placements)
+            .zip(&tree_cells)
+            .enumerate()
+        {
+            let (gamma, alpha) = match &challenges {
+                Some(c) => (c[2 * i], c[2 * i + 1]),
+                None => (channel.sample(), channel.sample()),
+            };
             let width = lk.sets[0].1.len();
             let factor = lookup::public_factor(&lk.public, width, gamma, alpha);
             let end = verify_tree(&mut channel, cells, pl.n + 1, factor)

@@ -1092,8 +1092,8 @@ pub fn prove_with_oracle(
         layout,
         offsets,
         oracle,
-        &mut phases,
-        &mut clock,
+        (&mut phases, &mut clock),
+        false,
     )?;
     debug_assert!(sub.claims.iter().all(|c| c.holds_on(oracle)));
     prove_claims_timed(
@@ -1126,7 +1126,7 @@ pub fn prove_with_oracle_lowmem(
     let mut transcript = ProverTranscript::new(Challenger::default());
     let mut statement = statement_bytes(layout, rel);
     if cfg.salted {
-        statement.extend_from_slice(echo_wave62_verifier::opening::SALTED_DOMAIN);
+        echo_wave62_verifier::opening::bind_statement(&mut statement);
     }
     crate::vector_event!("statement", crate::transcript_vectors::hex(&statement));
     transcript.observe().write_bytes(&statement);
@@ -1140,8 +1140,8 @@ pub fn prove_with_oracle_lowmem(
         layout,
         offsets,
         oracle,
-        &mut phases,
-        &mut clock,
+        (&mut phases, &mut clock),
+        cfg.salted,
     )?;
     debug_assert!(sub.claims.iter().all(|c| c.holds_on(oracle)));
     crate::batch::prove_claims_lowmem(&mut channel, layout, oracle, &sub.claims, &mut phases)?;
@@ -1188,9 +1188,10 @@ fn prove_subprotocols<C: IPProverChannel<B128>>(
     layout: &Layout,
     offsets: &[Vec<Option<usize>>],
     oracle: &FieldBuffer<P>,
-    phases: &mut Vec<(String, f64, f64)>,
-    clock: &mut std::time::Instant,
+    timing: (&mut Vec<(String, f64, f64)>, &mut std::time::Instant),
+    joint: bool,
 ) -> Result<SubProofs> {
+    let (phases, clock) = timing;
     let domains = &rel.domains;
     let mut claims = Vec::new();
     let t_and = std::time::Instant::now();
@@ -1246,11 +1247,30 @@ fn prove_subprotocols<C: IPProverChannel<B128>>(
     }
     let n_terms = claims.iter().map(|c| c.terms.len()).sum();
     let mut lookup_s = Vec::new();
-    for (lk, cells) in rel.lookups.iter().zip(lookup_cells(layout, rel)) {
+    let challenges = if joint {
+        crate::vector_event!(
+            "lookup_challenges",
+            rel.lookups.iter().map(|lk| &lk.name).collect::<Vec<_>>()
+        );
+        Some(IPProverChannel::sample_many(channel, 2 * rel.lookups.len()))
+    } else {
+        None
+    };
+    for (i, (lk, cells)) in rel
+        .lookups
+        .iter()
+        .zip(lookup_cells(layout, rel))
+        .enumerate()
+    {
         crate::vector_event!("lookup", {"name": lk.name});
         let t = std::time::Instant::now();
-        let gamma = IPProverChannel::sample(channel);
-        let alpha = IPProverChannel::sample(channel);
+        let (gamma, alpha) = match &challenges {
+            Some(c) => (c[2 * i], c[2 * i + 1]),
+            None => (
+                IPProverChannel::sample(channel),
+                IPProverChannel::sample(channel),
+            ),
+        };
         let pl = lk.placement(domains);
         let (tree_claims, leaf) = lookup::prove_lookup(
             channel,
@@ -1310,7 +1330,8 @@ pub fn verify_timed(public: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f6
             .recv_oracle(1 << layout.log_elems, true)
             .map_err(|e| anyhow!("oracle: {e}"))?;
         lap(&mut phases, "setup: oracle");
-        let claims = verify_subprotocols(&mut channel, public, &layout, &offsets, &mut phases)?;
+        let claims =
+            verify_subprotocols(&mut channel, public, &layout, &offsets, &mut phases, false)?;
         verify_claims_timed(&mut channel, handle, &layout, &claims, &mut phases)?;
         lap(&mut phases, "batch (total)");
         channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
@@ -1328,6 +1349,7 @@ fn verify_subprotocols<C: IPVerifierChannel<B128, Elem = B128>>(
     layout: &Layout,
     offsets: &[Vec<Option<usize>>],
     phases: &mut Vec<(String, f64)>,
+    joint: bool,
 ) -> Result<Vec<Claim>> {
     let mut clock = std::time::Instant::now();
     let mut lap = |phases: &mut Vec<(String, f64)>, name: &str| {
@@ -1361,9 +1383,21 @@ fn verify_subprotocols<C: IPVerifierChannel<B128, Elem = B128>>(
         claims.push(row0_claim(public, offsets, lambda)?);
     }
     lap(phases, "keccak and row 0");
-    for (lk, cells) in public.lookups.iter().zip(lookup_cells(layout, public)) {
-        let gamma = IPVerifierChannel::sample(channel);
-        let alpha = IPVerifierChannel::sample(channel);
+    let challenges =
+        joint.then(|| IPVerifierChannel::sample_many(channel, 2 * public.lookups.len()));
+    for (i, (lk, cells)) in public
+        .lookups
+        .iter()
+        .zip(lookup_cells(layout, public))
+        .enumerate()
+    {
+        let (gamma, alpha) = match &challenges {
+            Some(c) => (c[2 * i], c[2 * i + 1]),
+            None => (
+                IPVerifierChannel::sample(channel),
+                IPVerifierChannel::sample(channel),
+            ),
+        };
         let pl = lk.placement(&public.domains);
         let factor = lookup::public_factor(&lk.public, lk.sets[0].1.len(), gamma, alpha);
         lap(phases, &format!("{} public", lk.name));
@@ -1391,10 +1425,10 @@ pub fn verify_salted_timed(public: &Relation, proof: Vec<u8>) -> Result<Vec<(Str
     let mut phases = Vec::new();
     let (layout, offsets) = placement(public)?;
     let mut statement = statement_bytes(&layout, public);
-    statement.extend_from_slice(opening::SALTED_DOMAIN);
+    opening::bind_statement(&mut statement);
     let mut channel = crate::salted::Channel(Reader::new(proof, &statement));
     let first_root = channel.0.root()?;
-    let claims = verify_subprotocols(&mut channel, public, &layout, &offsets, &mut phases)?;
+    let claims = verify_subprotocols(&mut channel, public, &layout, &offsets, &mut phases, true)?;
     let (point, t, beta) =
         crate::batch::verify_claims_ip(&mut channel, &layout, &claims, &mut phases)?;
     let start = std::time::Instant::now();

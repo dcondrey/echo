@@ -615,6 +615,7 @@ dependencies = [
  "binius-transcript",
  "binius-utils",
  "binius-verifier",
+ "chacha20",
  "echo-wave62-verifier",
  "ed25519-dalek",
  "libc",

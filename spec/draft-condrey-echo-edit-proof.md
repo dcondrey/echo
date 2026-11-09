@@ -351,23 +351,34 @@ outside the relation ({{records}}).
 # Piece-Table Encoding {#piece}
 
 The checkpoint binding and the relation refer to a history through a piece
-table, which the capture device and the prover MUST maintain identically.
+table. The capture device and prover MUST use the same row and slice-address
+encodings: the authenticated records name those rows and slices.
 
 ## Content Array and Content Class
 
-The content array starts with the initial document. For each replacement
-with nonempty `inserted`, the device appends `inserted` unless an identical
-byte string was appended earlier, in which case it reuses the earlier
-offset. Before the first event, before each event whose index is a
-checkpoint count ({{binding}}) and after the last event, the array is padded
-with zero bytes to a multiple of 168, the chain block length of {{binding}}.
-The content class C is the smallest power of two that is at
-least 64 and at least the array's length. The array is then padded with zero
-bytes to length C.
+The witness content array has declared length C, a power of two between
+64 and 2^24, and MUST be valid UTF-8 as a whole. Its first L0 bytes are the
+initial document. Each insertion names a slice by its offset B and length
+L, with the bounds and scalar-boundary checks of {{relation}}. The content
+class is a capacity, not a claim that the array was allocated minimally.
+The relation places no append-order, deduplication or zero-padding
+condition on this array. The content checkpoint authenticates every byte
+of the absorbed prefix, including bytes no edit reads ({{binding}}).
 
-The content array MUST be valid UTF-8 as a whole. Because every inserted
-string and the initial document are valid UTF-8 and zero bytes are ASCII,
-this holds for an honestly built array.
+For reproducible capture, the reference implementation uses the following
+allocation convention. Start with the initial document. For each
+replacement with nonempty `inserted`, append `inserted` unless an identical
+byte string was appended earlier, in which case reuse the earlier offset.
+Before the first event, before each event whose index is a checkpoint count
+and after the last event, pad with zero bytes to a multiple of 168. Choose
+the smallest power of two C at least 64 and at least the resulting length,
+then zero-pad to C. Every inserted string and the initial document are
+valid UTF-8 and zero bytes are ASCII, so this convention gives a valid
+UTF-8 array. A capture implementation using another allocation policy must
+still satisfy all relation limits and authenticate the actual slice
+addresses and content. A verifier MUST NOT infer the allocation convention
+from proof acceptance. Canonical row allocation, record encoding and
+record-block zero padding remain requirements of the relation.
 
 ## Rows
 
@@ -409,8 +420,10 @@ with B = 0 when L = 0) is applied as follows:
 
 When `removed = len(inserted) > 0`, the new document differs from the old
 exactly when the removed bytes differ from the inserted bytes. The witness
-names the first differing index j, with 0 <= j < L, and the encoding checks
-one byte pair.
+names a differing index j, with 0 <= j < L, and the encoding checks one
+byte pair. The index need not be the first difference. It is auxiliary
+advice, omitted from the event record; choosing another differing index
+does not change the edit or its checkpoint values.
 
 ## Event Records {#records}
 
@@ -436,7 +449,7 @@ another selection after a replacement records it as an observation, the
 next record. E counts records: a capture's initial selection other than
 the canonical one contributes one, and a replacement whose post-event
 selection is not the collapsed caret contributes two. The records carry
-every input the replay consumes, so the record chain authenticates the
+every semantic input to the replay, so the record chain authenticates the
 history itself and not a projection of it. Timestamps are not part of the
 record or of the relation: no proven output depends on them, and
 {{binding}} says what a capture system that needs them does.
@@ -1931,36 +1944,138 @@ or zero knowledge; Ed25519 additionally fails against a quantum adversary.
 
 ## Checkpoint Binding under an Adversarial Device {#binding-security}
 
-The following conditional refinement would suffice. Extract T; decode its
-bit columns into the STEP, EVENT, CONTENT, final and binding domains.
-Assume the exact integer multiset identities and the pointwise bit
-constraints, before their randomized reduction. Then:
+Semantic refinement has two separate parts. The editing part must show
+that the exact memory multiset, ordered timestamps and transition
+constraints force one execution of the specified machine, starting at
+its fixed initial selection and ending after exactly E records. It must
+establish the live-list invariant, scalar boundaries, length limits,
+no-op checks, final text and selection, including the correspondence
+between the replayed selection and the flag in each record. That complete
+argument remains open. The deterministic binding implication below starts
+from decoded EVENT and CONTENT columns, without assuming an honest
+witness generator or an honest capture device.
 
-1. The memory multiset, ordered timestamps and transition constraints must
-   force one execution of the specified machine, starting at its fixed
-   initial selection and ending after exactly E records. The final walk
-   must cover all and only live rows, with scalar boundaries, length,
-   no-op and selection rules checked by the relation itself.
-2. On active record rows, c starts at zero, `1 <= m <= 9`, the next c is
-   c+m without overflow, and the final c is E. Thus the intervals
-   `[c, c+m)` partition the records in order. REC includes the slot index,
-   so every occupied slot is the corresponding EVENT record; unoccupied
-   slots are zero. The six trailer bytes must also be zero. FLUSH allows
-   an incomplete block only at a checkpoint count. These facts give the
-   canonical absorbed record blocks, including padding.
-3. Row-0 equations fix the tag blocks, zero capacity lanes, public session,
-   L0 and common blind. The chain protocol then forces every state by
-   induction through the twelve-round permutation. HCHK binds each
-   `(a_k, n_k, h_k)` to an allowed chain row. Duplicate checkpoint counts
-   select the same output; a checkpoint at an already complete block adds
-   no empty block.
-4. CBYTE fixes the content block bytes by their addresses. ENDCK supplies
-   the maximum referenced endpoint, including L0. The checked equation
-   `168 b = end + q`, with `0 <= q <= 167` and no overflow, fixes
-   `b = ceil(end/168)`; GCHK reads that chain output. Hence every byte
-   replay can read is within the absorbed prefix. Bytes after 168b and
-   continuation rows after the last selected output are not authenticated
-   by g or h and must be excluded from the binding object's identity.
+### Deterministic Binding Refinement {#binding-refinement}
+
+**Premises.** Fix any admitted public shape. Suppose the Boolean columns
+satisfy the normative description's pointwise equations and row-0
+equations, its lookup identities hold as exact integer multiset
+equalities, and each declared chain satisfies its exact permutation
+identities. These premises concern the unreduced relation; obtaining them
+from an accepted proof requires the missing extraction and soundness
+arguments. Decode L0 from EVENT row 0, the E records from EVENT rows
+1 through E using the record forms in REC, and the C bytes from CONTENT.
+
+**Conclusion.** The public h values and final g are exactly those computed
+by {{binding}} on these decoded inputs and the decoded checkpoint counts.
+The records use the specified tags and integer encodings, the record
+blocks have canonical flush padding and zero trailers, and the content
+prefix ends at `168 ceil(end/168)`. This conclusion authenticates the
+decoded inputs; it does not yet prove that they form a valid editing
+execution. The content-array allocation convention of {{piece}} is outside
+the proved relation.
+
+**Lookup interface.** Each query carries a leading 1; a table tuple's
+leading bit is its validity bit. Multiplicities are nonnegative integers.
+An exact multiset equality therefore forces every enabled query to equal
+a valid table tuple. An invalid tuple cannot cancel a query, and an
+inactive query contributes nothing. Only this membership consequence is
+needed below. Fingerprint collisions are excluded by the premises, not
+by an assumption about the witness generator's multiplicities.
+
+**Record interval induction.** On RBLK row 0, TAG pins m and c to zero.
+The positive-count constraint then forces active to zero. The tag cursor
+equations give c on row 1 equal to zero. On every later row, the active
+prefix equation says that an active successor requires an active current
+row. The last physical row cannot be active: its shifted cursor is zero
+by the specified zero-fill convention, whereas its checked, nonoverflowing
+sum c+m would be positive. Thus the active rows are exactly 1 through t
+for some t, followed by an inactive row. Each active row has an integer
+count from 1 through 9; its successor cursor is the ordinary integer c+m,
+not a sum modulo 2^17. The last active row ends at E. Hence, if t is
+positive, its intervals partition [0,E) in order with strictly increasing
+endpoints. If t is zero, HCHK and the last checkpoint count E force E=0,
+since the tag row is the only valid HCHK row and its endpoint is zero.
+Conversely E=0 excludes a positive t by the same strict increase.
+
+**Slot contents.** The Boolean selector network gives
+`q_j = active AND (j < m)` for each j from 0 through 8. For an occupied
+slot, REC matches `(c,j,record)` against EVENT row z with key
+`((z-1-j) mod 2^17,j)`. The EVENT domain has at most 2^17 rows. Since
+`0 <= c+j < E <= 100000`, the unique matching physical row is
+`z = c+j+1`, within the real-record interval; padding, init and done rows
+cannot substitute for it. Those real rows have exactly one of obs and
+rep set. REC's row-number forms map HEAD to 0xFFFFFFFF and otherwise
+zero-extend the row number. The gated high-bit constraints justify the
+24-bit fields; the insertion offset is zero when L is zero. The record
+tag uses obs, rep and foc, with its other bits zero. Thus REC binds the
+specified 18-byte encoding, including observation selections. Every
+unoccupied slot is zero by its gated equations, and r8 separately pins
+all 48 trailer bits to zero.
+
+**Checkpoint boundaries and canonical flushing.** CKPT pins its first
+count to zero and its last to E, and its unsigned subtraction constraints
+make the counts nondecreasing. HCHK has only the tag and active RBLK rows
+as valid table rows. Their row indices are unique and their endpoint
+counts are strictly increasing from zero. Each checkpoint therefore
+selects exactly the row ending at its count; no checkpoint may fall inside
+a block. Duplicate counts select the same row. In the other direction,
+every block with fewer than nine records enables FLUSH and must end at a
+checkpoint count. Together these two directions uniquely determine the
+framing: take nine records or stop at the next distinct checkpoint count,
+whichever comes first. A zero count or an already full block adds no
+empty block. This proves the stated padding rule; FLUSH membership alone
+would not suffice.
+
+**Content coverage.** EVENT pins end on row 0 to L0. On each subsequent
+record it keeps end unless the record is a replacement with nonzero L
+and a greater B+L, in which case it takes B+L. The insertion bounds and
+carry equations make that sum an ordinary integer no greater than C.
+Induction gives the maximum referenced endpoint. ENDCK, whose valid rows
+are exactly 0 through E and whose index has no wrap on that interval,
+ties the last checkpoint's end to EVENT row E.
+
+CONTENT pins its block address and byte offset on row 0 to (1,0). Its
+next-row equations increment the offset until 167, then set it to zero
+and increment the block address. Induction on the physical byte index i
+therefore gives `(floor(i/168)+1, i mod 168)` for every i<C. The largest
+block address is `ceil(C/168)`, which fits in the declared block-index
+width; the 8-bit offset never overflows. These pairs are unique. CBYTE
+therefore fixes every byte of each of the first floor(C/168) CBLK data
+blocks to the corresponding CONTENT byte.
+
+The last CKPT row checks `168b = end+q` and `q <= 167`. All operands are
+unsigned. The block-index width is at most 17, so even `b << 7` fits in
+25 bits before the checked additions; no high bit is silently discarded.
+The explicit carry checks make the equation an integer equality. Hence
+`end <= 168b < end+168`, so b is uniquely `ceil(end/168)`, including
+b=0 when end=0. GCHK membership restricts b to the tag row or one of the
+floor(C/168) data rows. Consequently `168b <= C`; a referenced endpoint
+in an incomplete final capacity block cannot be silently rounded beyond C.
+
+**Chain induction.** The row-0 equations pin both permutation inputs to
+their blocks with zero capacity lanes. They pin the genesis tags, session
+and L0, zero all other fixed bytes, and equate the two copies of the
+32-byte blind. For each subsequent row the chain identity says that its
+input is the preceding permutation output XOR its block in the rate
+coordinates. Induction gives exactly the two absorptions in {{binding}}.
+HCHK and GCHK read the first 256 bits of the selected outputs. The selected
+record row always has a physical successor; every selected content row
+does too because its domain reserves a terminal row. Thus these output
+forms refer to the next input XOR the next block, never to a zero-filled
+nonexistent output. Arbitrary continuation blocks cancel in those forms
+and do not change the selected prefix. Capacity after 168b and chain
+continuation rows remain outside the authenticated object's identity.
+
+The executable companion `spec/ietf/check-binding-refinement.py` translates
+the normative Boolean equations into Boolean satisfiability queries,
+requiring satisfiable premises and unsatisfiable negated local claims.
+It checks the full-width cursor, slot, endpoint, content-address, ceiling,
+record-encoding and genesis lemmas, across every admitted content class
+where the widths vary, plus event-count boundaries. It also detects the
+archived r7 trailer freedom. These local checks support the induction
+above; they do not mechanically verify the whole theorem, exact multiset
+extraction, chain extraction, or the editing invariant.
 
 The archived r7 relation omitted the 48 zero constraints on active RBLK
 bytes 162 through 167. Its accepted noncanonical witness is recorded in
@@ -1971,8 +2086,22 @@ control now fails the native constraint check before proving; see
 accordingly. The original histories, checkpoint roots and r7 proofs remain
 archived and require an explicit local legacy-profile selection; the
 verifier MUST NOT select that profile from untrusted input.
-The remaining refinement steps still need a complete argument rather than
-reliance on witness-generator assertions or mutation tests.
+The editing refinement and extraction premises still need complete
+arguments. The binding implication above also requires independent review.
+In particular, the capture allocator's zero-padding policy is not an
+enforced witness constraint: `check-content-allocation.py` changes byte 3
+after a three-byte initial document in an empty history from zero to ASCII
+`x`, recomputes and re-signs g, and obtains acceptance from both r8
+implementations under the independently derived description. The record
+checkpoints, final text and selection are unchanged; using the original g
+rejects. The history is valid and the changed content is authenticated.
+This is expected acceptance under the witness-pool definition in {{piece}}:
+append order, deduplication, zero padding and minimal capacity are capture
+conventions. Earlier text failed to distinguish that convention from the
+proved relation. The clarification changes no r8 constraints or reference
+capture output. The control is not a checkpoint collision or a claim that
+the public statement is false.
+The result is recorded in `vectors/content-allocation-control-r8.json`.
 
 ### Chosen-Blind Binding in the Ideal-Permutation Model
 
@@ -2909,14 +3038,14 @@ The file also lists the valid proof with single bytes flipped, all rejected.
 | content is UTF-8 (9-state DFA) | transition and per-row | CONTENT |
 | initial length range and scalar boundary; row 0 and HEAD initialization | per-row, lookup, memory | EVENT row 0 |
 | time accumulates and stays within the limit | transition | EVENT |
-| event kind, focus flags, nonempty replacement, first-difference range | per-row | EVENT |
+| event kind, focus flags, nonempty replacement, differing-byte index range | per-row | EVENT |
 | insertion slice inside C with scalar-boundary ends | per-row and lookup | EVENT |
 | document and cumulative-insertion limits; removed <= document length | transition | EVENT |
-| each step reads its event's fields and the two flags EVENT derives from them (L nonzero; first-difference replacement) | lookup | STEP to EVENT |
+| each step reads its event's fields and the two flags EVENT derives from them (L nonzero; equal nonzero removed and inserted lengths) | lookup | STEP to EVENT |
 | phase sequencing and register updates | transition | STEP |
 | position checks for selections and cuts | per-row and lookup | STEP |
 | split, allocation, deletion, insertion and link writes | per-row and transition | STEP |
-| first-difference byte and no-op replacement | per-row and lookup | STEP |
+| differing byte and no-op replacement | per-row and lookup | STEP |
 | read timestamp below the reader's row; read and write sets | per-row and memory | STEP |
 | final memory reads; read set equals write set | memory | FINAL |
 | rank chain, live-row eligibility, rank range, length total | lookup, per-row, transition | FINAL |

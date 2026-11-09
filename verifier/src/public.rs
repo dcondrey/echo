@@ -61,7 +61,7 @@ impl RowPoint {
             .map(|j| {
                 let mut t = [B128::ZERO; 256];
                 for v in 1..256usize {
-                    let low = v & v.wrapping_neg();
+                    let low = v.isolate_lowest_one();
                     t[v] = t[v ^ low] + self.bits[8 * j + low.trailing_zeros() as usize];
                 }
                 t

@@ -119,8 +119,8 @@ pub fn wiring_claim(
         }
     }
     let q = p[0] * (B128::ONE + p[0]);
-    for o in 0..3 {
-        claim.cell(base + 64 + o, pows[o] * q);
+    for (o, pow) in pows.iter().enumerate() {
+        claim.cell(base + 64 + o, *pow * q);
     }
     Ok(claim)
 }

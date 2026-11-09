@@ -43,9 +43,20 @@ pub struct SpecQuery {
     pub coords: Vec<Lin>,
 }
 
+/// A memory query: (domain, gate, coordinates, prefix rows).
+pub type MemQuery = (&'static str, Option<Lin>, Vec<Lin>, Option<u64>);
+
+/// A table segment: (domain, valid, coordinates).
+type TableSeg = (&'static str, Lin, Vec<Lin>);
+
+/// A query: (domain, gate, coordinates).
+type RawQuery = (&'static str, Option<Lin>, Vec<Lin>);
+
+/// A lookup table with its segments and `k`.
+type TableDef = (&'static str, Vec<TableSeg>, Option<usize>);
+
 pub struct Memory {
-    /// Per side: (domain, gate, coordinates, prefix rows).
-    pub sides: [Vec<(&'static str, Option<Lin>, Vec<Lin>, Option<u64>)>; 2],
+    pub sides: [Vec<MemQuery>; 2],
     pub public: Vec<PublicRun>,
 }
 
@@ -55,8 +66,8 @@ pub type Doms = HashMap<&'static str, Sys>;
 /// coordinates); commits the multiplicity bits, `k` of them or the bit length of the queried rows.
 fn build_spec(
     name: &'static str,
-    segs: Vec<(&'static str, Lin, Vec<Lin>)>,
-    qs: Vec<(&'static str, Option<Lin>, Vec<Lin>)>,
+    segs: Vec<TableSeg>,
+    qs: Vec<RawQuery>,
     doms: &mut Doms,
     k: Option<usize>,
 ) -> Spec {
@@ -151,8 +162,7 @@ pub fn attach(sh: &Shape, doms: &mut Doms, p: &Queries) -> Vec<Spec> {
     let v_fb = doms["fbyte"].lin("ACTIVE");
 
     // the queries, in the order STEP, FINAL, FBYTE, EVENT, CONTENT
-    let mut queries: HashMap<&'static str, Vec<(&'static str, Option<Lin>, Vec<Lin>)>> =
-        HashMap::new();
+    let mut queries: HashMap<&'static str, Vec<RawQuery>> = HashMap::new();
     let mut push = |dom: &'static str, qs: &[Q]| {
         for q in qs {
             queries
@@ -167,11 +177,7 @@ pub fn attach(sh: &Shape, doms: &mut Doms, p: &Queries) -> Vec<Spec> {
     push("event", &p.event);
     push("content", &p.content);
 
-    let tables: Vec<(
-        &'static str,
-        Vec<(&'static str, Lin, Vec<Lin>)>,
-        Option<usize>,
-    )> = vec![
+    let tables: Vec<TableDef> = vec![
         ("EVENT", vec![("event", v_ev, ev_coords)], None),
         (
             "CONTENT",
@@ -381,7 +387,7 @@ pub fn build_binding(sh: &Shape, doms: &mut Doms) -> (Vec<Spec>, Vec<Chain>, Vec
     sc.eq_gated(&nxt_act.x(&wrap), &nxts(&ct), &inc, "ct step");
     let (cbs, _) = sc.add(
         &cb,
-        &cat(&[&[at.clone()], &zeros(w_b - 1)]),
+        &cat(&[std::slice::from_ref(&at), &zeros(w_b - 1)]),
         &zero(),
         "cb+at",
     );
@@ -411,12 +417,12 @@ pub fn build_binding(sh: &Shape, doms: &mut Doms) -> (Vec<Spec>, Vec<Chain>, Vec
     doms.insert("cfin", fin_domain());
 
     let mut rec_segs = Vec::new();
-    for j in 0..SLOTS {
+    for (j, idx) in e_idx.iter().enumerate() {
         for (valid, rec) in [(&rep, &rec_rep), (&obs, &rec_obs)] {
             rec_segs.push((
                 "event",
                 valid.clone(),
-                cat(&[&e_idx[j], &cst(j as u64, SLOT_W), rec]),
+                cat(&[idx, &cst(j as u64, SLOT_W), rec]),
             ));
         }
     }

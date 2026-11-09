@@ -54,7 +54,11 @@ fn content_slot(
     s.eq_gated(&gate.not(), &la, &cst(c, WP), &format!("{name} sentinel"));
     let b = s.field(&format!("{name}.byte"), BYTE_W);
     let st = s.commit(&format!("{name}.start"));
-    qs.push(q("CONTENT", None, cat(&[&la, &b, &[st.clone()]])));
+    qs.push(q(
+        "CONTENT",
+        None,
+        cat(&[&la, &b, std::slice::from_ref(&st)]),
+    ));
     (b, st)
 }
 
@@ -187,7 +191,7 @@ pub fn build_step(sh: &Shape) -> Step {
         &cst((1 << WR) - 1, WR),
         &[zero()],
     ]);
-    let rv_all = cat(&[&rv[0], &rv[1], &rv[2], &[rv3.clone()]]);
+    let rv_all = cat(&[&rv[0], &rv[1], &rv[2], std::slice::from_ref(&rv3)]);
     s.eq_gated(&gal, &rv_all, &free, "alloc FREE");
     s.relate("SAL follows CUT", &sel[SAL].nxt(), &sel[CUT].not());
     s.relate("row 0 not SAL", &first, &sel[SAL]);
@@ -223,7 +227,7 @@ pub fn build_step(sh: &Shape) -> Step {
     s.eq_gated(&same.x(&cs).x(&dk).x(&sel[LINK]), &wv[0], &rv[0], "wv0=rv0");
     s.eq_gated(
         &cs,
-        &cat(&[&wv[1], &wv[2], &[wv3.clone()]]),
+        &cat(&[&wv[1], &wv[2], std::slice::from_ref(&wv3)]),
         &cat(&[&pk, &counter, &[one()]]),
         "CUT split wv",
     );
@@ -385,7 +389,7 @@ pub fn build_event(sh: &Shape) -> Event {
     );
     s.eq_gated(
         &first,
-        &cat(&[&sv[0], &sv[1], &sv[2], &sv[3], &[foc.clone()]]),
+        &cat(&[&sv[0], &sv[1], &sv[2], &sv[3], std::slice::from_ref(&foc)]),
         &cat(&[
             &cst(sh.head(), WR),
             &cst(0, WP),
@@ -406,7 +410,7 @@ pub fn build_event(sh: &Shape) -> Event {
     let st0 = content_slot(&mut s, &mut qs, c, &first, l, &zero(), "L0start");
     s.relate("L0 start bit", &first, &st0.1.not());
 
-    let sel_all = cat(&[&sv[0], &sv[1], &sv[2], &sv[3], &[foc.clone()]]);
+    let sel_all = cat(&[&sv[0], &sv[1], &sv[2], &sv[3], std::slice::from_ref(&foc)]);
     let diff: Vec<Lin> = sel_all.iter().map(|a| a.nxt().x(a)).collect();
     let nzd = s.nonzero(&diff, "sel changed");
     s.relate("observation changes selection", &k_obs.nxt(), &nzd.not());
@@ -528,7 +532,7 @@ pub fn build_final(sh: &Shape) -> Final {
     s.relate("rank+len no overflow", &elig, &ol_cy);
     let (_, ok) = s.sub(&cst(fn_, WP), &ol, "Fn-(rank+len)");
     s.relate("rank+len <= |F|", &elig, &ok.not());
-    let view_table = cat(&[&cell_id, &o, &[elig.clone()]]);
+    let view_table = cat(&[&cell_id, &o, std::slice::from_ref(&elig)]);
     let fin_q = vec![
         q("VIEW", Some(elig.clone()), cat(&[&v[2], &ol, &[one()]])),
         q(

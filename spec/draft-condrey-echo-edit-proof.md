@@ -39,14 +39,14 @@ normative:
       FIPS: "202"
     target: https://doi.org/10.6028/NIST.FIPS.202
   TURBOSHAKE: RFC9861
+
+informative:
   BINIUS64:
     title: "Binius64 reference implementation, commit ca91c46c24d8"
     author:
       org: Binius
     date: 2026-10-29
     target: https://github.com/binius-zk/binius64
-
-informative:
   RFC7942:
   RFC9334:
   DP24:
@@ -150,8 +150,10 @@ This document specifies ECHO, an experimental protocol in which a prover
 convinces a verifier that a public final plain-text document, with its final
 selection, results from a private editing history of a public number of
 events. The history is bound to checkpoint values that a capture device
-signed while the history was recorded. The proof reveals no history content
-beyond the public statement. The document defines the editing semantics, a
+signed while the history was recorded. The intended proof reveals no
+history content beyond the public statement; the soundness and hiding
+arguments remain conditional, and this version reports a known
+implementation mismatch. The document defines the editing semantics, a
 canonical piece-table encoding of a history, the checkpoint binding, the
 relation being proven, and a proof system built from masked sumcheck
 arguments over GF(2^128) with a zero-knowledge BaseFold polynomial
@@ -204,15 +206,21 @@ The test vectors in {{vectors}} include complete packed-relation proofs,
 public inputs, deterministic generation commands and SHA-256 digests;
 {{description}} also lists description vectors for seven statements.
 
-The normative dependence on {{BINIUS64}}, an implementation pinned to
-commit ca91c46c24d8, is a known specification gap. In particular, the
-AND-check's subfield embedding is still named by an implementation type.
-The verifier in {{status}} independently implements ECHO's relation
-protocol but shares Binius field, hash, transcript, interactive-protocol,
-polynomial-commitment, mathematics and verifier crates. Its acceptance of
-the vectors does not validate those shared components from this text.
-Removing this dependency requires explicit constants and algorithms and
-independent reproduction of intermediate challenges and claims.
+Earlier versions had a known specification gap: a normative reference to
+{{BINIUS64}}, an implementation pinned to commit ca91c46c24d8. This version
+makes that reference informative: the field and subfield encodings,
+transcript, sumcheck, AND-check, lookups, ring switch, opening and wire
+format are defined here. The independent transcript checker of {{vectors}}
+reproduces the prover's intermediate challenges and claims and checks the
+complete opening without Binius code. It does not check the ECHO relation's
+linear weight construction or signatures; that remains the role of the
+second verifier, which shares seven direct Binius dependencies. A complete
+implementation independent of those dependencies remains an
+interoperability milestone. The reproduced nonzero record-trailer control
+in {{binding-security}}, the multiplicity-degree bound in
+{{multiplicity-security}}, and the extraction and hiding obligations in
+{{security}} remain adoption blockers. The deterministic vectors preserve
+the current implementation and do not certify its semantic correctness.
 
 The reference prover streams the commitment and the opening: besides T
 (128 MiB at 100,000 events) it holds only bounded working buffers, and the
@@ -447,9 +455,10 @@ The capture device chooses a secret 32-byte blind and a nondecreasing list of
 checkpoint counts `0 = n_0 <= n_1 <= ... <= n_m = E`. It maintains:
 
 * the record stream: a sequence of 168-byte blocks, each holding nine event
-  records in order followed by six zero bytes; at each checkpoint count n,
-  that is, before record n, or at the end when n = E, the current block is
-  completed with zero records;
+  records in order followed by six zero bytes; before record n for each
+  distinct checkpoint count n, and at n = E, a partially filled block is
+  completed with zero records. An empty or already full block adds no
+  block, and repeated counts do not absorb again;
 * the genesis block `G = Z("echo-bind-v3/genesis" || 0x00 || session ||
   blind || u32le(L0))`, where session is the 32-byte session identifier;
 * the content block `Q = Z("echo-bind-v3/content" || 0x00 || blind)`.
@@ -463,8 +472,9 @@ or L0 if larger: g covers every content byte the history references. The
 relation requires `168 b <= C`, which holds for an honestly built content
 array ({{piece}}). No intermediate content value is published: equal
 content values at two checkpoints would reveal that nothing was inserted
-between them, whereas h advances at every checkpoint because the flush
-absorbs a block.
+between them. Record-chain values likewise repeat at repeated checkpoint
+counts; a flush only absorbs a partially filled block. Equal h values can
+therefore reveal that two checkpoints have the same private count.
 
 Each chain is a keyed duplex {{DUPLEX}} {{FSKD}}: the blind in its first
 block keys it, every call absorbs one whole block, and a value is 256 bits
@@ -499,9 +509,11 @@ message (125 bytes for the final checkpoint) is domain separated from
 every other object the key may sign and bound to the session, to the
 checkpoint's position, to the record-chain value and, at the end, to the
 content value. The index stops a reordering and the final flag stops a
-prefix: a verifier given checkpoints 0 .. m expects `final = 1` on
-checkpoint m and 0 on every other, so a list the device did not sign as a
-whole is rejected.
+prefix when the device follows a single-session capture policy: a verifier
+given checkpoints 0 .. m expects `final = 1` on checkpoint m and 0 on every
+other. Each indexed message must have been signed; this is not a signature
+on an atomic list and does not prevent a malicious key holder from signing
+conflicting sessions ({{binding-security}}).
 
 A verifier MUST check one signature per listed checkpoint, in order, under
 the statement's key, by the verification of {{RFC8032}} Section 5.1.7 with
@@ -601,15 +613,15 @@ refuses the witness.
 
 All arithmetic is in GF(2^128) defined by the GHASH polynomial
 `x^128 + x^7 + x^2 + x + 1`, with elements encoded as 16 bytes in the
-encoding of {{BINIUS64}}. The prover commits to a single oracle T of 2^l
+encoding of {{opening-conv}}. The prover commits to a single oracle T of 2^l
 field elements. Its bits are also read as a multilinear polynomial in l + 7
 variables, the 7 low variables indexing bits within an element. T is
-committed with the zero-knowledge BaseFold channel of {{BINIUS64}}, which
+committed with the masked BaseFold channel of {{opening}}, which
 interleaves the message with an equal-length random mask (compare {{D25}}):
 
 * exactly one zero-knowledge oracle;
 * Reed-Solomon rate 1/2;
-* a query count from upstream `calculate_n_test_queries(96, 1)`, which sets
+* the query count specified in {{opening-params}}, which sets
   the proximity parameter to the unique decoding radius;
 * binary Merkle trees over SHA-256 {{FIPS180-4}}.
 
@@ -703,9 +715,12 @@ subcube of dimension at least one and leaves all rounds but the last unmasked. T
 proves `S + rho*G` for the masked summand `f + rho*g`. G MUST be sent before
 rho is sampled. Each round message is the round polynomial's coefficients
 `c_0, c_2, ..., c_d`, in that order. The verifier derives
-`c_1 = claim + c_0 + c_2 + ... + c_d`. Variables are bound low to high. The
+`c_1 = claim + c_2 + ... + c_d`. Variables are bound low to high. The
 final claim `f(P) + rho*g(P)` becomes a claim on T plus a claim on the mask
-cells.
+cells. The constant coefficient cancels in `s(0) + s(1)` over this field;
+including it in the recovery of `c_1` is an interoperability error. In each
+round the verifier MUST update `claim = sum_(i=0)^d c_i r^i` after sampling
+that round's challenge r.
 
 ## Claim Batching {#batching}
 
@@ -812,21 +827,30 @@ with `L_i` the Lagrange basis of the 64-point domain `D` below.
 ### Masked AND-check {#andcheck}
 
 One AND-check proves a domain's relations; it runs for every domain with
-at least one relation, in domain order. `D || E` is the 128-point image in
-GF(2^128) of the 7-dimensional `Rijndael8b` subspace of {{BINIUS64}}
-(`BinarySubspace::<B8>::with_dim(7).isomorphic()`), `D` its first 64
-points and `E` the other 64. With `Op(X, w) = sum_i L_i(X) bit_i(Op_w)`
+at least one relation, in domain order. Define the following field element
+as an integer in the encoding of {{opening-conv}}:
+
+~~~
+a = 0x0dcb364640a222fe6b8330483c2e9849
+~~~
+
+It satisfies `a^8 + a^4 + a^3 + a + 1 = 0`. For an 8-bit integer b,
+`embed(b) = sum_(i=0)^7 bit_i(b) a^i`. The ordered domain `D || E` is
+`embed(0), ..., embed(127)`, with D its first 64 points and E the other
+64. This fixes the particular embedding, not merely the subfield. For
+any ordered domain U, `L_U,i(z) = prod_(j != i) (z + U[j]) /
+(U[i] + U[j])`; thus `L_i = L_D,i` and `L128_i = L_(D||E),i`.
+Values at a domain point use the corresponding unit vector, so no
+inverse of zero is required. With `Op(X, w) = sum_i L_i(X) bit_i(Op_w)`
 over the constraint words and a point `r` of `log_n` coordinates,
 `R(X) = sum_w eq(r, w) (A B + C)(X, w)` vanishes on `D` for an honest
 witness. The mask cells of one AND-check are, in order, `M` (64 cells),
 `r_A, r_B, r_C`, and a staircase of `log_n` variables and degree 5.
 
 1. The verifier fixes `r`: its first `min(log_n, 3)` coordinates are the
-   `Rijndael8b` constants `0x02, 0x04, 0x10` embedded in GF(2^128)
-   (upstream `PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES`); the remaining
+   constants `a, a^2, a^4`, respectively; the remaining
    `max(log_n - 3, 0)` are sampled.
-2. The prover sends the 64 values `R(x) + M_x` for `x in E` (upstream's
-   `bitand` univariate skip on the extension domain, plus the mask).
+2. The prover sends the 64 values `R(x) + M_x` for `x in E`, in domain order.
 3. The verifier samples `z` and sets the claim to the degree-127
    extrapolation at `z` of the 128 values that are 0 on `D` and the
    received values on `E`. It equals `R(z) + mu` with
@@ -989,8 +1013,10 @@ claims.
 ### Batching, Ring Switch and Opening
 
 The claims are batched in this order: for each constrained domain its
-wiring claim then its AND-check claim; for each lookup its `N` layer claims
-then its leaf claim. Every claim is `<T_bits, w> = v` for a weight vector
+wiring claim then its AND-check claim; for each chain domain its top
+claim, the D-side consistency claim then the final sumcheck claim for
+rounds 12 down to 1, then its bottom claim; the row-0 claim, if present;
+then for each lookup its `N` layer claims and its leaf claim. Every claim is `<T_bits, w> = v` for a weight vector
 `w` over the `2^(l+7)` bit positions of T: a cell term of scale `k` weights
 bit `b` of its element by `k basis(b)`, so it equals `k` times the element;
 a committed read weights the bit holding row `z` of the column by
@@ -1082,8 +1108,8 @@ Every check of the relation is listed by class in {{inventory}}:
 A reference checker restates every check over committed columns and
 agrees with the reference machine on every mutant of the machine's control
 and fuzz suites. The constraint encoding over bit columns, including widths
-and the packed-bit constraint phase needed for the performance targets, is
-left to a later version.
+and ordering, is specified by {{description}} and its normative companion
+program.
 
 ### Checkpoint Binding Gadget {#gadget}
 
@@ -1445,8 +1471,8 @@ digests {{status}} lists. The reference program regenerates each digest with
 
 # Proof Format {#wire}
 
-A proof is the byte string of the Fiat-Shamir transcript of {{BINIUS64}}: a
-duplex construction over SHA-256 (`HasherChallenger<Sha256>`). Prover
+The Fiat-Shamir transcript ({{opening-transcript}}), using a SHA-256
+hash-based challenger, is serialized as the proof byte string. Prover
 messages are appended in protocol order, and challenges are sampled from the
 transcript state. Field elements occupy 16 bytes and Merkle roots 32 bytes.
 The transcript, the ring switch and the opening data are defined in
@@ -1616,9 +1642,14 @@ publication as an RFC.
 * the constraint-inventory checker (`echo-wave61-air.py`);
 * a Rust implementation of the proof system (`experiments/wave61-native-prover`),
   which uses the unmodified {{BINIUS64}} crates at commit ca91c46c24d8;
-* a clean-room verifier (`experiments/wave62-verifier`) written from this
-  document, sharing no code with the prover and depending only on the
-  verifier-side {{BINIUS64}} crates, an Ed25519 crate and SHA-256;
+* a second relation verifier (`experiments/wave62-verifier`) written from
+  this document, sharing seven direct Binius crates: `binius-field`,
+  `binius-hash`, `binius-iop`, `binius-ip`, `binius-math`,
+  `binius-transcript` and `binius-verifier`. Its transitive graph adds
+  `binius-compute`, `binius-core`, `binius-spartan-frontend`,
+  `binius-spartan-verifier` and `binius-utils`; it also uses Ed25519,
+  SHA-256 and JSON libraries. Its independent work is the ECHO relation
+  protocol and description derivation, not those shared components;
 * a signer for the fixtures (`echo-wave62-device-sign.py`), which stands
   in for the capture device with a test key derived from the session.
 
@@ -1666,10 +1697,13 @@ of at most 2^28 bytes, at most 2^30 rows and 2^16 columns per domain, 2^20
 relations per domain, 256 domains, 256 lookups and 2^36 column cells in
 all, each limit tested by a unit test; the 100,000-event layouts have about
 2^31 cells. Deriving the description takes 2.9 to 3.5 ms at 100,000 events
-(median 3.0 ms), outside the verification time below; the native
-proof check, the signatures and this derivation together take about
-11.1 ms for a typing statement, and a verifier that sees many
-statements of one shape can keep the digest. The fixture statements' description
+(median 3.0 ms), outside the verification time below. Adding this separately
+measured derivation cost to the native proof and signature checks gives
+about 11.1 ms; this is an arithmetic projection, not a measured integrated
+deriving verifier. The second verifier's proof and signature check itself
+takes about 110 ms at typing k = 5, excluding derivation, comparison,
+parsing and process start. Caching a shape alone does not bring that
+implementation below 10 ms. The fixture statements' description
 digests are:
 
 ~~~
@@ -1702,219 +1736,306 @@ took 2.54 ms for the 101 typing checkpoints:
 
 # Security Considerations {#security}
 
-## What Is Proven
+## Threat Model and Claim
 
-A valid proof shows that some witness satisfies {{relation}}. What
-acceptance establishes about the capture device needs knowledge, not
-soundness alone, since for a valid key a signature exists for every
-message. The argument is stated in layers; none is a new result about the
-compilers:
+The prover and the capture device MAY collude. The adversary may choose the
+device key, blind, initial document, events, checkpoint counts and every
+witness cell, sign arbitrary checkpoint messages, and make adaptive
+Fiat-Shamir queries. No device-side validation is a security assumption of
+the editing relation. The verifier chooses the accepted profile and limits,
+derives the description, checks the signatures, and applies every proof
+check. A prover that bypasses an honest witness generator is in scope.
 
-1. Knowledge of the interactive protocol. From a state in which either
-   channel row is farther than the unique decoding radius 1/4 from the
-   rate-1/2 code, or in which the unique decoding of the rows has witness
-   bits that fail the relation, every later round passes with at most its
-   error in the Soundness section. This is round-by-round knowledge
-   soundness, the extractor being the unique decoding of both rows.
-2. Compilation. The Fiat-Shamir and Merkle compilation in the random
-   oracle model preserves round-by-round knowledge soundness {{BCS16}}:
-   the extractor rebuilds the committed rows from the prover's hash
-   queries. Against a prover making Q queries the knowledge error is at
-   most Q times the largest per-round error plus the probability of
-   opening an unqueried leaf or finding a SHA-256 collision.
-3. Semantic refinement (assumed). A witness satisfying {{relation}}
-   encodes a blind, an initial length, a content array and a canonical
-   record stream whose replay yields F with the final selection and whose
-   chains give the statement's checkpoint values. The reference machine,
-   the constraint checker and their control suites are evidence for this,
-   not a proof.
-4. Chain binding (assumed). Two different tuples of blind, initial
-   length, record stream, checkpoint counts and content for one session
-   that give the same sequence of checkpoint values and the same content
-   value are a binding break of the keyed chain of {{binding}}. The blind
-   is inside this event, and the counts need not agree: a zero record is
-   padding and never an event, and padding occurs only at a checkpoint
-   count, so the blocks absorbed between two outputs determine the records
-   between two counts, and two different tuples absorb different inputs
-   with equal outputs. A generic attack costs about 2^128 work; that is a
-   work estimate, not a probability.
-5. Capture policy. The holder of K captures at most one record stream in a
-   session and signs, for that session, only the checkpoint messages of
-   that stream, at its own counts and under its own blind. The final flag
-   at index m then fixes which stream's values a statement carries. The
-   component that holds K is the one that normalizes raw input into
-   canonical records ({{records}}), absorbs them and computes the
-   checkpoint values; a session is one session identifier, opened with a
-   fresh blind and initial text and ended by exactly one final checkpoint,
-   after which the component signs nothing more for that identifier. A
-   capture whose editor starts with a selection other than the canonical
-   one records that selection as its first observation, so it is part of
-   the authenticated stream and counts toward E. Whether a given component
-   follows this policy is a capture-attestation matter; a valid signature
-   does not show it.
+The intended cryptographic claim is knowledge of a witness satisfying
+{{relation}} for the accepted public statement. Its semantic consequence
+is a valid canonical editing history leading to F and its final selection,
+with the specified checkpoint values. It does not imply capture of real
+input, human authorship, truthful timestamps, or honesty of the signer.
+A compromised device can fabricate a valid history and sign its values;
+acceptance of that history is expected. A malformed history must still
+fail the relation, even when every signature is valid.
 
-Under 3 to 5, if a verifier accepts a proof and the checkpoint signatures
-under K for a session, then except with probability at most the knowledge
-error plus the EUF-CMA advantage against K plus the chain-binding
-advantage, F with the final selection is the replay of a canonical record
-stream the holder of K captured in that session. The authenticated object
-is the canonical record stream of {{records}}, not the raw event sequence:
-the stream carries no times, and two raw captures that normalize to the
-same stream are not distinguished.
+This version does not establish that intended claim at a 96-bit security
+level. There is a reproduced arithmetization mismatch ({{binding-security}}),
+an unresolved multiplicity bound, an incomplete knowledge-soundness
+composition, and two open hiding obligations. The arguments below separate
+proved elementary steps, conditional reductions and unproved obligations.
+The experimental status is substantive; these are blockers to a security
+claim, not editorial qualifications.
 
-The proof does not
-show that a person produced the events, that the capture device observed real
-input, or anything about timing. A party that controls the capture device
-can sign checkpoints for a fabricated history. The checkpoint signatures, and
-the device's own attestation, carry that trust. Relying parties MUST NOT treat
-a proof as evidence of human authorship on its own.
+## Interactive Soundness {#soundness}
 
-The checkpoint signatures ({{signatures}}) bind the statement's list of
-checkpoint values, in order and in full, to the device key the statement
-names, and the statement bytes bind the proof to that key. They do not
-establish who holds the key or whether the device was honest; a relying
-party that has not established trust in the key has a proof about an
-unknown signer. Ed25519 is not secure against a quantum adversary. A proof
-whose evidentiary value must outlive that threat needs its checkpoint
-signatures countersigned or re-attested under a post-quantum scheme by a
-party trusted at that time; the proof system itself uses hash functions
-and binary-field arithmetic without a discrete-logarithm assumption, and
-its soundness and hiding are not affected beyond generic quantum
-speedups of the hash security levels.
+Let q = 2^128. For a nonzero polynomial of total degree d evaluated at
+independent uniform field challenges, the zero probability is at most d/q.
+This follows by induction on the number of variables from the fact that a
+nonzero univariate polynomial has at most its degree many roots. The
+polynomial must be fixed before its challenges are sampled. Applied to
+committed oracle values, this gives the following local reductions:
 
-## Soundness
+* A degree-d sumcheck with v variables carries a false sum to a true final
+  evaluation with probability at most vd/q. In each round, two distinct
+  degree-d polynomials agree at a uniform challenge with probability at
+  most d/q; union over the rounds. A staircase mask is fixed by the
+  commitment, and its evaluation is checked in the final oracle relation.
+  Combining the mask claim costs at most another 1/q. Omitting that final
+  relation would invalidate this reasoning.
+* Batching k unequal scalar claims with weights `1, mu, ..., mu^(k-1)`
+  hides a nonzero residual with probability at most (k-1)/q. Row-0
+  equations and operand wiring use the same polynomial argument, with
+  their actual highest exponent. W(P) = 0 is rejected, not divided by.
+* An AND-check's three fixed coordinates do not supply random soundness
+  bits. At each bit position in D, their eight equality weights form a
+  GF(2) basis of GF(256): the products of `1, a`, `1, a^2` and `1, a^4`
+  span `1, a, ..., a^7`. They therefore combine eight Boolean residuals
+  injectively. The remaining coordinates contribute at most
+  `max(log_n - 3, 0)/q`; the degree-127 univariate reduction contributes
+  at most 127/q, followed by the sumcheck and operand-batching terms.
+  This argument uses bit-valued constraints; it would not justify these
+  fixed coordinates for arbitrary GF(256)-valued residuals.
+* Each chain round and lookup-tree layer also requires its univariate,
+  sumcheck, wiring and masking terms. These must be counted at their
+  actual dimensions. Passing a transcript vector establishes agreement
+  with the equations, not their composition with a committed oracle.
 
-The interactive argument's error is the sum of per-component terms, where
-q = 2^128 is the field size:
+### Lookup Multiplicities {#multiplicity-security}
 
-* each masked sumcheck over v variables of degree d contributes `v*d/q`,
-  plus `1/q` for the mask combination;
-* claim batching contributes `(k-1)/q` for k claims;
-* a zerocheck contributes `n/q` for r_z and `(m-1)/q` for m batched
-  constraints;
-* each GKR layer contributes `(5j+2)/q`;
-* a multiset fingerprint over N leaves of arity a contributes `N*a/q`;
-* ring switching and its sumcheck contribute `(kappa + 2l')/q` with
-  kappa = 7, and BaseFold's folding phase `2^(l'+R)/q`, where 2^l' is the
-  committed message length and R the log inverse rate ({{DP24}}, Section
-  5.1, eq. 43); the query phase contributes at most 2^-96 by construction;
-* the zero-knowledge oracle interleaves the message with an equal-length
-  random mask, two rows of the same code of block length n = 2^(l'+R),
-  and the verifier combines them on an affine line. The line costs `n/q`
-  by the Reed-Solomon proximity gap for lines ({{DP24}}, Theorem 2.3) and
-  the combined claim `1/q`.
+A table row with k multiplicity bits represents an integer from 0 through
+2^k - 1. These are adversarial witness bits. The honest generator's check
+that they equal the actual query counts is not an additional verifier
+constraint. For lookup L, let `Nq` be the number of possible query rows,
+`Nt = sum_segments rows_segment (2^k_segment - 1)` plus public table rows,
+and a the coordinate width. A conservative bivariate degree bound is
 
-The modelled 100,000-event layouts commit 2^23 elements, so n = 2^24 at
-rate 1/2. The folding and mask-line terms are then each about 2^-104, the
-multiset term about 2^-103, and every other term below 2^-114, for an
-algebraic sum of about 2^-102. The query phase therefore dominates, the
-total is about 2^-95.98, and the target is 96 bits. The algebraic terms cap
-what more queries can buy at about 102 bits; a 2^24-element layout lowers
-the cap by about one bit.
+~~~
+D_L = max(1, a - 1) * max(Nq, Nt)
+epsilon_lookup <= sum_L D_L / 2^128.
+~~~
 
-The query count is the smallest q with `((1 + rho)/2)^q <= 2^-96` at
-rate rho, 232 at rate 1/2: a committed word at relative distance at least
-`(1 - rho)/2` from the code, the unique decoding radius, fails each query
-with probability at least `(1 - rho)/2`. The query bound therefore rests on
-the proximity of Reed-Solomon codewords up to the unique decoding radius
-and uses no list-decoding conjecture; a list-decoding analysis would
-reduce the count, at the price of a conjecture this document does not
-make. The algebraic terms above are per sumcheck, batching step, layer,
-fingerprint and fold; their number at a given layout is fixed by the
-description, and the sums quoted for the 100,000-event layouts count every
-term of those layouts.
+Indeed, `F_x(alpha, gamma) = gamma + sum_i alpha^i x_i` has total degree
+at most max(1, a-1). Products on each side have total degree at most this
+times their total multiplicity. Distinct bit tuples give distinct monic
+linear factors in gamma over the polynomial ring in alpha. Unique
+factorization makes their product difference nonzero for unequal integer
+multisets. The root bound then applies to the two independent challenges.
+The shared nonzero delta cancels; rejecting a zero root is essential.
+This is a conservative bound, since it includes inactive rows as potential
+table rows and does not exploit further structure.
 
-Each prover message precedes the challenge that depends on it. The
-non-interactive bound against an adversary making Q hash queries is
-therefore about Q times the largest per-round error {{BCS16}}.
+The reproducible ledger `spec/ietf/vectors/echo-soundness-ledger.json`, made
+by `spec/ietf/security-bounds.py` from the public descriptions, gives:
 
-The implemented zero-knowledge oracle differs from the construction of
-{{D25}}, which pads the message with a few random coefficients on a domain
-of twice the size and adds a separate blinding codeword; the mask terms
-above are derived for the implemented construction, not taken from
-{{D25}}. {{D25}} also does not cover ring switching, so the hiding of the
-ring-switch values rests on the pad argument of the Zero Knowledge
-section.
+| Layout | Negative log2 of lookup union bound |
+|---|---|
+| w1 | 100.13 |
+| mixed, either budget | 93.61 |
+| typing-100k, k = 5 | 81.94 |
+| typing-100k, k = 9 | 80.94 |
+{: title="Conservative lookup bounds, before other components"}
 
-## Zero Knowledge {#zk}
+At typing k = 5, EVENT allows 20 multiplicity bits on 131,072 table
+rows and CONTENT allows 22 bits on 262,272 rows across its two segments.
+Counting each table row or multiplicity-bit leaf once misses the exponent
+2^k. A small-field counterexample makes the issue explicit: one query
+factor X and a table factor X^16 agree at 16 points of GF(256), despite
+there being only one query. `spec/ietf/test-security.py` checks this
+example; it is not an attack on the 128-bit-field parameters.
 
-Hiding rests on four mechanisms:
+These numbers do not demonstrate an 82-bit attack. They show that the
+previous approximately 2^-103 lookup-error estimate, and consequently the
+approximately 2^-95.98 total, were unjustified. A sharper bound for the
+actual multiplicity construction or an additional proven integer-total
+constraint is required before claiming the 96-bit target. No parameter or
+wire-format change is made here to conceal the gap.
 
-* every sumcheck is masked by a committed staircase polynomial;
-* every revealed column value carries two fresh mask cells;
-* every GKR layer is masked;
-* the final opening is masked by the zero-knowledge BaseFold channel and the
-  2^12-element pad.
+### Opening and Compilation Obligations
 
-The pad makes the revealed ring-switch values uniform. With the batching
-point's high coordinates nonzero, the GF(2)-span condition fails with
-probability below 2^-95.
+The nominal query term is `(3/4)^232 = 2^-96.2887` at rate 1/2 and the
+unique decoding radius 1/4. It concerns a word known to be that far from
+the code. Algebraic folding and the affine combination of the message and
+mask rows require separate proximity-gap terms; the candidate estimates
+are each `2^(l+1)/q`, respectively about 2^-104 at l = 23 and 2^-103 at
+l = 24, with additional batching and sumcheck terms. Applying the relevant
+proximity results of {{DP24}} to the exact two-row, adaptive opening of
+{{opening}} remains a proof obligation. These candidate terms and the
+query count alone do not establish total knowledge soundness.
 
-The honest-verifier argument is a simulator that samples every revealed
-value: the mask of each sumcheck maps its 1 + mD sent coefficients onto
-1 + mD of its 1 + m(D + 1) cells by a triangular affine map (the X^1
-coefficients are derived, never sent; the m cells `g_(i,1)` are redundant
-coordinates of the mask polynomial, which has 1 + mD effective
-coefficients, so the transcript determines the mask and its final value),
-each AND-check's 64 univariate values are covered by its 64 M cells and its
-three revealed operands by their three cells when the first challenge is
-not in {0, 1}, each tree's roots by its delta cell and each layer's two
-values by its two mask cells when no bound coordinate is in {0, 1}, and
-the ring-switch values jointly with the opened message values by the pad.
-The blocks are covered in the order: lookup roots, univariate values,
-revealed operands and layer values, the sub-protocols' sumcheck rounds,
-the opening (the pad covers the 128 ring-switch values and the opened
-message values for any value of the batching mask, this is O2 below), and
-last the batching sumcheck: its summand reads the top slice only through
-`tau` ({{layout}}), which is `sum_b eq(P_low, b) s_hat_b` restricted to the
-slice divided by `prod_(j >= 12) P_high[j]`, a function of values already
-simulated, so the batching mask's cells cover its rounds by the triangular
-map. The sent `beta = g(P)` is then derived: `beta = (final - W(P)
-sum_b eq(P_low, b) s_hat_b) / rho`. Each block's map depends only on
-blocks covered before it, so the joint distribution is uniform for every
-challenge sequence outside a bad set (rho = 0, a bound AND-check or layer
-coordinate in {0, 1}, W(P) = 0, a vanishing lookup product, a zero
-high coordinate `P_high[j]` for `j >= 12`, the opening's mixing challenge
-gamma = 0, and the pad-span failure) whose probability at the sizes of this
-document is below 2^-105 per term, dominated by the 2^-95 pad-span term.
-The non-interactive argument follows in the programmable random-oracle
-model.
+For extraction one must define a knowledge state after every message and
+show that every transition from an invalid state to a valid one has the
+claimed error, including rows outside the unique decoding radius, the
+mask-line combination, virtual chain states, all deferred linear claims
+and repeated FRI query positions. A sum of honest-verifier rejection
+probabilities is not such an argument. In particular, it is false that
+every later round from an invalid state has small acceptance probability:
+some later messages do not test the offending constraint at all.
 
-Three caveats apply:
+{{BCS16}} compiles an IOP with the appropriate state-restoration properties;
+it does not turn an arbitrary interactive error sum into a tight
+Fiat-Shamir knowledge bound. A bound of the form
+`Q * epsilon_rbr + epsilon_Merkle(Q)` is conditional on proving the
+round-by-round knowledge property and matching the compiler's assumptions
+to this transcript, including the shared SHA-256 roles and the custom
+inner-node compression. Neither mapping is completed here. The extractor,
+its running time and the resulting function of adversarial query budget Q
+must be supplied before that expression is a security theorem.
 
-* two steps of that argument are not proven: that the ring-switch values
-  stay uniform jointly with the opened message values (checked by an exact
-  rank screen at three oracle sizes), and that no unopened Merkle sibling
-  is determined by the view (proved for all but at most three siblings,
-  the rest open); exact rank screens of toy-size composites find the
-  revealed values uniform for random challenges and find a leak in each of
-  the deliberately broken variants, as the argument predicts;
-* the Merkle leaves are unsalted, and hiding of opened leaves relies on the
-  BaseFold masking;
-* an implementation that reuses mask cells or randomness across
-  sub-protocols or proofs loses hiding.
+No quantum-random-oracle proof is supplied. The absence of discrete
+logarithms in the proof system does not establish post-quantum soundness
+or zero knowledge; Ed25519 additionally fails against a quantum adversary.
 
-Each step of the argument has one of four statuses: proved in this
-document or in the repository's simulator note {{ECHO-REPO}} (the staircase
-lemma, the coverage of every revealed block, the composition and the
-bad-challenge bound); inherited from a cited result whose hypotheses were
-checked (the Fiat-Shamir lift, from {{BCS16}}; the hiding of the opened
-codeword positions, from the mask row of the channel, {{D25}} as implemented
-in {{BINIUS64}}); conjectured and supported by experiment (the joint
-uniformity of the ring-switch values with the opened message values, O2,
-and the undetermined siblings, O4, whose rank screens are exact at the
-sizes run and say nothing about other sizes or query patterns); and not
-yet attempted (a proof of O2 and O4 for every size, which is the stated
-open problem). No experiment is treated as a lemma. The condition the
-screens test is the image inclusion `A_c (w - w') in im(B_c)` for two
-valid witnesses w, w' of one statement, where the revealed values are
-`A_c w + B_c r` for the mask and pad cells r and the challenges c; the
-planned complement is a search for a functional u with `u^T B_c = 0` that
-separates two valid witnesses, which would turn a rank defect into an
-explicit leak.
+## Checkpoint Binding under an Adversarial Device {#binding-security}
 
-Implementations MUST allocate disjoint cells to each sub-protocol and MUST
-draw fresh randomness for each proof.
+The following conditional refinement would suffice. Extract T; decode its
+bit columns into the STEP, EVENT, CONTENT, final and binding domains.
+Assume the exact integer multiset identities and the pointwise bit
+constraints, before their randomized reduction. Then:
+
+1. The memory multiset, ordered timestamps and transition constraints must
+   force one execution of the specified machine, starting at its fixed
+   initial selection and ending after exactly E records. The final walk
+   must cover all and only live rows, with scalar boundaries, length,
+   no-op and selection rules checked by the relation itself.
+2. On active record rows, c starts at zero, `1 <= m <= 9`, the next c is
+   c+m without overflow, and the final c is E. Thus the intervals
+   `[c, c+m)` partition the records in order. REC includes the slot index,
+   so every occupied slot is the corresponding EVENT record; unoccupied
+   slots are zero. The six trailer bytes must also be zero. FLUSH allows
+   an incomplete block only at a checkpoint count. These facts give the
+   canonical absorbed record blocks, including padding.
+3. Row-0 equations fix the tag blocks, zero capacity lanes, public session,
+   L0 and common blind. The chain protocol then forces every state by
+   induction through the twelve-round permutation. HCHK binds each
+   `(a_k, n_k, h_k)` to an allowed chain row. Duplicate checkpoint counts
+   select the same output; a checkpoint at an already complete block adds
+   no empty block.
+4. CBYTE fixes the content block bytes by their addresses. ENDCK supplies
+   the maximum referenced endpoint, including L0. The checked equation
+   `168 b = end + q`, with `0 <= q <= 167` and no overflow, fixes
+   `b = ceil(end/168)`; GCHK reads that chain output. Hence every byte
+   replay can read is within the absorbed prefix. Bytes after 168b and
+   continuation rows after the last selected output are not authenticated
+   by g or h and must be excluded from the binding object's identity.
+
+Step 2 currently fails for the implemented relation description: the 48
+bits in bytes 162 through 167 of an active RBLK block are not constrained
+to zero. The generator fills them with zeros, but an adversarial prover
+need not. `spec/ietf/check-binding-trailer.py` changes byte 162 of w1's
+first active block to 1 in a copy of the export, recomputes that chain,
+checkpoint values and synthetic-device signatures, and produces a proof
+accepted by both the native and deriving verifiers with the original
+recognized description digest. The canonical records are unchanged.
+The resulting packed witness does not refine to the canonical binding
+computation required by {{binding}}. This is a concrete nonconformance;
+it is not a claim that no other witness exists for the public statement.
+
+The evidence is `spec/ietf/vectors/record-trailer-control.json`. Correcting
+the relation requires 48 gated zero constraints on each active record
+block and a versioned description/vector migration. The existing
+reference proofs and roots are retained for reproducibility; this version
+MUST NOT be treated as an implementation of the full semantic claim.
+The remaining refinement steps also need a complete argument, rather than
+reliance on witness-generator assertions or mutation tests.
+
+For binding, define the authenticated object to contain the session,
+blind, L0, canonical records, ordered checkpoint counts, and the absorbed
+content prefix of length 168b, not arbitrary unused capacity bytes or
+machine padding. The relevant game gives an adversary control of both
+blinds and asks for two distinct admissible authenticated objects with
+identical h values and g. A secret-key PRF theorem is not a proof of this
+chosen-blind binding game. Distinct framed inputs and equal truncated
+outputs are a duplex binding event, not necessarily a collision of the
+1600-bit permutation. A reduction for these particular tags, intermediate
+outputs, variable lengths and reduced-round permutation remains open.
+The generic 2^128 collision work factor for a 256-bit output is an
+intuition, not an established advantage bound for this construction.
+
+With an adversarial device, valid signatures establish only authorization
+of the individual indexed checkpoint messages by that key. They do not
+establish a unique captured session. An optional honest-capture theorem
+would additionally assume a trusted key holder signs one canonical stream
+per fresh session and exactly one final checkpoint. Conditional on that
+policy, the missing extraction/refinement proofs and binding game, a
+union bound adds extraction failure, signature forgery against the honest
+key and binding failure. That optional theorem does not apply when the
+device itself is adversarial.
+
+## Zero-Knowledge Composition {#zk}
+
+The intended property is simulation of the proof given the full public
+statement, declared shape and checkpoint signatures. It concerns two valid
+witnesses for that same public input, not concealment of information a
+malicious device deliberately places in public inputs. A malicious device
+may choose a known blind or encode history in its key or checkpoint values;
+no proof-level zero-knowledge property prevents that disclosure.
+
+For fixed challenges, the local algebraic simulator has the following
+structure. A v-variable degree-d staircase has 1+v(d+1) cells, but only
+1+vd effective coefficients; the linear coefficients are redundant.
+Sending G and then d coefficients per round gives a triangular affine map
+onto those 1+vd coordinates when rho is nonzero. The final mask value is
+determined by them, not an additional independent random value. The 64
+AND-check univariate masks cover its 64 sent values, and its three operand
+cells cover the three reveals when the vanishing factor is nonzero.
+Distinct lookup deltas cover nonzero roots, and each layer's disjoint
+four-cell block covers its two reveals outside the vanishing set.
+
+These local surjections alone do not prove joint zero knowledge. The
+batching sumcheck reads T, including some of its own mask cells, and the
+opening reveals both message and mask codeword values. The proposed
+composition is:
+
+1. Simulate the lookup roots, univariate values, operands, layer values
+   and their staircase messages using their disjoint cells.
+2. Fix the cells outside the top slice. Jointly sample the ring-switch
+   values and opened message-codeword values using the pad, independently
+   of every setting of the batch cells. This requires O2 below.
+3. Condition on those reveals. The batch summand reads the slice only
+   through a value determined by the ring-switch reveals ({{layout}}).
+   Its staircase map therefore covers the batch messages. Derive beta
+   from the final batch equation; do not sample beta independently.
+4. For the opening, let Q be its combined transparent, S its claim and
+   K its uniform mask row. If Q is nonzero, sigma = <K,Q> is uniform.
+   Conditional on sigma and psi != 0, `(1+psi) M + psi K` is uniform on
+   the hyperplane with inner product `(1+psi) S + psi sigma`, independent
+   of M except through S. Generate both opening phases and folded
+   oracles from that vector. At an opened position, solve the same affine
+   equation for the mask codeword value, using the message-codeword value
+   sampled in step 2.
+5. Simulate the unopened Merkle information and program the random oracle
+   consistently with the adaptive Fiat-Shamir transcript. This requires
+   O4 and a compiler/simulator argument for the actual hash construction.
+
+O2 is the unproved assertion that the pad jointly covers the 128
+ring-switch values and every opened message value, for every supported
+shape except a quantitatively bounded bad set of challenges and query
+patterns. Surjectivity of the ring-switch map by itself is insufficient.
+Writing the algebraic view as `A_c w + B_c r`, for witness w, randomness r
+and challenges c, the exact requirement is
+`A_c(w-w') in image(B_c)` for every pair of valid witnesses for one public
+statement. A separating row u with `u^T B_c = 0` and
+`u^T A_c(w-w') != 0` would be an explicit leak. Rank screens at selected
+sizes establish only those instances, not a bound over all challenges.
+
+O4 is the unproved assertion that unopened Merkle siblings retain enough
+conditional entropy, given the entire algebraic view and the adaptive
+hash queries, to prevent a witness guess from being checked against an
+unsalted digest. A rank screen that ignores the phase-A functionals or
+uses an older mask placement does not discharge this obligation. A
+hash's collision resistance alone is not a hiding argument.
+
+Bad events include rho = 0, a vanishing operand/layer factor, a zero
+lookup product, a zero required high coordinate, psi = 0, a vanishing Q,
+and failures of the joint pad and sibling conditions. Each local
+polynomial event can be bounded by its degree/q; the isolated pad-span
+estimate below 2^-95 does not bound O2 or O4. No total statistical-distance
+bound or compiled zero-knowledge theorem is claimed until those two
+conditions and the adaptive simulation are proved. {{D25}} supplies
+background, but its different masking construction does not prove this
+composition or hiding of ring-switch values.
+
+Implementations MUST allocate disjoint mask cells and draw fresh
+cryptographic randomness for each proof. The fixed-seed vectors test byte
+agreement only and provide no privacy. Reusing a seed, pad, mask row or
+subprotocol mask across private proofs can expose witness information.
 
 ## The Verifier's View
 
@@ -1934,14 +2055,13 @@ The verifier sees, and the simulator above takes as input, exactly:
   roots and folded values of the opening; and the opened cells of both
   channel rows, `q 2^theta` positions, with their authentication paths.
 
-It sees no timestamp, selection, intermediate text, blind, checkpoint
-count other than m, or event. The simulator produces the third item from
-the first two; the two conjectured steps concern the opening part of the
-third. The checkpoint values are keyed by the blind, so a verifier holding
-candidate histories cannot test them against the values: without the
-blind the values are indistinguishable from random {{FSKD}}, and the
-values, the session identifier and the key link proofs only as the
-Privacy Considerations state.
+No private timestamp, intermediate selection or text, blind, private
+checkpoint count, or event is an explicit proof field. The proposed
+simulator produces the third item from the first two subject to the
+obligations in {{zk}}. Checkpoint-value hiding additionally requires a
+fresh secret blind and an argument for this particular duplex; it is not
+provided by proof-level zero knowledge. Repeated checkpoint values and the
+declared shape disclose information even under an honest capture policy.
 
 ## Public Parameters
 
@@ -2052,11 +2172,12 @@ This document has no IANA actions.
 This appendix defines, from the field encoding up to the verifier's
 rejection rules, the transcript, the commitment, the ring switch and the
 combined zero-knowledge BaseFold opening that {{packed}} and {{wire}} use.
-It was written from, and checked against, {{BINIUS64}}; an implementation
-needs nothing else. It describes the one configuration of {{proofsystem}}:
+It was written from {{BINIUS64}} and is checked by the independent
+transcript vectors in {{vectors}}. This appendix defines the cryptographic
+opening; the relation description also requires {{description}}. It describes the one configuration of {{proofsystem}}:
 a single zero-knowledge oracle of 2^l elements, log inverse rate R = 1, and
 SHA-256. Verifier rules decide acceptance. Prover rules state what an honest
-prover sends so that a verifier following this appendix accepts. No count
+prover sends to satisfy these verification rules. No count
 in the proof is read from the proof: every length is a function of
 `(l, R)`.
 
@@ -2382,7 +2503,7 @@ Three round conventions share one transcript and are not interchangeable.
 
 | Protocol | Sent per round | Derived | Variable order |
 |---|---|---|---|
-| masked sumcheck of the sub-protocols | `c_0, c_2 .. c_d` | `c_1 = claim + c_0 + c_2 + ..` | low to high |
+| masked sumcheck of the sub-protocols | `c_0, c_2 .. c_d` | `c_1 = claim + c_2 + ..` | low to high |
 | opening, phase A | `a_0, a_1` | `a_2 = sum + a_1` | top variable first |
 | opening, phase B | `b` | `a_0 = sum + u b`, `u` the matching phase-A challenge | top variable first |
 {: title="Round messages"}
@@ -2470,6 +2591,42 @@ The manifest fixes the history digests. The companion
 `spec/ietf/vectors/regenerate-packed.py` regenerates the proofs and fails on
 any changed digest. The verifier's `packed_vectors` integration test
 accepts each committed vector without reading files outside the repository.
+
+## Intermediate Transcript Vectors
+
+For the three committed proofs, `*.trace.json` in the same directory
+records actual prover messages, field challenges, unmasked input and final
+sumcheck claims, the ring-switch claim, and both opening phases' claims.
+The manifest fixes the trace digests for all five layouts. The prover's
+`transcript-vectors` feature and `--trace-out FILE` enable this diagnostic;
+it is off in normal builds. `regenerate-packed.py --trace` regenerates and
+checks it without changing a proof byte.
+
+`spec/ietf/check-transcript.py` uses only the Python standard library. It
+implements the field and subfield from {{opening-conv}} and {{andcheck}},
+the challenger, interpolation and sumchecks, tensor transpose and ring
+switch, the opening's transparents, SHA-256 compression and Merkle paths,
+FRI folds and terminal checks. It checks the message schedule against the
+public domain and lookup sizes, matches every message byte, reproduces all
+recorded field challenges and scalar round claims, derives the query
+indices, and consumes the entire proof. The checks cover:
+
+| Vector | Sumchecks | Field challenges | FRI queries |
+|---|---|---|---|
+| w1 | 180 | 2,086 | 232 |
+| mixed, mixed-k5 | 212 | 2,685 | 232 |
+| typing-100k-k5 | 276 | 4,263 | 232 |
+| typing-100k | 277 | 4,293 | 232 |
+{: title="Independent transcript and opening checks"}
+
+These are conformance checks, not a second complete ECHO verifier. The
+checker takes the subprotocols' final linear claim values from the trace;
+it does not independently build their weight vectors, derive the relation
+or check device signatures. The Rust integration test covers those paths,
+using the shared dependencies listed in {{status}}. The trace checker also
+has controls for incorrect challenges and claims, altered Merkle advice,
+and truncated or extended proofs. Interoperability evidence does not
+resolve the security obligations in {{security}}.
 
 ## Composite Toy
 

@@ -3,9 +3,9 @@
 //! Positions are indexed in the encoder's input space `w` (see [`super::geom`]): position `w`
 //! holds the mask cell of commitment-order index `rev_l(w)`.
 
-use aes::cipher::{generic_array::GenericArray, BlockEncrypt, KeyInit};
+use aes::cipher::{BlockEncrypt, KeyInit, generic_array::GenericArray};
 use binius_field::{PackedField, Random};
-use rand::{rngs::StdRng, Rng, SeedableRng};
+use rand::{Rng, SeedableRng, rngs::StdRng};
 
 use crate::{B128, P};
 

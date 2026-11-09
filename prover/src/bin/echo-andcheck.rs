@@ -18,14 +18,14 @@
 
 use std::time::Instant;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use binius_compute::GlobalAllocator;
 use binius_core::word::Word;
 use binius_field::{Field, Rijndael8b as B8};
-use binius_math::{univariate::EvaluationDomain, BinarySubspace};
-use binius_prover::{protocols::bitand, OptimalPackedB128};
+use binius_math::{BinarySubspace, univariate::EvaluationDomain};
+use binius_prover::{OptimalPackedB128, protocols::bitand};
 use binius_verifier::{
-    config::{StdChallenger, B128},
+    config::{B128, StdChallenger},
     transcript::{ProverTranscript, VerifierTranscript},
     verify_bitand_reduction,
 };

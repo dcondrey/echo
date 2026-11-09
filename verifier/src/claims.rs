@@ -10,7 +10,7 @@ use binius_field::{BinaryField1b, ExtensionField, Field};
 use crate::export::Relation;
 use crate::layout::Placement;
 use crate::public::{self, RowPoint};
-use crate::{eq, eq1, eq_index, eq_scalars, B128, LOG_PACKING};
+use crate::{B128, LOG_PACKING, eq, eq_index, eq_scalars, eq1};
 
 /// `coeff * col^(shift)(point)` of a committed column.
 pub struct Read {

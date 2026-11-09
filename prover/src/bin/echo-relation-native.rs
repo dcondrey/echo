@@ -14,9 +14,9 @@
 
 use std::{path::Path, time::Instant};
 
-use anyhow::{ensure, Context, Result};
-use echo_wave61_native_prover::{build_oracle, device, relation, B128};
-use rand::{rngs::StdRng, SeedableRng};
+use anyhow::{Context, Result, ensure};
+use echo_wave61_native_prover::{B128, build_oracle, device, relation};
+use rand::{SeedableRng, rngs::StdRng};
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -33,7 +33,11 @@ fn main() -> Result<()> {
     // without it the masks come from fresh system randomness, as a deployment must
     let argv: Vec<String> = std::env::args().collect();
     let seed = match argv.iter().position(|a| a == "--seed") {
-        Some(i) => Some(argv.get(i + 1).context("--seed needs a value")?.parse::<u64>()?),
+        Some(i) => Some(
+            argv.get(i + 1)
+                .context("--seed needs a value")?
+                .parse::<u64>()?,
+        ),
         None => None,
     };
     let mut rng: StdRng = match seed {
@@ -199,7 +203,11 @@ fn main() -> Result<()> {
         .map(|di| -> Result<&'static str> {
             let mut rel2 = relation::load(Path::new(&path))?;
             let d = &mut rel2.domains[di];
-            let fi = d.field_names.iter().position(|n| n == "F").expect("found above");
+            let fi = d
+                .field_names
+                .iter()
+                .position(|n| n == "F")
+                .expect("found above");
             let f = &d.fields[fi];
             let mut values = f.values.clone();
             let mid = values.len() / 2;

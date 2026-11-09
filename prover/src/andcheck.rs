@@ -12,29 +12,29 @@
 
 use binius_core::word::Word;
 use binius_field::{
-    util::expand_subset_sums_array, BinaryField1b as B1, ExtensionField, Field, PackedField,
-    PackedRijndael64x8b, Rijndael8b as B8, WideMul,
+    BinaryField1b as B1, ExtensionField, Field, PackedField, PackedRijndael64x8b, Rijndael8b as B8,
+    WideMul, util::expand_subset_sums_array,
 };
 use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
 use binius_math::{
-    multilinear::eq::eq_ind_partial_eval, univariate::EvaluationDomain, BinarySubspace, FieldBuffer,
+    BinarySubspace, FieldBuffer, multilinear::eq::eq_ind_partial_eval, univariate::EvaluationDomain,
 };
 use binius_prover::protocols::bitand::{
-    sumcheck_round_messages::univariate_round_message_extension_domain, NTTLookup,
+    NTTLookup, sumcheck_round_messages::univariate_round_message_extension_domain,
 };
 use binius_utils::rayon::prelude::*;
 use binius_verifier::{
     config::PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES, protocols::bitand::ROWS_PER_HYPERCUBE_VERTEX,
 };
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{Result, anyhow, ensure};
 
 use crate::{
-    batch::{eq, Claim, EqIndex, Pool, Term},
-    relation::{lagrange_byte_tables, operand_word, Domain},
-    sumcheck::{self, Mask, RoundProver},
     B128, P,
+    batch::{Claim, EqIndex, Pool, Term, eq},
+    relation::{Domain, lagrange_byte_tables, operand_word},
+    sumcheck::{self, Mask, RoundProver},
 };
 
 /// The summand's degree in `y_0`: `eq` (1) times two operands of degree 2.
@@ -699,10 +699,10 @@ pub fn verify<C: IPVerifierChannel<B128, Elem = B128>>(
 mod tests {
     use binius_field::Random;
     use binius_transcript::ProverTranscript;
-    use rand::{rngs::StdRng, RngExt, SeedableRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use super::*;
-    use crate::{relation::eq_table, Challenger};
+    use crate::{Challenger, relation::eq_table};
 
     #[test]
     fn extrapolate_is_the_inner_product_with_the_lagrange_weights() {
@@ -841,7 +841,11 @@ mod tests {
                     log_read,
                     log_table,
                 };
-                assert_eq!(run(tuning), want, "log_n {log_n} read 2^{log_read} table 2^{log_table}");
+                assert_eq!(
+                    run(tuning),
+                    want,
+                    "log_n {log_n} read 2^{log_read} table 2^{log_table}"
+                );
             }
         }
     }

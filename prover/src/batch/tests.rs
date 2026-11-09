@@ -1,4 +1,4 @@
-use rand::{rngs::StdRng, SeedableRng};
+use rand::{SeedableRng, rngs::StdRng};
 
 use super::*;
 
@@ -121,30 +121,36 @@ fn the_statement_and_transcript_are_bound() {
 fn claim_blocks_cannot_reach_mask_or_pad() {
     let layout = layout();
     assert_eq!(layout.witness_capacity(), 8192);
-    assert!(check_specs(
-        &layout,
-        &[ClaimSpec {
-            log_len: 6,
-            index: 127
-        }]
-    )
-    .is_ok());
-    assert!(check_specs(
-        &layout,
-        &[ClaimSpec {
-            log_len: 6,
-            index: 128
-        }]
-    )
-    .is_err());
-    assert!(check_specs(
-        &layout,
-        &[ClaimSpec {
-            log_len: 13,
-            index: 1
-        }]
-    )
-    .is_err());
+    assert!(
+        check_specs(
+            &layout,
+            &[ClaimSpec {
+                log_len: 6,
+                index: 127
+            }]
+        )
+        .is_ok()
+    );
+    assert!(
+        check_specs(
+            &layout,
+            &[ClaimSpec {
+                log_len: 6,
+                index: 128
+            }]
+        )
+        .is_err()
+    );
+    assert!(
+        check_specs(
+            &layout,
+            &[ClaimSpec {
+                log_len: 13,
+                index: 1
+            }]
+        )
+        .is_err()
+    );
     assert!(check_specs(&layout, &[]).is_err());
 }
 

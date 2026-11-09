@@ -3,14 +3,15 @@
 //! `batch` runs step 2: four block claims through the batching sumcheck.
 use std::time::Instant;
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{Result, anyhow, ensure};
 use echo_wave61_native_prover::{
-    batch::{prove_batch, verify_batch, ClaimSpec},
-    build_oracle, prove, rusage as usage, verify, Layout, B128,
+    B128, Layout,
+    batch::{ClaimSpec, prove_batch, verify_batch},
+    build_oracle, prove, rusage as usage, verify,
 };
 use rand::{
-    rngs::{StdRng, SysRng},
     SeedableRng,
+    rngs::{StdRng, SysRng},
 };
 
 fn main() -> Result<()> {

@@ -11,8 +11,8 @@ use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
 
 use crate::B128;
-use anyhow::{anyhow, Result};
-use binius_field::{arithmetic_traits::InvertOrZero, Field};
+use anyhow::{Result, anyhow};
+use binius_field::{Field, arithmetic_traits::InvertOrZero};
 
 /// The staircase mask's coefficients, in cell order `c, g[0][0..=D], g[1][0..=D], ...`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,7 +212,7 @@ pub fn interpolate(xs: &[B128], ys: &[B128]) -> Vec<B128> {
 
 #[cfg(test)]
 mod tests {
-    use rand::{rngs::StdRng, SeedableRng};
+    use rand::{SeedableRng, rngs::StdRng};
 
     use super::*;
     use binius_field::Random;

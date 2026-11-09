@@ -5,7 +5,7 @@
 //! on it unchanged; `commit`, `ring_switch`, `queue_mask_relation` and `finish` replace
 //! `send_oracle`, `ring_switch::prove`, two `prove_oracle_relation` calls and `finish`.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use binius_compute::GlobalAllocator;
 use binius_field::{Field, Random};
 use binius_hash::StdHashSuite;
@@ -17,11 +17,11 @@ use binius_math::FieldBuffer;
 use binius_prover::ring_switch;
 use binius_transcript::{ProverTranscript, VerifierTranscript};
 use binius_verifier::ring_switch as rs_verify;
-use rand::{rngs::StdRng, SeedableRng};
+use rand::{SeedableRng, rngs::StdRng};
 
 use crate::{
-    commit_index, commit_order, committed_point, evaluate_bits, prover_ntt, Challenger, Layout,
-    B128, LOG_PACKING, P,
+    B128, Challenger, LOG_PACKING, Layout, P, commit_index, commit_order, committed_point,
+    evaluate_bits, prover_ntt,
 };
 
 pub mod encode;

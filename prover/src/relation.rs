@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use anyhow::{anyhow, ensure, Context, Result};
+use anyhow::{Context, Result, anyhow, ensure};
 use binius_compute::GlobalAllocator;
 use binius_core::word::Word;
 use binius_field::Field;
@@ -23,17 +23,17 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::{
+    B128, Challenger, Layout, P, StdHashSuite,
     andcheck::{self, AndCells, AndEnd},
-    batch::{prove_claims_timed, verify_claims_timed, Claim, Term},
+    batch::{Claim, Term, prove_claims_timed, verify_claims_timed},
     build_oracle, commit_order,
     device::Device,
-    gkr::{verify_tree, Cells},
-    keccak::{self, LayerCells, FIN_ELEMS, RATE_BITS, ROUNDS, STATE_BITS},
+    gkr::{Cells, verify_tree},
+    keccak::{self, FIN_ELEMS, LayerCells, RATE_BITS, ROUNDS, STATE_BITS},
     lookup::{self, Lookup},
     prover_ntt,
-    transparent::{parse_fields, PublicField, RowPoint, Transparent},
+    transparent::{PublicField, RowPoint, Transparent, parse_fields},
     wiring::{pack_words, x_term, y_terms},
-    Challenger, Layout, StdHashSuite, B128, P,
 };
 
 const DOMAIN_RELATION: &[u8] = b"ECHO-wave62-packed-relation-6";
@@ -981,7 +981,11 @@ fn lap(phases: &mut Vec<(String, f64, f64)>, clock: &mut std::time::Instant, nam
 /// Proves with the `T` that [`load_for_proof`] built, with no second copy of the witness and the
 /// bounded-memory commitment and opening. `rng` must be the generator that drew `T`'s random
 /// cells.
-pub fn prove_loaded(rel: &Relation, rng: impl CryptoRng, cfg: crate::lowmem::Config) -> Result<Proven> {
+pub fn prove_loaded(
+    rel: &Relation,
+    rng: impl CryptoRng,
+    cfg: crate::lowmem::Config,
+) -> Result<Proven> {
     let mut phases = Vec::new();
     let mut clock = std::time::Instant::now();
     let placed = rel.placed.as_ref().context("relation loaded without T")?;
@@ -990,8 +994,14 @@ pub fn prove_loaded(rel: &Relation, rng: impl CryptoRng, cfg: crate::lowmem::Con
         "T's random cells were not drawn (use load_for_proof)"
     );
     lap(&mut phases, &mut clock, "oracle");
-    let mut proven =
-        prove_with_oracle_lowmem(rel, &placed.layout, &placed.offsets, &placed.oracle, rng, cfg)?;
+    let mut proven = prove_with_oracle_lowmem(
+        rel,
+        &placed.layout,
+        &placed.offsets,
+        &placed.oracle,
+        rng,
+        cfg,
+    )?;
     phases.append(&mut proven.phases);
     proven.phases = phases;
     Ok(proven)
@@ -1073,7 +1083,15 @@ pub fn prove_with_oracle(
     let committed = commit_order(oracle);
     let handle = channel.send_oracle(committed.as_view());
     lap(&mut phases, &mut clock, "commit");
-    let sub = prove_subprotocols(&mut channel, rel, layout, offsets, oracle, &mut phases, &mut clock)?;
+    let sub = prove_subprotocols(
+        &mut channel,
+        rel,
+        layout,
+        offsets,
+        oracle,
+        &mut phases,
+        &mut clock,
+    )?;
     debug_assert!(sub.claims.iter().all(|c| c.holds_on(oracle)));
     prove_claims_timed(
         &mut channel,
@@ -1109,7 +1127,15 @@ pub fn prove_with_oracle_lowmem(
     lap(&mut phases, &mut clock, "ntt and channel");
     channel.commit(oracle)?;
     lap(&mut phases, &mut clock, "commit");
-    let sub = prove_subprotocols(&mut channel, rel, layout, offsets, oracle, &mut phases, &mut clock)?;
+    let sub = prove_subprotocols(
+        &mut channel,
+        rel,
+        layout,
+        offsets,
+        oracle,
+        &mut phases,
+        &mut clock,
+    )?;
     debug_assert!(sub.claims.iter().all(|c| c.holds_on(oracle)));
     crate::batch::prove_claims_lowmem(&mut channel, layout, oracle, &sub.claims, &mut phases)?;
     lap(&mut phases, &mut clock, "batch (total)");

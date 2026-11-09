@@ -17,8 +17,8 @@ use binius_ip_prover::channel::IPProverChannel;
 
 use super::*;
 use crate::{
-    batch::{basis_table, eq, BitPart, Claim, Term},
-    gkr::{read_column, Column, Shape},
+    batch::{BitPart, Claim, Term, basis_table, eq},
+    gkr::{Column, Shape, read_column},
     sumcheck::{self, Mask, RoundProver},
 };
 

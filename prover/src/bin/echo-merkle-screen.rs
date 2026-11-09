@@ -15,15 +15,15 @@
 //! determined. Control: one sibling with 2^theta - 1 random combinations of its own functionals
 //! added to the view must report 0.
 //! Usage: echo-merkle-screen LOG_ELEMS SEED
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use binius_compute::GlobalAllocator;
-use binius_field::{arithmetic_traits::InvertOrZero, Field, Random};
+use binius_field::{Field, Random, arithmetic_traits::InvertOrZero};
 use binius_math::{
-    ntt::{domain_context::GaoMateerOnTheFly, NeighborsLastSingleThread},
     FieldBuffer,
+    ntt::{NeighborsLastSingleThread, domain_context::GaoMateerOnTheFly},
 };
-use echo_wave61_native_prover::{Layout, B128, P, SECURITY_BITS};
-use rand::{rngs::StdRng, RngExt, SeedableRng};
+use echo_wave61_native_prover::{B128, Layout, P, SECURITY_BITS};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 type Row = Vec<B128>;
 
@@ -207,7 +207,13 @@ fn main() -> Result<()> {
         }
         {
             let mut chunk: Vec<B128> = (0..coset).map(|j| mask_at(extra_pos * coset + j)).collect();
-            r1_extra[i] = binius_iop::fri::fold::fold_chunk(&ntt, l + 1, extra_pos, &mut chunk, &beta_at(extra_pos));
+            r1_extra[i] = binius_iop::fri::fold::fold_chunk(
+                &ntt,
+                l + 1,
+                extra_pos,
+                &mut chunk,
+                &beta_at(extra_pos),
+            );
         }
         for (k, &c) in info.iter().enumerate() {
             let mut chunk: Vec<B128> = (0..coset).map(|j| mask_at(c * coset + j)).collect();
@@ -266,10 +272,16 @@ fn main() -> Result<()> {
         r1.iter().for_each(|r| {
             r1_basis.push(r.clone());
         });
-        ensure!(r1_basis.rows.len() == n >> theta, "round-1 values are not independent");
+        ensure!(
+            r1_basis.rows.len() == n >> theta,
+            "round-1 values are not independent"
+        );
         r1_basis.new_rank(std::slice::from_ref(&r1_extra))
     };
-    ensure!(fold_check == 0, "fold convention mismatch: an off-set round-1 value is new");
+    ensure!(
+        fold_check == 0,
+        "fold convention mismatch: an off-set round-1 value is new"
+    );
     let mut view = Basis {
         rows: Vec::new(),
         pivots: Vec::new(),

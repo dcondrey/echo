@@ -24,28 +24,28 @@
 //! with `tau` the slice's bit multilinear at the bound low coordinates, a value that `s_hat`
 //! reveals in any case; the mask cells of every other sub-protocol are claimed and sit below.
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{Result, anyhow, ensure};
 use binius_compute::GlobalAllocator;
 use binius_field::{Field, Ghash128b, Random};
 use binius_hash::{StdDigest, StdHashSuite};
 use binius_iop::{
     basefold::compiler::BaseFoldVerifierCompiler,
     channel::{IOPVerifierChannel, OracleSchedule, OracleSpec},
-    fri::{calculate_n_test_queries, ConstantArityStrategy},
+    fri::{ConstantArityStrategy, calculate_n_test_queries},
     merkle_tree::BinaryMerkleTreeScheme,
 };
 use binius_iop_prover::{basefold::compiler::BaseFoldProverCompiler, channel::IOPProverChannel};
 use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
 use binius_math::{
-    ntt::{
-        domain_context::{GaoMateerOnTheFly, GaoMateerPreExpanded},
-        NeighborsLastMultiThread, NeighborsLastSingleThread,
-    },
     FieldBuffer,
+    ntt::{
+        NeighborsLastMultiThread, NeighborsLastSingleThread,
+        domain_context::{GaoMateerOnTheFly, GaoMateerPreExpanded},
+    },
 };
-use binius_prover::{ring_switch, OptimalPackedB128};
-use binius_transcript::{fiat_shamir::HasherChallenger, ProverTranscript, VerifierTranscript};
+use binius_prover::{OptimalPackedB128, ring_switch};
+use binius_transcript::{ProverTranscript, VerifierTranscript, fiat_shamir::HasherChallenger};
 use binius_verifier::ring_switch as rs_verify;
 use rand::CryptoRng;
 
@@ -119,9 +119,9 @@ impl Layout {
         };
         let opened = layout.max_opened_positions();
         ensure!(
-			opened + 128 <= 1 << LOG_PAD,
-			"{opened} opened layer-0 positions and 128 ring-switch values exceed the 2^{LOG_PAD} pad"
-		);
+            opened + 128 <= 1 << LOG_PAD,
+            "{opened} opened layer-0 positions and 128 ring-switch values exceed the 2^{LOG_PAD} pad"
+        );
         Ok(layout)
     }
 
@@ -206,8 +206,7 @@ impl Layout {
     /// block and the pad).
     pub fn vanishes_on_slice(&self, transparent: &FieldBuffer<P>) -> bool {
         transparent.log_len() == self.log_elems
-            && (self.batch_offset()..1 << self.log_elems)
-                .all(|i| transparent.get(i) == B128::ZERO)
+            && (self.batch_offset()..1 << self.log_elems).all(|i| transparent.get(i) == B128::ZERO)
     }
 
     pub(crate) fn statement_bytes(&self) -> Vec<u8> {

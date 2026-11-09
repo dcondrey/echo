@@ -16,8 +16,8 @@
 //! combine is `1 + u v`. Its final claim is therefore linear in the columns, `delta` and the bottom
 //! mask, with one run of terms per domain.
 
-use anyhow::{ensure, Context, Result};
-use binius_field::{arithmetic_traits::Square, Field};
+use anyhow::{Context, Result, ensure};
+use binius_field::{Field, arithmetic_traits::Square};
 use binius_utils::rayon::prelude::*;
 use serde_json::Value;
 
@@ -25,10 +25,10 @@ use binius_ip_prover::channel::IPProverChannel;
 use binius_math::FieldBuffer;
 
 use crate::{
-    batch::{eq_index, Claim, Term},
-    gkr::{prove_tree, z_factor, Bottom, Cells, Tree, TreeEnd},
-    relation::{eq_table, linear_terms, operand_word, prefix_terms, Domain, Form},
     B128, P,
+    batch::{Claim, Term, eq_index},
+    gkr::{Bottom, Cells, Tree, TreeEnd, prove_tree, z_factor},
+    relation::{Domain, Form, eq_table, linear_terms, operand_word, prefix_terms},
 };
 
 /// `2^a` leaves: the rows of a coordinate set's domain, with gate `u` and twist `k`.
@@ -755,7 +755,7 @@ pub fn prove_lookup<C: IPProverChannel<B128>>(
 mod tests {
     use binius_core::word::Word;
     use binius_field::Random;
-    use rand::{rngs::StdRng, RngExt, SeedableRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use super::*;
     use crate::relation::Col;

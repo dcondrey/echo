@@ -78,37 +78,86 @@ fn bad(sh: Shape, why: &str) {
 fn bounds_on_the_event_count() {
     ok(Shape { e: 99_999, ..big() });
     ok(big());
-    bad(Shape { e: 100_001, ..big() }, "E = 100001");
+    bad(
+        Shape {
+            e: 100_001,
+            ..big()
+        },
+        "E = 100001",
+    );
 }
 
 #[test]
 fn bounds_on_the_content_class() {
     ok(Shape { c: 64, ..base() });
-    ok(Shape { c: 1 << 24, ..base() });
+    ok(Shape {
+        c: 1 << 24,
+        ..base()
+    });
     bad(Shape { c: 32, ..base() }, "C = 32");
     bad(Shape { c: 63, ..base() }, "C = 63");
     bad(Shape { c: 65, ..base() }, "C = 65");
-    bad(Shape { c: (1 << 24) - 1, ..base() }, "power of two");
-    bad(Shape { c: (1 << 24) + 1, ..base() }, "power of two");
-    bad(Shape { c: 1 << 25, ..base() }, "C = ");
+    bad(
+        Shape {
+            c: (1 << 24) - 1,
+            ..base()
+        },
+        "power of two",
+    );
+    bad(
+        Shape {
+            c: (1 << 24) + 1,
+            ..base()
+        },
+        "power of two",
+    );
+    bad(
+        Shape {
+            c: 1 << 25,
+            ..base()
+        },
+        "C = ",
+    );
     bad(Shape { c: 0, ..base() }, "C = 0");
 }
 
 #[test]
 fn bounds_on_the_final_length() {
-    let at = |f| Shape { f, p0: 0, p1: f, nb: 3, e: 2, ..base() };
+    let at = |f| Shape {
+        f,
+        p0: 0,
+        p1: f,
+        nb: 3,
+        e: 2,
+        ..base()
+    };
     ok(at((1 << 20) - 1));
     ok(at(1 << 20));
     bad(at((1 << 20) + 1), "|F| = 1048577");
     // the limit derives: the description does not grow with |F|
     let d = derive(&at(1 << 20));
-    assert_eq!(d.rel.domains.iter().find(|x| x.name == "fbyte").unwrap().rows(), 1 << 20);
+    assert_eq!(
+        d.rel
+            .domains
+            .iter()
+            .find(|x| x.name == "fbyte")
+            .unwrap()
+            .rows(),
+        1 << 20
+    );
 }
 
 #[test]
 fn bounds_on_the_step_rows() {
     // k E + 4 <= 2^20
-    let at = |k| Shape { e: 1, k, rb: 128, nb: 3, f: 3, ..base() };
+    let at = |k| Shape {
+        e: 1,
+        k,
+        rb: 128,
+        nb: 3,
+        f: 3,
+        ..base()
+    };
     ok(at((1 << 20) - 5));
     ok(at((1 << 20) - 4));
     bad(at((1 << 20) - 3), "STEP rows");
@@ -117,28 +166,93 @@ fn bounds_on_the_step_rows() {
     bad(Shape { k: 11, ..big() }, "STEP rows");
     bad(Shape { k: 0, ..base() }, "k = 0");
     let d = derive(&at((1 << 20) - 4));
-    assert_eq!(d.rel.domains.iter().find(|x| x.name == "step").unwrap().rows(), 1 << 20);
+    assert_eq!(
+        d.rel
+            .domains
+            .iter()
+            .find(|x| x.name == "step")
+            .unwrap()
+            .rows(),
+        1 << 20
+    );
 }
 
 #[test]
 fn bounds_on_the_remaining_inputs() {
     bad(Shape { n: 0, ..base() }, "no checkpoint");
-    ok(Shape { n: MAX_CKPT_ROWS - 1, ..base() });
-    bad(Shape { n: MAX_CKPT_ROWS, ..base() }, "checkpoints");
+    ok(Shape {
+        n: MAX_CKPT_ROWS - 1,
+        ..base()
+    });
+    bad(
+        Shape {
+            n: MAX_CKPT_ROWS,
+            ..base()
+        },
+        "checkpoints",
+    );
     bad(Shape { p0: 4, ..base() }, "selection");
     bad(Shape { p1: 4, ..base() }, "selection");
-    ok(Shape { p0: 3, p1: 3, ..base() });
+    ok(Shape {
+        p0: 3,
+        p1: 3,
+        ..base()
+    });
     bad(Shape { nb: 0, ..base() }, "nb = 0");
     bad(Shape { nb: 4, ..base() }, "nb = 4");
-    bad(Shape { f: 0, p0: 0, p1: 0, nb: 1, ..base() }, "empty text");
-    ok(Shape { f: 0, p0: 0, p1: 0, nb: 0, ..base() });
+    bad(
+        Shape {
+            f: 0,
+            p0: 0,
+            p1: 0,
+            nb: 1,
+            ..base()
+        },
+        "empty text",
+    );
+    ok(Shape {
+        f: 0,
+        p0: 0,
+        p1: 0,
+        nb: 0,
+        ..base()
+    });
     // nb <= 2E + 1
-    bad(Shape { e: 0, f: 3, nb: 2, p0: 0, p1: 0, ..base() }, "nb = 2");
+    bad(
+        Shape {
+            e: 0,
+            f: 3,
+            nb: 2,
+            p0: 0,
+            p1: 0,
+            ..base()
+        },
+        "nb = 2",
+    );
     bad(Shape { rb: 64, ..base() }, "RB = 64");
     bad(Shape { rb: 129, ..base() }, "RB = 129");
     bad(Shape { rb: 256, ..base() }, "RB = 256");
-    ok(Shape { rb: 256, e: 1709, f: 4, nb: 2, p0: 0, p1: 0, ..base() });
-    bad(Shape { rb: 128, e: 1709, f: 4, nb: 2, p0: 0, p1: 0, ..base() }, "RB = 128");
+    ok(Shape {
+        rb: 256,
+        e: 1709,
+        f: 4,
+        nb: 2,
+        p0: 0,
+        p1: 0,
+        ..base()
+    });
+    bad(
+        Shape {
+            rb: 128,
+            e: 1709,
+            f: 4,
+            nb: 2,
+            p0: 0,
+            p1: 0,
+            ..base()
+        },
+        "RB = 128",
+    );
 }
 
 #[test]
@@ -188,7 +302,13 @@ fn the_canonical_field_follows_the_draft() {
     // decoding inverts the encoding
     for arr in [short, ramp, v] {
         let (offset, upto, start, values) = canonical_field(&arr, 8);
-        let f = Field { name: "x".into(), offset, upto, start, values };
+        let f = Field {
+            name: "x".into(),
+            offset,
+            upto,
+            start,
+            values,
+        };
         let mut padded = arr.clone();
         padded.resize(128, 0);
         assert_eq!(decode_field(&f, 128, 8).unwrap(), padded);

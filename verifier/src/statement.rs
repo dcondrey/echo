@@ -48,11 +48,7 @@ pub fn utf8_dfa(state: u8, byte: u8) -> u8 {
         7 => (0x80, 0x8F, 3),
         _ => return 8,
     };
-    if (lo..=hi).contains(&byte) {
-        next
-    } else {
-        8
-    }
+    if (lo..=hi).contains(&byte) { next } else { 8 }
 }
 
 /// The named constant's field: 4096 rows, row `256 s + b` holding `s | b << 4 | dfa(s, b) << 12`,

@@ -17,9 +17,9 @@
 
 use std::{path::Path, time::Instant};
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use echo_wave62_verifier::{derive, export, statement, verify};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 fn hex(b: &[u8]) -> String {
@@ -55,14 +55,20 @@ fn run() -> Result<i32> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 3 && args[1] == "--shape" {
         let v = read_json(&args[2])?;
-        let sh = derive::Shape::from_json(if v.get("shape").is_some() { &v["shape"] } else { &v })
-            .context("shape")?;
+        let sh = derive::Shape::from_json(if v.get("shape").is_some() {
+            &v["shape"]
+        } else {
+            &v
+        })
+        .context("shape")?;
         let d = derive::derive(&sh);
         println!("{}", hex(&d.description_digest()));
         return Ok(0);
     }
     if args.len() < 3 {
-        bail!("usage: echo-wave62-verifier EXPORT.json PROOF.bin [--flip BYTE] [--any-description] | EXPORT.json --digest-only | --shape SHAPE.json");
+        bail!(
+            "usage: echo-wave62-verifier EXPORT.json PROOF.bin [--flip BYTE] [--any-description] | EXPORT.json --digest-only | --shape SHAPE.json"
+        );
     }
     let name = args[1].as_str();
     let doc = read_json(name).context("export")?;
@@ -117,7 +123,9 @@ fn run() -> Result<i32> {
         None => rel,
         Some((sh, mut d)) => {
             let t0 = Instant::now();
-            let checked = d.bind_statement(&rel, &sh).and_then(|()| derive::compare(&d, &rel));
+            let checked = d
+                .bind_statement(&rel, &sh)
+                .and_then(|()| derive::compare(&d, &rel));
             compare_ms = Some(ms(t0));
             if let Err(e) = checked {
                 let mut extra = digests;

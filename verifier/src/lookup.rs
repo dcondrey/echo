@@ -2,14 +2,14 @@
 
 use std::rc::Rc;
 
-use anyhow::{ensure, Result};
-use binius_field::{arithmetic_traits::Square, Field};
+use anyhow::{Result, ensure};
+use binius_field::{Field, arithmetic_traits::Square};
 
 use crate::claims::{Claim, Columns};
 use crate::export::{Block, Lookup, PublicRun, Relation};
 use crate::public::RowPoint;
-use crate::tree::{z_factor, TreeCells, TreeEnd};
-use crate::{eq1, eq_index, eq_scalars, B128};
+use crate::tree::{TreeCells, TreeEnd, z_factor};
+use crate::{B128, eq_index, eq_scalars, eq1};
 
 /// Where each block's leaves start on its side, and the leaf-space dimension `n`.
 pub struct Placement {

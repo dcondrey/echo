@@ -6,38 +6,36 @@
 
 use std::time::Instant;
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use binius_field::{
+    Field,
     arithmetic_traits::InvertOrZero,
     linear_transformation::{
         BytewiseLookupTransformationFactory, InputWrappingTransformationFactory,
         LinearTransformationFactory, OutputWrappingTransformationFactory, Transformation,
     },
-    Field,
 };
 use binius_ip::{mlecheck, sumcheck::RoundCoeffs};
 use binius_ip_prover::channel::{IPProverChannel, WordIPProverChannel};
 use binius_math::{
-    inner_product::inner_product_packed,
-    multilinear::eq::eq_ind_partial_eval,
+    FieldBuffer, inner_product::inner_product_packed, multilinear::eq::eq_ind_partial_eval,
     tensor_algebra::TensorAlgebra,
-    FieldBuffer,
 };
 use binius_prover::ring_switch;
 use binius_transcript::ProverTranscript;
 use binius_utils::rayon::prelude::*;
 use binius_verifier::config::B1;
-use rand::{rngs::StdRng, CryptoRng, SeedableRng};
+use rand::{CryptoRng, SeedableRng, rngs::StdRng};
 
 use super::{
-    encode::{high, rev, zeroed, Chunk, Code, Input, Src, Which, Workspace},
+    encode::{Chunk, Code, Input, Src, Which, Workspace, high, rev, zeroed},
     mask::{MaskKind, MaskSource},
     tree::{
-        hash_leaves, hash_pairs, leaf_group_roots, pair_group_roots, verify_layer, Digest, Probe,
-        Tree, TreeBuilder,
+        Digest, Probe, Tree, TreeBuilder, hash_leaves, hash_pairs, leaf_group_roots,
+        pair_group_roots, verify_layer,
     },
 };
-use crate::{committed_point, eq_scalars, Challenger, Layout, B128, LOG_PACKING, P};
+use crate::{B128, Challenger, LOG_PACKING, Layout, P, committed_point, eq_scalars};
 
 const TASK_LOG: usize = 13;
 /// Merkle layers are retained down to subtrees of this many levels; the rest of a queried leaf's
@@ -388,14 +386,12 @@ fn fold_dense(v: &mut Vec<B128>, c: B128) {
 fn fold_new(v: &[B128], c: B128) -> Vec<B128> {
     let half = v.len() / 2;
     let mut out = vec![B128::ZERO; half];
-    out.par_chunks_mut(1 << 12)
-        .enumerate()
-        .for_each(|(i, o)| {
-            for (k, o) in o.iter_mut().enumerate() {
-                let (lo, hi) = (v[(i << 12) + k], v[half + (i << 12) + k]);
-                *o = lo + c * (lo + hi);
-            }
-        });
+    out.par_chunks_mut(1 << 12).enumerate().for_each(|(i, o)| {
+        for (k, o) in o.iter_mut().enumerate() {
+            let (lo, hi) = (v[(i << 12) + k], v[half + (i << 12) + k]);
+            *o = lo + c * (lo + hi);
+        }
+    });
     out
 }
 
@@ -463,9 +459,15 @@ impl Opening {
         subs.sort_unstable();
         subs.dedup();
         for s in subs {
-            let mine: Vec<usize> = self.idx.iter().copied().filter(|&i| i >> sub == s).collect();
+            let mine: Vec<usize> = self
+                .idx
+                .iter()
+                .copied()
+                .filter(|&i| i >> sub == s)
+                .collect();
             let start = (s << sub) - (g << chunk_bits);
-            self.probe.ingest(s, digests(start, 1 << sub), &mine, self.vl);
+            self.probe
+                .ingest(s, digests(start, 1 << sub), &mine, self.vl);
         }
     }
 }
@@ -559,7 +561,14 @@ impl<'a> Channel<'a> {
 
     /// Log2 of the chunk length used to encode a dense table.
     fn dense_cs(&self, table: &[B128]) -> usize {
-        let leaf = self.fri.arities.iter().copied().max().unwrap_or(0).max(self.fri.n_final);
+        let leaf = self
+            .fri
+            .arities
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(0)
+            .max(self.fri.n_final);
         self.cfg
             .chunk_log
             .max(leaf)
@@ -569,7 +578,10 @@ impl<'a> Channel<'a> {
     /// Runs `f` on the chunks of the Reed-Solomon encoding of the dense message `table`
     /// (commitment order), in ascending order.
     fn dense_chunks(&mut self, table: &[B128], mut f: impl FnMut(usize, &[B128])) {
-        let (d, r) = (table.len().trailing_zeros() as usize, self.layout.log_inv_rate);
+        let (d, r) = (
+            table.len().trailing_zeros() as usize,
+            self.layout.log_inv_rate,
+        );
         let code = Code::new(d, r, self.dense_cs(table));
         let h = code.group_log(2 * self.k());
         let mut ws = std::mem::take(&mut self.ws);
@@ -611,7 +623,11 @@ impl<'a> Channel<'a> {
         let code = Code::new(l, r, cs);
         let log_len = l + r;
         let vl = verify_layer(self.fri.n_queries, log_len);
-        let keep = self.cfg.keep.max(vl).max(log_len.saturating_sub(SUBTREE_LOG));
+        let keep = self
+            .cfg
+            .keep
+            .max(vl)
+            .max(log_len.saturating_sub(SUBTREE_LOG));
         let mut tb = TreeBuilder::new(log_len, cs, keep);
         let k = (log_len - tb.keep()).min(cs);
         let src = Src { t, mask: &mask, l };
@@ -835,15 +851,26 @@ impl<'a> Channel<'a> {
                     let code = Code::new(l, r, cs1);
                     let log_len = l + r - a0;
                     let vl = verify_layer(self.fri.n_queries, log_len);
-                    let keep = self.cfg.keep.max(vl).max(log_len.saturating_sub(SUBTREE_LOG));
+                    let keep = self
+                        .cfg
+                        .keep
+                        .max(vl)
+                        .max(log_len.saturating_sub(SUBTREE_LOG));
                     let mut tb = TreeBuilder::new(log_len, cs1 - a0, keep);
                     let k = (log_len - tb.keep()).min(cs1 - a0);
                     let h = code.group_log(2 * self.k());
                     let mut ws = std::mem::take(&mut self.ws);
                     for group in 0..code.n_chunks() >> h {
                         self.omega_passes += 1;
-                        code.encode_group(&mut ws, Input::Masked(src), group, h, Which::PiPrime(gamma));
-                        let chunks: Vec<&[B128]> = (0..1usize << h).map(|a| ws.chunk(a).pi).collect();
+                        code.encode_group(
+                            &mut ws,
+                            Input::Masked(src),
+                            group,
+                            h,
+                            Which::PiPrime(gamma),
+                        );
+                        let chunks: Vec<&[B128]> =
+                            (0..1usize << h).map(|a| ws.chunk(a).pi).collect();
                         if k > 0 {
                             for roots in leaf_group_roots(&chunks, 1 << a0, k) {
                                 tb.push_roots(k, roots);

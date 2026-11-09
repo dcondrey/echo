@@ -3,22 +3,21 @@
 //! Mirrors crates/prover/benches/bitand.rs at ca91c46. Usage: echo-bitand-price LOG_WORDS REPS
 use std::{iter::repeat_with, time::Instant};
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use binius_compute::BufferPool;
 use binius_core::word::Word;
 use binius_field::{Field, Random};
 use binius_ip_prover::sumcheck::{common::MleCheckProver, quadratic_mlecheck_prover};
-use binius_math::{univariate::EvaluationDomain, BinarySubspace};
+use binius_math::{BinarySubspace, univariate::EvaluationDomain};
 use binius_prover::{
-    fold_word::BitAxisFolder,
+    OptimalPackedB128, fold_word::BitAxisFolder,
     protocols::bitand::sumcheck_round_messages::univariate_round_message_extension_domain,
-    OptimalPackedB128,
 };
 use binius_verifier::{
     config::{B128, PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES},
     protocols::bitand::{ROWS_PER_HYPERCUBE_VERTEX, SKIPPED_VARS},
 };
-use rand::{rngs::StdRng, RngExt, SeedableRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 fn median(mut v: Vec<f64>) -> f64 {
     v.sort_by(f64::total_cmp);
@@ -36,8 +35,12 @@ fn main() -> Result<()> {
     let big: Vec<B128> = (0..log_words - PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES.len())
         .map(|_| B128::random(&mut rng))
         .collect();
-    let a_words: Vec<Word> = repeat_with(|| Word(rng.random())).take(1 << log_words).collect();
-    let b_words: Vec<Word> = repeat_with(|| Word(rng.random())).take(1 << log_words).collect();
+    let a_words: Vec<Word> = repeat_with(|| Word(rng.random()))
+        .take(1 << log_words)
+        .collect();
+    let b_words: Vec<Word> = repeat_with(|| Word(rng.random()))
+        .take(1 << log_words)
+        .collect();
     let msg_domain = BinarySubspace::with_dim(SKIPPED_VARS + 1);
     let uni_domain: BinarySubspace<B128> = msg_domain.reduce_dim(msg_domain.dim() - 1).isomorphic();
     let pool = BufferPool::new();
@@ -46,7 +49,11 @@ fn main() -> Result<()> {
     for _ in 0..reps {
         let t = Instant::now();
         let urm = univariate_round_message_extension_domain::<B128>(
-            log_words, &a_words, &b_words, &big, &msg_domain,
+            log_words,
+            &a_words,
+            &b_words,
+            &big,
+            &msg_domain,
         );
         t_round.push(t.elapsed().as_secs_f64());
         let r = B128::random(&mut rng);
@@ -57,7 +64,10 @@ fn main() -> Result<()> {
         t_fold.push(t.elapsed().as_secs_f64());
         let mut coeffs = vec![B128::ZERO; 2 * ROWS_PER_HYPERCUBE_VERTEX];
         coeffs[ROWS_PER_HYPERCUBE_VERTEX..].copy_from_slice(&urm);
-        let claim = msg_domain.clone().isomorphic::<B128>().extrapolate(&coeffs, &r);
+        let claim = msg_domain
+            .clone()
+            .isomorphic::<B128>()
+            .extrapolate(&coeffs, &r);
         let challenges: Vec<B128> = PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES
             .into_iter()
             .map(B128::from)

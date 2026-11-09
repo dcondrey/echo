@@ -9,13 +9,13 @@
 
 use std::{collections::HashMap, mem::MaybeUninit};
 
-use binius_hash::{sha256::Sha256Compression, StdHashSuite};
+use binius_hash::{StdHashSuite, sha256::Sha256Compression};
 use binius_hash_prover::{
-    sha256::portable::{compress256_multi, sha256_multi},
     ParallelDigest, ParallelHashSuite, ParallelPseudoCompression,
+    sha256::portable::{compress256_multi, sha256_multi},
 };
 use binius_iop::merkle_tree::MerkleTreeScheme;
-use binius_iop_prover::merkle_tree::{prover::BinaryMerkleTreeProver, ProverDigest};
+use binius_iop_prover::merkle_tree::{ProverDigest, prover::BinaryMerkleTreeProver};
 use binius_utils::rayon::prelude::*;
 
 use crate::B128;
@@ -344,7 +344,7 @@ impl Probe {
 mod tests {
     use super::*;
     use binius_field::Random;
-    use rand::{rngs::StdRng, SeedableRng};
+    use rand::{SeedableRng, rngs::StdRng};
 
     fn root_of(leaves: Vec<Digest>) -> Digest {
         Tree::full(leaves).root
@@ -360,18 +360,13 @@ mod tests {
             let (pi, om) = vals.split_at(1 << 11);
             let fused = pair_group_roots(&[(pi, om)], k).pop().unwrap();
             let leaves = hash_pairs(pi, om);
-            let expect: Vec<Digest> = leaves
-                .chunks(1 << k)
-                .map(|c| root_of(c.to_vec()))
-                .collect();
+            let expect: Vec<Digest> = leaves.chunks(1 << k).map(|c| root_of(c.to_vec())).collect();
             assert_eq!(fused, expect, "pairs k={k}");
             for leaf_len in [4usize, 16] {
                 let fused = leaf_group_roots(&[&vals], leaf_len, k).pop().unwrap();
                 let leaves = hash_leaves(&vals, leaf_len);
-                let expect: Vec<Digest> = leaves
-                    .chunks(1 << k)
-                    .map(|c| root_of(c.to_vec()))
-                    .collect();
+                let expect: Vec<Digest> =
+                    leaves.chunks(1 << k).map(|c| root_of(c.to_vec())).collect();
                 assert_eq!(fused, expect, "leaves len={leaf_len} k={k}");
             }
         }

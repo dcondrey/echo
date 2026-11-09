@@ -3,16 +3,16 @@
 
 use std::rc::Rc;
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{Result, anyhow, ensure};
 use binius_field::{Field, Rijndael8b};
 use binius_ip::channel::IPVerifierChannel;
-use binius_math::{univariate::EvaluationDomain, BinarySubspace};
+use binius_math::{BinarySubspace, univariate::EvaluationDomain};
 use binius_verifier::config::PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES;
 
 use crate::claims::{Claim, Columns};
 use crate::public::RowPoint;
 use crate::sumcheck;
-use crate::{eq, eq_index, mask_weights, B128, DEGREE_5};
+use crate::{B128, DEGREE_5, eq, eq_index, mask_weights};
 
 /// The 128-point domain `D || E`: the image of the 7-dimensional `Rijndael8b` subspace.
 fn skip_domain() -> BinarySubspace<B128> {

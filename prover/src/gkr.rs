@@ -22,7 +22,7 @@ use binius_utils::rayon::prelude::*;
 
 use super::*;
 use crate::{
-    batch::{basis_table, eq, BitPart, Claim, ClaimSpec, EqIndex, Term},
+    batch::{BitPart, Claim, ClaimSpec, EqIndex, Term, basis_table, eq},
     sumcheck::{self, Mask, RoundProver},
 };
 

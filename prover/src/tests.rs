@@ -1,4 +1,4 @@
-use rand::{rngs::StdRng, SeedableRng};
+use rand::{SeedableRng, rngs::StdRng};
 
 use super::*;
 
@@ -134,12 +134,14 @@ fn layout_bounds_and_pad_check() {
     assert_eq!(layout.pad_offset(), (1 << (LOG_SLICE + 1)) - (1 << LOG_PAD));
     assert_eq!(layout.batch_offset(), 1 << LOG_SLICE);
     let mut rng = StdRng::seed_from_u64(0);
-    assert!(build_oracle(
-        &layout,
-        &witness(layout.witness_capacity() + 1, 0),
-        &mut rng
-    )
-    .is_err());
+    assert!(
+        build_oracle(
+            &layout,
+            &witness(layout.witness_capacity() + 1, 0),
+            &mut rng
+        )
+        .is_err()
+    );
 
     let mut t = FieldBuffer::<P>::zeros(layout.log_elems);
     assert!(layout.vanishes_on_slice(&t));

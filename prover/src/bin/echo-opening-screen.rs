@@ -10,17 +10,17 @@
 //! Control: a Boolean point z makes w a unit vector, so s sees one cell and the rank collapses.
 //! Cross-check: `omega_rank` is the equivalent L-rank criterion of Lemma O2 (target 128).
 //! Usage: echo-opening-screen LOG_ELEMS SETS
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use binius_compute::GlobalAllocator;
-use binius_field::{arithmetic_traits::InvertOrZero, Field, Random};
+use binius_field::{Field, Random, arithmetic_traits::InvertOrZero};
 use binius_math::{
-    ntt::{domain_context::GaoMateerOnTheFly, NeighborsLastSingleThread},
     FieldBuffer,
+    ntt::{NeighborsLastSingleThread, domain_context::GaoMateerOnTheFly},
 };
 use echo_wave61_native_prover::{
-    commit_order, logical_index, Layout, B128, LOG_PAD, P, SECURITY_BITS,
+    B128, LOG_PAD, Layout, P, SECURITY_BITS, commit_order, logical_index,
 };
-use rand::{rngs::StdRng, RngExt, SeedableRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 const WORDS: usize = 128 * 128 / 64;
 
@@ -121,7 +121,13 @@ fn omega_rank(rref_c: &[Vec<B128>], pivots: &[usize], w: &[B128]) -> usize {
     let mut rows: Vec<Vec<B128>> = (0..128)
         .map(|b| {
             w.iter()
-                .map(|&x| if u128::from(x) >> b & 1 == 1 { B128::ONE } else { B128::ZERO })
+                .map(|&x| {
+                    if u128::from(x) >> b & 1 == 1 {
+                        B128::ONE
+                    } else {
+                        B128::ZERO
+                    }
+                })
                 .collect()
         })
         .collect();
@@ -129,7 +135,9 @@ fn omega_rank(rref_c: &[Vec<B128>], pivots: &[usize], w: &[B128]) -> usize {
         for (r, &c) in pivots.iter().enumerate() {
             let f = row[c];
             if f != B128::ZERO {
-                row.iter_mut().zip(&rref_c[r]).for_each(|(a, &b)| *a += f * b);
+                row.iter_mut()
+                    .zip(&rref_c[r])
+                    .for_each(|(a, &b)| *a += f * b);
             }
         }
     }

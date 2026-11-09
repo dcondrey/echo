@@ -5,14 +5,14 @@
 
 use std::cell::OnceCell;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use binius_core::word::Word;
 use binius_field::Field;
 use serde_json::Value;
 
 use crate::{
-    relation::{eq_table, lagrange_byte_tables},
     B128,
+    relation::{eq_table, lagrange_byte_tables},
 };
 
 /// A row point: the 64 bit-axis weights and the block coordinates, with their byte tables and
@@ -114,11 +114,7 @@ fn utf8_dfa(s: u8, b: u8) -> u8 {
         7 => (0x80, 0x8F, 3),
         _ => return 8,
     };
-    if (lo..=hi).contains(&b) {
-        next
-    } else {
-        8
-    }
+    if (lo..=hi).contains(&b) { next } else { 8 }
 }
 
 /// A public integer column: `z + offset` on rows `z < upto`, XOR `values[z - start]` on rows
@@ -519,7 +515,7 @@ pub fn parse_fields(v: &Value, rows: u64) -> Result<Vec<(String, PublicField)>> 
 #[cfg(test)]
 mod tests {
     use binius_field::Random;
-    use rand::{rngs::StdRng, RngExt, SeedableRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use super::*;
     use crate::relation::column_eval;

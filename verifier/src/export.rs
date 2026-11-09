@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
 use crate::device::{self, Device};
@@ -546,8 +546,11 @@ mod tests {
         let mut wide = doc(128, 1);
         wide["domains"]["d"]["fields"] =
             json!({"F": {"offset": 0, "upto": 0, "start": 0, "values": [255]}});
-        wide["domains"]["d"]["columns"] =
-            json!((0..8).map(|b| json!({"name": format!("F.{b}"), "transparent": {"bit": b, "field": "F"}})).collect::<Vec<_>>());
+        wide["domains"]["d"]["columns"] = json!(
+            (0..8)
+                .map(|b| json!({"name": format!("F.{b}"), "transparent": {"bit": b, "field": "F"}}))
+                .collect::<Vec<_>>()
+        );
         assert!(parse(&wide).is_ok());
         wide["domains"]["d"]["fields"]["F"]["values"] = json!([256]);
         assert!(err(wide).contains("above bit 7"));

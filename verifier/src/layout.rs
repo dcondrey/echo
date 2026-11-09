@@ -1,17 +1,17 @@
 //! The oracle layout and the placement of committed columns (draft, "Oracle Layout" and
 //! "Domains, Columns and Forms").
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use binius_hash::StdHashSuite;
 use binius_iop::{
     basefold::compiler::BaseFoldVerifierCompiler,
     channel::{OracleSchedule, OracleSpec},
-    fri::{calculate_n_test_queries, ConstantArityStrategy},
+    fri::{ConstantArityStrategy, calculate_n_test_queries},
     merkle_tree::BinaryMerkleTreeScheme,
 };
 
 use crate::export::{Domain, Relation};
-use crate::{mask_cells, B128, DEGREE_2, DEGREE_5, LOG_PACKING, LOG_PAD, LOG_SLICE, SECURITY_BITS};
+use crate::{B128, DEGREE_2, DEGREE_5, LOG_PACKING, LOG_PAD, LOG_SLICE, SECURITY_BITS, mask_cells};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {

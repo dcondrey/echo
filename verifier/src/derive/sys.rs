@@ -67,7 +67,10 @@ impl Lin {
 
     /// The next-row form `x'`: every read at shift 1.
     pub fn nxt(&self) -> Lin {
-        assert!(self.t.iter().all(|&(_, s)| s == 0), "next of a shifted form");
+        assert!(
+            self.t.iter().all(|&(_, s)| s == 0),
+            "next of a shifted form"
+        );
         Lin {
             t: self.t.iter().map(|&(c, _)| (c, 1)).collect(),
             k: self.k,
@@ -75,7 +78,10 @@ impl Lin {
     }
 
     pub fn to_form(&self) -> crate::export::Form {
-        (self.t.iter().map(|&(c, s)| (c as usize, s)).collect(), self.k)
+        (
+            self.t.iter().map(|&(c, s)| (c as usize, s)).collect(),
+            self.k,
+        )
     }
 }
 
@@ -153,7 +159,10 @@ impl Sys {
 
     fn push(&mut self, name: String, kind: Kind) -> Lin {
         let at = self.names.len();
-        assert!(self.index.insert(name.clone(), at).is_none(), "column {name} twice");
+        assert!(
+            self.index.insert(name.clone(), at).is_none(),
+            "column {name} twice"
+        );
         self.names.push(name);
         self.kinds.push(kind);
         Lin::read(at)
@@ -176,7 +185,9 @@ impl Sys {
     }
 
     pub fn field(&mut self, name: &str, w: usize) -> Vec<Lin> {
-        (0..w).map(|i| self.commit(&format!("{name}.{i}"))).collect()
+        (0..w)
+            .map(|i| self.commit(&format!("{name}.{i}")))
+            .collect()
     }
 
     /// A public column that is 1 on rows `lo <= z < hi`; an empty range is stored as `(0, 0)`.

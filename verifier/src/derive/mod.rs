@@ -14,7 +14,7 @@ mod sys;
 
 use std::collections::{BTreeSet, HashMap};
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
 use crate::export::{Block, Chain, Descriptor, Domain, Field, Form, Lookup, Relation, Row0};
@@ -77,7 +77,10 @@ impl Shape {
     pub fn from_json(v: &Value) -> Result<Shape> {
         let obj = v.as_object().context("no shape object")?;
         for key in obj.keys() {
-            ensure!(SHAPE_KEYS.contains(&key.as_str()), "shape: unknown key {key}");
+            ensure!(
+                SHAPE_KEYS.contains(&key.as_str()),
+                "shape: unknown key {key}"
+            );
         }
         let get = |key: &str| -> Result<u64> {
             obj.get(key)
@@ -111,7 +114,11 @@ impl Shape {
             "C = {} is not a power of two in 64 ..= 2^24",
             self.c
         );
-        ensure!(self.f <= MAX_DOCUMENT, "|F| = {} exceeds {MAX_DOCUMENT}", self.f);
+        ensure!(
+            self.f <= MAX_DOCUMENT,
+            "|F| = {} exceeds {MAX_DOCUMENT}",
+            self.f
+        );
         ensure!(self.k >= 1, "step budget k = 0");
         let step = u128::from(self.k) * u128::from(self.e) + 4;
         ensure!(
@@ -197,10 +204,16 @@ fn ramp(n: u64, width: usize, offset: u64) -> RawField {
 /// The canonical encoding of a public array (draft, "Instance Data"): `(offset, upto, start,
 /// values)`.
 pub fn canonical_field(v: &[u64], width: usize) -> RawField {
-    let mask = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
+    let mask = if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    };
     let ramp_at = |z: usize, off: u64| (z as u64).wrapping_add(off) & mask;
     let mut offset = v.first().copied().unwrap_or(0);
-    let mut upto = (0..v.len()).find(|&z| v[z] != ramp_at(z, offset)).unwrap_or(v.len());
+    let mut upto = (0..v.len())
+        .find(|&z| v[z] != ramp_at(z, offset))
+        .unwrap_or(v.len());
     if upto < 64 {
         offset = 0;
         upto = 0;
@@ -221,7 +234,11 @@ pub fn canonical_field(v: &[u64], width: usize) -> RawField {
 /// The array a field stands for on `rows` rows.
 pub fn decode_field(f: &Field, rows: u64, width: usize) -> Result<Vec<u64>> {
     ensure!(f.upto <= rows, "field {}: ramp past the rows", f.name);
-    let mask = if width >= 64 { u64::MAX } else { (1u64 << width) - 1 };
+    let mask = if width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    };
     let mut v = vec![0u64; rows as usize];
     for (z, x) in v.iter_mut().enumerate().take(f.upto as usize) {
         *x = (z as u64).wrapping_add(f.offset) & mask;
@@ -270,7 +287,12 @@ fn instance_field(sh: &Shape, domain: &str, group: &str, n: u64) -> Field {
         ("dfa", "dfa") => (0, 0, 1, crate::statement::utf8_dfa_values()),
         ("lkpub", "csent") => {
             let csent = sh.c | ((1u64 << (BYTE_W + 1)) - 1) << WP;
-            canonical_field(&std::iter::once(csent).chain((1..n).map(|_| 0)).collect::<Vec<_>>(), WP + BYTE_W + 1)
+            canonical_field(
+                &std::iter::once(csent)
+                    .chain((1..n).map(|_| 0))
+                    .collect::<Vec<_>>(),
+                WP + BYTE_W + 1,
+            )
         }
         ("lkpub", "vtail") => {
             let vtail = sh.tail() | sh.f << WR | 1 << (WR + WP);
@@ -469,7 +491,11 @@ impl Derived {
                 .position(|d| d.name == dom)
                 .with_context(|| format!("no domain {dom}"))
         };
-        let mut take = |dom: &str, name: &str, width: usize, live: &dyn Fn(usize) -> bool| -> Result<()> {
+        let mut take = |dom: &str,
+                        name: &str,
+                        width: usize,
+                        live: &dyn Fn(usize) -> bool|
+         -> Result<()> {
             let di = find(&self.rel, dom)?;
             let ei = find(export, dom)?;
             let rows = self.rel.domains[di].rows();
@@ -484,8 +510,14 @@ impl Derived {
                 .find(|f| f.name == name)
                 .with_context(|| format!("{dom}: export has no field {name}"))?;
             let arr = decode_field(f, rows, width)?;
-            if let Some(z) = arr.iter().enumerate().position(|(z, &x)| x != 0 && !live(z)) {
-                bail!("{dom}: field {name} has a value at row {z}, which the statement leaves empty");
+            if let Some(z) = arr
+                .iter()
+                .enumerate()
+                .position(|(z, &x)| x != 0 && !live(z))
+            {
+                bail!(
+                    "{dom}: field {name} has a value at row {z}, which the statement leaves empty"
+                );
             }
             let canon = raw_field(name, canonical_field(&arr, width));
             ensure!(
@@ -519,7 +551,11 @@ pub fn compare(d: &Derived, export: &Relation) -> Result<()> {
     );
     for (i, (a, b)) in g.domains.iter().zip(&export.domains).enumerate() {
         let n = &a.name;
-        ensure!(a.name == b.name, "domain {i}: {} in the export, {n} derived", b.name);
+        ensure!(
+            a.name == b.name,
+            "domain {i}: {} in the export, {n} derived",
+            b.name
+        );
         ensure!(
             a.rows() == b.rows(),
             "domain {n}: {} rows in the export, {} derived",
@@ -573,14 +609,23 @@ pub fn compare(d: &Derived, export: &Relation) -> Result<()> {
                 let part = (0..3).find(|&p| ra[p] != rb[p]).unwrap_or(0);
                 let which = ["A", "B", "C"][part];
                 let (fa, fb) = (&ra[part], &rb[part]);
-                let what = if fa.0 == fb.0 { "constant bit" } else { "reads" };
+                let what = if fa.0 == fb.0 {
+                    "constant bit"
+                } else {
+                    "reads"
+                };
                 bail!(
                     "domain {n}: relation {r} ({:?}), operand {which}: {what} differs (export {fb:?}, derived {fa:?})",
                     d.rel_names[i][r]
                 );
             }
         }
-        ensure!(a.chain == b.chain, "domain {n}: chain differs ({:?} in the export, {:?} derived)", b.chain, a.chain);
+        ensure!(
+            a.chain == b.chain,
+            "domain {n}: chain differs ({:?} in the export, {:?} derived)",
+            b.chain,
+            a.chain
+        );
     }
     ensure!(
         g.lookups.len() == export.lookups.len(),
@@ -589,13 +634,39 @@ pub fn compare(d: &Derived, export: &Relation) -> Result<()> {
         g.lookups.len()
     );
     for (a, b) in g.lookups.iter().zip(&export.lookups) {
-        ensure!(a.name == b.name, "lookup {} in the export where {} is derived", b.name, a.name);
-        ensure!(a.sets.len() == b.sets.len(), "lookup {}: {} coordinate sets in the export, {} derived", a.name, b.sets.len(), a.sets.len());
+        ensure!(
+            a.name == b.name,
+            "lookup {} in the export where {} is derived",
+            b.name,
+            a.name
+        );
+        ensure!(
+            a.sets.len() == b.sets.len(),
+            "lookup {}: {} coordinate sets in the export, {} derived",
+            a.name,
+            b.sets.len(),
+            a.sets.len()
+        );
         for (s, (sa, sb)) in a.sets.iter().zip(&b.sets).enumerate() {
-            ensure!(sa.0 == sb.0, "lookup {}: set {s} is on another domain", a.name);
-            ensure!(sa.1.len() == sb.1.len(), "lookup {}: set {s} has {} coordinates, derived {}", a.name, sb.1.len(), sa.1.len());
+            ensure!(
+                sa.0 == sb.0,
+                "lookup {}: set {s} is on another domain",
+                a.name
+            );
+            ensure!(
+                sa.1.len() == sb.1.len(),
+                "lookup {}: set {s} has {} coordinates, derived {}",
+                a.name,
+                sb.1.len(),
+                sa.1.len()
+            );
             if let Some(c) = (0..sa.1.len()).find(|&c| sa.1[c] != sb.1[c]) {
-                bail!("lookup {}: set {s}, coordinate {c} differs (export {:?}, derived {:?})", a.name, sb.1[c], sa.1[c]);
+                bail!(
+                    "lookup {}: set {s}, coordinate {c} differs (export {:?}, derived {:?})",
+                    a.name,
+                    sb.1[c],
+                    sa.1[c]
+                );
             }
         }
         for side in 0..2 {
@@ -606,17 +677,32 @@ pub fn compare(d: &Derived, export: &Relation) -> Result<()> {
                 b.sides[side].len(),
                 a.sides[side].len()
             );
-            if let Some(j) = (0..a.sides[side].len()).find(|&j| a.sides[side][j] != b.sides[side][j]) {
-                bail!("lookup {}: side {side}, block {j} differs (export {:?}, derived {:?})", a.name, b.sides[side][j], a.sides[side][j]);
+            if let Some(j) =
+                (0..a.sides[side].len()).find(|&j| a.sides[side][j] != b.sides[side][j])
+            {
+                bail!(
+                    "lookup {}: side {side}, block {j} differs (export {:?}, derived {:?})",
+                    a.name,
+                    b.sides[side][j],
+                    a.sides[side][j]
+                );
             }
         }
-        ensure!(a.public == b.public, "lookup {}: public runs differ", a.name);
+        ensure!(
+            a.public == b.public,
+            "lookup {}: public runs differ",
+            a.name
+        );
     }
     if g.row0.terms != export.row0.terms {
         let at = (0..g.row0.terms.len().min(export.row0.terms.len()))
             .find(|&j| g.row0.terms[j] != export.row0.terms[j])
             .unwrap_or(0);
-        bail!("row-0 equations: terms differ ({} in the export, {} derived; first at {at})", export.row0.terms.len(), g.row0.terms.len());
+        bail!(
+            "row-0 equations: terms differ ({} in the export, {} derived; first at {at})",
+            export.row0.terms.len(),
+            g.row0.terms.len()
+        );
     }
     if g.row0.konst != export.row0.konst {
         let bad: Vec<u32> = g

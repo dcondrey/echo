@@ -18,7 +18,11 @@ fn assert_same(what: &str, reference: &[u8], got: &[u8]) {
             got.len()
         );
     }
-    assert_eq!(reference.len(), got.len(), "{what}: one proof is a prefix of the other");
+    assert_eq!(
+        reference.len(),
+        got.len(),
+        "{what}: one proof is a prefix of the other"
+    );
 }
 
 fn cfg(chunk_log: usize, accumulators: usize, keep: usize, stream_rounds: usize) -> Config {
@@ -52,8 +56,13 @@ fn paired_equality() {
         })
         .unwrap();
     let reference = reference_prove(&layout, &t, seed, &cells).unwrap();
-    verify_open(&layout, reference.proof.clone(), &cells, mask_claim(&t, &cells))
-        .expect("the reference proof verifies");
+    verify_open(
+        &layout,
+        reference.proof.clone(),
+        &cells,
+        mask_claim(&t, &cells),
+    )
+    .expect("the reference proof verifies");
     for (cs, k, keep, ks) in [
         (14, 1, 0, 4),
         (13, 1, 100, 2),
@@ -64,7 +73,11 @@ fn paired_equality() {
     ] {
         let p = lowmem_prove(&layout, &t, seed, &cells, cfg(cs, k, keep, ks)).unwrap();
         assert!(has_repeat(&p.finished.as_ref().unwrap().queries));
-        assert_same(&format!("l=14 cs={cs} k={k} keep={keep} ks={ks}"), &reference.proof, &p.proof);
+        assert_same(
+            &format!("l=14 cs={cs} k={k} keep={keep} ks={ks}"),
+            &reference.proof,
+            &p.proof,
+        );
     }
     for (l, cs, k, keep, ks) in [(15, 8, 4, 100, 4), (16, 10, 2, 0, 5), (16, 16, 1, 3, 4)] {
         let layout = Layout::new(l, 1).unwrap();

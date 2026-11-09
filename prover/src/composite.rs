@@ -6,12 +6,12 @@
 //! Transcript: statement bytes, the oracle root, then per multiset `gamma, alpha` and its GKR
 //! messages, then per zerocheck its messages, then the batch and the opening.
 
-use rand::{rngs::StdRng, RngExt, SeedableRng};
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 
 use super::*;
 use crate::{
-    gkr::{place_column, Cells, Column, Shape},
-    zerocheck::{Constraint, ZCells, ZeroShape, NOT_LAST},
+    gkr::{Cells, Column, Shape, place_column},
+    zerocheck::{Constraint, NOT_LAST, ZCells, ZeroShape},
 };
 
 const DOMAIN: &[u8] = b"ECHO-wave61-composite";

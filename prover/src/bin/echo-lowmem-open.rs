@@ -4,14 +4,15 @@
 //!        [--stream-rounds N] [--seed S] [--reference] [--no-verify]
 //! Builds a random `T`, runs commit, point, evaluation, ring switch, mask relation and finish
 //! through `lowmem` (or the upstream path with `--reference`), verifies, and prints JSON.
-use anyhow::{bail, ensure, Result};
+use anyhow::{Result, bail, ensure};
 use binius_field::Random;
 use binius_math::FieldBuffer;
 use echo_wave61_native_prover::{
+    B128, Layout, P,
     lowmem::{self, Config, MaskKind},
-    rusage, Layout, B128, P,
+    rusage,
 };
-use rand::{rngs::StdRng, SeedableRng};
+use rand::{SeedableRng, rngs::StdRng};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -33,7 +34,10 @@ fn main() -> Result<()> {
     let mut cfg = Config::default();
     let (mut reference, mut verify, mut seed) = (false, true, 1u64);
     while let Some(a) = args.next() {
-        let mut val = || args.next().ok_or_else(|| anyhow::anyhow!("{a} needs a value"));
+        let mut val = || {
+            args.next()
+                .ok_or_else(|| anyhow::anyhow!("{a} needs a value"))
+        };
         match a.as_str() {
             "--mask" => {
                 cfg.mask = match val()?.as_str() {

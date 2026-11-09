@@ -1,6 +1,6 @@
 //! The verifier of a masked sumcheck (draft, "Masked Sumcheck").
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use binius_field::Field;
 use binius_ip::channel::IPVerifierChannel;
 

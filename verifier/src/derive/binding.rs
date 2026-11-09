@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use super::domains::Q;
-use super::sys::{cat, cst, nxts, xors, zero, zeros, Lin, Sys};
-use super::{bitlen, size, Shape, BYTE_W, DFA_W, WE, WP, WR, WT};
+use super::sys::{Lin, Sys, cat, cst, nxts, xors, zero, zeros};
+use super::{BYTE_W, DFA_W, Shape, WE, WP, WR, WT, bitlen, size};
 use crate::export::PublicRun;
 
 pub const STATE: usize = 1600;
@@ -87,7 +87,11 @@ fn build_spec(
             coords: std::iter::once(Lin::constant(true)).chain(vec).collect(),
         })
         .collect();
-    Spec { name, table, queries }
+    Spec {
+        name,
+        table,
+        queries,
+    }
 }
 
 /// The queries the five first domains contribute, by source domain, and the table coordinates
@@ -120,7 +124,14 @@ pub fn attach(sh: &Shape, doms: &mut Doms, p: &Queries) -> Vec<Spec> {
     let ev_idx = se.tfield("lk.idx", WE);
     let mut ev_coords = ev_idx;
     ev_coords.extend([se.lin("kind.obs"), se.lin("kind.rep")]);
-    for (k, w) in [("cr", WR), ("ck", WP), ("removed", WP), ("B", WP), ("L", WP), ("j", WP)] {
+    for (k, w) in [
+        ("cr", WR),
+        ("ck", WP),
+        ("removed", WP),
+        ("B", WP),
+        ("L", WP),
+        ("j", WP),
+    ] {
         ev_coords.extend((0..w).map(|i| se.lin(&format!("{k}.{i}"))));
     }
     ev_coords.extend(["flag", "has_sel", "foc"].map(|x| se.lin(x)));
@@ -140,7 +151,8 @@ pub fn attach(sh: &Shape, doms: &mut Doms, p: &Queries) -> Vec<Spec> {
     let v_fb = doms["fbyte"].lin("ACTIVE");
 
     // the queries, in the order STEP, FINAL, FBYTE, EVENT, CONTENT
-    let mut queries: HashMap<&'static str, Vec<(&'static str, Option<Lin>, Vec<Lin>)>> = HashMap::new();
+    let mut queries: HashMap<&'static str, Vec<(&'static str, Option<Lin>, Vec<Lin>)>> =
+        HashMap::new();
     let mut push = |dom: &'static str, qs: &[Q]| {
         for q in qs {
             queries
@@ -155,7 +167,11 @@ pub fn attach(sh: &Shape, doms: &mut Doms, p: &Queries) -> Vec<Spec> {
     push("event", &p.event);
     push("content", &p.content);
 
-    let tables: Vec<(&'static str, Vec<(&'static str, Lin, Vec<Lin>)>, Option<usize>)> = vec![
+    let tables: Vec<(
+        &'static str,
+        Vec<(&'static str, Lin, Vec<Lin>)>,
+        Option<usize>,
+    )> = vec![
         ("EVENT", vec![("event", v_ev, ev_coords)], None),
         (
             "CONTENT",
@@ -187,10 +203,7 @@ pub struct Chain {
     pub fin: &'static str,
 }
 
-pub fn build_binding(
-    sh: &Shape,
-    doms: &mut Doms,
-) -> (Vec<Spec>, Vec<Chain>, Vec<Equation>) {
+pub fn build_binding(sh: &Shape, doms: &mut Doms) -> (Vec<Spec>, Vec<Chain>, Vec<Equation>) {
     let (e_cnt, c) = (sh.e, sh.c);
     // RBLK: the record chain
     let n_r = sh.rb;
@@ -273,8 +286,12 @@ pub fn build_binding(
     let bb = sk.field("b", w_b);
     let ee = sk.field("end", WP);
     let qq = sk.field("q", 8);
-    let hb: Vec<Lin> = (0..4).flat_map(|i| sk.tfield(&format!("h{i}"), 64)).collect();
-    let gb: Vec<Lin> = (0..4).flat_map(|i| sk.tfield(&format!("g{i}"), 64)).collect();
+    let hb: Vec<Lin> = (0..4)
+        .flat_map(|i| sk.tfield(&format!("h{i}"), 64))
+        .collect();
+    let gb: Vec<Lin> = (0..4)
+        .flat_map(|i| sk.tfield(&format!("g{i}"), 64))
+        .collect();
     for i in 0..4 {
         sk.tfield(&format!("sess{i}"), 64);
     }
@@ -345,7 +362,9 @@ pub fn build_binding(
     rec_obs.extend(u24(se, "s3", &obs));
     rec_obs.extend(zeros(24));
     assert!(rec_rep.len() == REC_BITS && rec_obs.len() == REC_BITS);
-    let e_idx: Vec<Vec<Lin>> = (0..SLOTS).map(|j| se.tfield(&format!("rk.i{j}"), WE)).collect();
+    let e_idx: Vec<Vec<Lin>> = (0..SLOTS)
+        .map(|j| se.tfield(&format!("rk.i{j}"), WE))
+        .collect();
 
     // CONTENT additions
     let sc = doms.get_mut("content").unwrap();
@@ -360,7 +379,12 @@ pub fn build_binding(
     let (inc, _) = sc.add(&ct, &cst(1, 8), &zero(), "ct+1");
     sc.eq_gated(&wrap, &nxts(&ct), &cst(0, 8), "ct wrap");
     sc.eq_gated(&nxt_act.x(&wrap), &nxts(&ct), &inc, "ct step");
-    let (cbs, _) = sc.add(&cb, &cat(&[&[at.clone()], &zeros(w_b - 1)]), &zero(), "cb+at");
+    let (cbs, _) = sc.add(
+        &cb,
+        &cat(&[&[at.clone()], &zeros(w_b - 1)]),
+        &zero(),
+        "cb+at",
+    );
     sc.eq_gated(&nxt_act, &nxts(&cb), &cbs, "cb step");
 
     let fin_domain = || {
@@ -410,11 +434,7 @@ pub fn build_binding(
             (
                 "cblk",
                 Some(actc.clone()),
-                cat(&[
-                    &ck_idx_c,
-                    &cst(t as u64, 8),
-                    &c_blk[8 * t..8 * t + 8],
-                ]),
+                cat(&[&ck_idx_c, &cst(t as u64, 8), &c_blk[8 * t..8 * t + 8]]),
             )
         })
         .collect();
@@ -481,13 +501,19 @@ pub fn build_binding(
                 eqs.push((vec![gterm, ("ckpt", col)], false));
             } else if byte < L0_AT {
                 eqs.push((
-                    vec![gterm, ("cblk", cblk_block + 8 * (byte - BLIND_AT + CBLIND_AT) + i)],
+                    vec![
+                        gterm,
+                        ("cblk", cblk_block + 8 * (byte - BLIND_AT + CBLIND_AT) + i),
+                    ],
                     false,
                 ));
             } else if byte < L0_AT + 4 {
                 let j = 8 * (byte - L0_AT) + i;
                 if j < WP {
-                    eqs.push((vec![gterm, ("event", event.col_index(&format!("L.{j}")))], false));
+                    eqs.push((
+                        vec![gterm, ("event", event.col_index(&format!("L.{j}")))],
+                        false,
+                    ));
                 } else {
                     eqs.push((vec![gterm], false));
                 }
@@ -495,15 +521,24 @@ pub fn build_binding(
                 eqs.push((vec![gterm], false));
             }
             if byte < TAG_LEN {
-                eqs.push((vec![("cblk", cblk_block + bit)], CONTENT_TAG[byte] >> i & 1 == 1));
+                eqs.push((
+                    vec![("cblk", cblk_block + bit)],
+                    CONTENT_TAG[byte] >> i & 1 == 1,
+                ));
             } else if byte >= CBLIND_AT + 32 {
                 eqs.push((vec![("cblk", cblk_block + bit)], false));
             }
         }
     }
     let chains = vec![
-        Chain { domain: "rblk", fin: "rfin" },
-        Chain { domain: "cblk", fin: "cfin" },
+        Chain {
+            domain: "rblk",
+            fin: "rfin",
+        },
+        Chain {
+            domain: "cblk",
+            fin: "cfin",
+        },
     ];
     (specs, chains, eqs)
 }
@@ -583,7 +618,11 @@ pub fn memory_spec(sh: &Shape, doms: &Doms) -> Memory {
         .collect();
     head_v.extend(bits_of(tail, WR).into_iter().map(|b| pick(false, b)));
     head_v.push(Lin::constant(true));
-    let mut cell0_v: Vec<Lin> = tail_v.iter().zip(&free).map(|(&t, &f)| pick(t, f)).collect();
+    let mut cell0_v: Vec<Lin> = tail_v
+        .iter()
+        .zip(&free)
+        .map(|(&t, &f)| pick(t, f))
+        .collect();
     for i in 0..WP {
         cell0_v[WP + i] = l0[i].x(&pick(false, free[WP + i]));
     }

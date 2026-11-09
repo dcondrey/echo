@@ -1,18 +1,18 @@
 //! The verifier of a packed relation proof, in the draft's message order.
 
-use anyhow::{anyhow, ensure, Result};
-use binius_field::{arithmetic_traits::InvertOrZero, Field};
+use anyhow::{Result, anyhow, ensure};
+use binius_field::{Field, arithmetic_traits::InvertOrZero};
 use binius_hash::{StdDigest, StdHashSuite};
 use binius_iop::channel::IOPVerifierChannel;
 use binius_ip::channel::IPVerifierChannel;
-use binius_transcript::{fiat_shamir::HasherChallenger, VerifierTranscript};
+use binius_transcript::{VerifierTranscript, fiat_shamir::HasherChallenger};
 use binius_verifier::ring_switch as rs_verify;
 
 use std::rc::Rc;
 
 use crate::andcheck;
 use crate::chain;
-use crate::claims::{batched_weight, Claim, Columns};
+use crate::claims::{Claim, Columns, batched_weight};
 use crate::device;
 use crate::export::Relation;
 use crate::layout::{and_cells, log_constraints, place, tree_cells};
@@ -20,8 +20,8 @@ use crate::lookup;
 use crate::public::RowPoint;
 use crate::statement::{description_bytes, statement_bytes};
 use crate::sumcheck;
-use crate::tree::{verify_tree, TreeCells};
-use crate::{eq_index, mask_weights, B128, DEGREE_2, LOG_PACKING, LOG_PAD};
+use crate::tree::{TreeCells, verify_tree};
+use crate::{B128, DEGREE_2, LOG_PACKING, LOG_PAD, eq_index, mask_weights};
 use sha2::{Digest, Sha256};
 
 type Challenger = HasherChallenger<StdDigest>;

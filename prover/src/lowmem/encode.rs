@@ -24,8 +24,8 @@
 
 use binius_field::{Field, PackedField};
 use binius_math::{
-    ntt::{domain_context::GaoMateerOnTheFly, DomainContext},
     FieldBuffer,
+    ntt::{DomainContext, domain_context::GaoMateerOnTheFly},
 };
 use binius_utils::rayon::prelude::*;
 
@@ -479,11 +479,11 @@ fn axpy_in_place(pi: &mut [B128], om: &[B128], gamma: B128) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{commit_order, lowmem::mask::MaskKind, prover_ntt, Layout};
+    use crate::{Layout, commit_order, lowmem::mask::MaskKind, prover_ntt};
     use binius_compute::GlobalAllocator;
     use binius_field::Random;
-    use binius_iop_prover::fri::{encode_masked, MaskedCodeword};
-    use rand::{rngs::StdRng, SeedableRng};
+    use binius_iop_prover::fri::{MaskedCodeword, encode_masked};
+    use rand::{SeedableRng, rngs::StdRng};
 
     /// The copy path of `Src::read_pi` yields what the packed-field iterator yields, at unaligned
     /// starts and across run boundaries.
@@ -494,7 +494,11 @@ mod tests {
         let vals: Vec<B128> = (0..1usize << l).map(|_| B128::random(&mut rng)).collect();
         let t = FieldBuffer::<P>::from_values(&vals);
         let mask = MaskSource::draw(MaskKind::Stream, &mut rng, l);
-        let src = Src { t: &t, mask: &mask, l };
+        let src = Src {
+            t: &t,
+            mask: &mask,
+            l,
+        };
         let h = high(l);
         for (w0, len) in [(0usize, 1usize << l), (5, 9000), (4090, 20), (4096, 4096)] {
             let mut got = vec![B128::ZERO; len];
@@ -539,21 +543,37 @@ mod tests {
             l,
         };
         let gamma = B128::from(0x1234_5678_9abc_def0_1111u128);
-        for (cs, hs) in [(2usize, vec![0, 3, 12]), (3, vec![1, 5]), (7, vec![0, 2, 7]), (12, vec![1, 2]), (14, vec![0])] {
+        for (cs, hs) in [
+            (2usize, vec![0, 3, 12]),
+            (3, vec![1, 5]),
+            (7, vec![0, 2, 7]),
+            (12, vec![1, 2]),
+            (14, vec![0]),
+        ] {
             let code = Code::new(l, 1, cs);
             for h in hs {
                 let h = code.group_log(1 << h);
                 let (mut ws, mut ws2) = (Workspace::default(), Workspace::default());
                 for group in 0..code.n_chunks() >> h {
                     code.encode_group(&mut ws, Input::Masked(src), group, h, Which::Pair);
-                    code.encode_group(&mut ws2, Input::Masked(src), group, h, Which::PiPrime(gamma));
+                    code.encode_group(
+                        &mut ws2,
+                        Input::Masked(src),
+                        group,
+                        h,
+                        Which::PiPrime(gamma),
+                    );
                     for a in 0..1usize << h {
                         let (o, o2) = (ws.chunk(a), ws2.chunk(a));
                         let g = (group << h) + a;
                         for u in 0..code.chunk_len() {
                             let pos = g << cs | u;
                             assert_eq!(o.pi[u], expect[2 * pos], "pi cs={cs} h={h} g={g} u={u}");
-                            assert_eq!(o.om[u], expect[2 * pos + 1], "om cs={cs} h={h} g={g} u={u}");
+                            assert_eq!(
+                                o.om[u],
+                                expect[2 * pos + 1],
+                                "om cs={cs} h={h} g={g} u={u}"
+                            );
                             let p = expect[2 * pos];
                             let q = expect[2 * pos + 1];
                             assert_eq!(o2.pi[u], p + gamma * (p + q), "pi' cs={cs} h={h}");

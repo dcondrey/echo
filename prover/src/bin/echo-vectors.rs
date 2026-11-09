@@ -14,15 +14,22 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn main() -> Result<()> {
-    let out = std::env::args().nth(1).context("usage: echo-vectors OUT.json")?;
+    let out = std::env::args()
+        .nth(1)
+        .context("usage: echo-vectors OUT.json")?;
     let layout = toy_layout()?;
     let st = toy_statement();
     let mut vectors = Vec::new();
     let mut valid = Vec::new();
-    for (name, fault) in [("valid", Fault::None), ("multiset-fault", Fault::Multiset), ("constraint-fault", Fault::Constraint)] {
+    for (name, fault) in [
+        ("valid", Fault::None),
+        ("multiset-fault", Fault::Multiset),
+        ("constraint-fault", Fault::Constraint),
+    ] {
         let t = toy_oracle(&layout, 1, fault)?;
         let proof = prove(&layout, &t, &st, StdRng::seed_from_u64(2))?;
-        let verdict = verify(&layout, &st, proof.clone()).map_or_else(|e| format!("reject: {e}"), |()| "accept".into());
+        let verdict = verify(&layout, &st, proof.clone())
+            .map_or_else(|e| format!("reject: {e}"), |()| "accept".into());
         if fault == Fault::None {
             valid = proof.clone();
         }
@@ -31,7 +38,8 @@ fn main() -> Result<()> {
     for at in [32, valid.len() / 2, valid.len() - 1] {
         let mut proof = valid.clone();
         proof[at] ^= 1;
-        let verdict = verify(&layout, &st, proof.clone()).map_or_else(|e| format!("reject: {e}"), |()| "accept".into());
+        let verdict = verify(&layout, &st, proof.clone())
+            .map_or_else(|e| format!("reject: {e}"), |()| "accept".into());
         vectors.push(json!({"name": format!("valid-with-byte-{at}-flipped"), "flip": at, "verdict": verdict}));
     }
     let doc = json!({

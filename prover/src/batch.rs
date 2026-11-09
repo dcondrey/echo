@@ -18,7 +18,7 @@
 use std::ops::Range;
 
 use binius_field::{
-    arithmetic_traits::InvertOrZero, packed_extension, BinaryField1b, ExtensionField,
+    BinaryField1b, ExtensionField, arithmetic_traits::InvertOrZero, packed_extension,
 };
 use binius_iop::channel::IOPVerifierChannel;
 use binius_iop_prover::channel::IOPProverChannel;
@@ -696,7 +696,10 @@ impl ElemStream {
         r_bits: &[B128],
     ) -> Self {
         let log_chunk = log_chunk.min(log_elems);
-        assert!(n_stream <= log_chunk, "a chunk cannot stream {n_stream} rounds");
+        assert!(
+            n_stream <= log_chunk,
+            "a chunk cannot stream {n_stream} rounds"
+        );
         let eqs = terms
             .par_iter()
             .map(|(t, _)| (!t.elem_point.is_empty()).then(|| EqIndex::new(&t.elem_point)))
@@ -726,7 +729,14 @@ impl ElemStream {
     }
 
     /// `T'` and `W` on chunk `c`, folded by `cs` into `t[..m]` and `w[..m]`; returns `m`.
-    fn folded(&self, oracle: &FieldBuffer<P>, c: usize, cs: &[B128], t: &mut [B128], w: &mut [B128]) -> usize {
+    fn folded(
+        &self,
+        oracle: &FieldBuffer<P>,
+        c: usize,
+        cs: &[B128],
+        t: &mut [B128],
+        w: &mut [B128],
+    ) -> usize {
         let base = c << self.log_chunk;
         for (i, v) in t.iter_mut().enumerate() {
             let u = u128::from(oracle.get(base + i));
@@ -740,9 +750,7 @@ impl ElemStream {
         w.fill(B128::ZERO);
         for &(ti, start, end, ak) in &self.buckets[c] {
             for i in start.max(base)..end.min(base + w.len()) {
-                w[i - base] += self.eqs[ti]
-                    .as_ref()
-                    .map_or(ak, |e| ak * e.at(i - start));
+                w[i - base] += self.eqs[ti].as_ref().map_or(ak, |e| ak * e.at(i - start));
             }
         }
         let mut len = t.len();

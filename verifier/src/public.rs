@@ -1,8 +1,8 @@
 //! Public columns: their words from the descriptors, and their bit multilinears, evaluated word
 //! by word (draft, "Domains, Columns and Forms").
 
-use crate::export::{Descriptor, Domain, Field};
 use crate::B128;
+use crate::export::{Descriptor, Domain, Field};
 use binius_field::Field as _;
 
 /// The value of a field on row `z`.

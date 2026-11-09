@@ -12,17 +12,13 @@
 //!   `eq(p, b - 1) = (1 + p_t) prod_(s<t) p_s eq(p_(t+1..), b >> (t + 1))` for `b = 2^t (mod 2^(t+1))`.
 
 use crate::{
-    batch::{BitPart, ClaimSpec, Term},
     B128,
+    batch::{BitPart, ClaimSpec, Term},
 };
 use binius_field::Field;
 
 fn eq1(p: B128, bit: usize) -> B128 {
-    if bit == 1 {
-        p
-    } else {
-        B128::ONE + p
-    }
+    if bit == 1 { p } else { B128::ONE + p }
 }
 
 fn block(offset: usize, lb: usize) -> ClaimSpec {
@@ -109,7 +105,7 @@ pub fn pack_words(words: &[u64]) -> Vec<B128> {
 #[cfg(test)]
 mod tests {
     use binius_math::FieldBuffer;
-    use rand::{rngs::StdRng, RngExt, SeedableRng};
+    use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     use super::*;
     use crate::batch::eq_index;

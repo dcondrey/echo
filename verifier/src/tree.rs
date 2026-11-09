@@ -1,14 +1,14 @@
 //! The verifier of a masked product tree's layers (draft, "Masked Lookup Tree" and "Masked
 //! Product GKR").
 
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{Result, anyhow, ensure};
 use binius_field::Field;
 use binius_ip::channel::IPVerifierChannel;
 
 use crate::claims::Claim;
 use crate::layout::{layer_vars, mask_cells_of_layer};
 use crate::sumcheck;
-use crate::{eq, mask_weights, B128, DEGREE_5};
+use crate::{B128, DEGREE_5, eq, mask_weights};
 
 /// A tree's mask cells: `delta`, the staircases `g_j`, then `R_j` (`r[0]` unused).
 pub struct TreeCells {

@@ -267,10 +267,7 @@ impl Abar {
                 *o = cols.iter().fold(0, |acc, col| acc ^ col[b]);
             }
         });
-        Self {
-            lb: inp.lb,
-            words,
-        }
+        Self { lb: inp.lb, words }
     }
 
     fn col(&self, c: usize) -> &[u64] {
@@ -298,10 +295,7 @@ impl Abar {
                 *o = ops.out(b);
             }
         });
-        Cols {
-            lb: self.lb,
-            words,
-        }
+        Cols { lb: self.lb, words }
     }
 }
 
@@ -606,7 +600,15 @@ impl Source {
                     let mut acc = [B128::ZERO; 6];
                     for i in 0..len / 2 {
                         let (x, y) = (rows[2 * i], rows[2 * i + 1]);
-                        pair_terms(&mut acc, k0, self.r_op, x, y, self.e[2 * i], self.e[2 * i + 1]);
+                        pair_terms(
+                            &mut acc,
+                            k0,
+                            self.r_op,
+                            x,
+                            y,
+                            self.e[2 * i],
+                            self.e[2 * i + 1],
+                        );
                     }
                     acc.map(|v| v * self.kappa[c])
                 })
@@ -1299,7 +1301,11 @@ mod tests {
         for spacing in [1, 2, 3, 4, 5, ROUNDS, ROUNDS + 1] {
             let mut states = States::new(chain.input_cols(), spacing);
             for t in (0..ROUNDS).rev() {
-                assert_eq!(states.abar(t).words, Abar::of(&layers[t]).words, "{spacing} {t}");
+                assert_eq!(
+                    states.abar(t).words,
+                    Abar::of(&layers[t]).words,
+                    "{spacing} {t}"
+                );
             }
         }
     }
@@ -1331,9 +1337,21 @@ mod tests {
     #[test]
     fn streamed_layers_prove_the_stored_transcript() {
         let want = [
-            (2, 5, "f876a4bd336e182c226dab2f6662e14024fc092194f6426ec744dff5f45916ec"),
-            (3, 11, "08f545ae58ce9892a7dcb622f13fcb61ca32cbdf82c90e8ff3b28257cd67dcce"),
-            (4, 12, "e3fc8213b8a63972641ebeaac62ff3b328f3ece5a68223b427b1ebc7af797cad"),
+            (
+                2,
+                5,
+                "f876a4bd336e182c226dab2f6662e14024fc092194f6426ec744dff5f45916ec",
+            ),
+            (
+                3,
+                11,
+                "08f545ae58ce9892a7dcb622f13fcb61ca32cbdf82c90e8ff3b28257cd67dcce",
+            ),
+            (
+                4,
+                12,
+                "e3fc8213b8a63972641ebeaac62ff3b328f3ece5a68223b427b1ebc7af797cad",
+            ),
         ];
         for (lb, seed, digest) in want {
             let (chain, _, cols, cells_base, oracle) = setup(lb, seed);
@@ -1343,7 +1361,14 @@ mod tests {
                 for spacing in [1, 3, 4, ROUNDS, ROUNDS + 5] {
                     let limits = Limits { table_log, spacing };
                     let mut pt = ProverTranscript::new(Challenger::default());
-                    prove_with(&mut pt, &oracle, &cols, cells_base, chain.input_cols(), limits);
+                    prove_with(
+                        &mut pt,
+                        &oracle,
+                        &cols,
+                        cells_base,
+                        chain.input_cols(),
+                        limits,
+                    );
                     let got = sha2::Sha256::digest(pt.finalize());
                     let got: String = got.iter().map(|b| format!("{b:02x}")).collect();
                     assert_eq!(got, digest, "lb {lb} limits {limits:?}");

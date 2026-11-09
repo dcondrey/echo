@@ -56,7 +56,15 @@ pub fn parse(v: &Value) -> Result<Device> {
 /// value `g`, and its final byte is set.
 pub fn message(session: &[u8; 32], k: u32, h: &[u8; 32], g: Option<&[u8; 32]>) -> Vec<u8> {
     let tail: &[u8] = g.map_or(&[], |g| g);
-    [TAG, session, &k.to_le_bytes(), &[u8::from(g.is_some())], h, tail].concat()
+    [
+        TAG,
+        session,
+        &k.to_le_bytes(),
+        &[u8::from(g.is_some())],
+        h,
+        tail,
+    ]
+    .concat()
 }
 
 /// The 32-byte value whose little-endian 64-bit words are row `k` of the fields `name0 ..

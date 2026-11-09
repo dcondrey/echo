@@ -2,8 +2,8 @@
 //! `build_step`, `build_event`, `build_content`, `build_final` and `build_scalars` of the
 //! reference program, in its order of gadget calls.
 
-use super::sys::{cat, cst, nxts, one, xor_all, xors, zero, Lin, Sys};
-use super::{Shape, BYTE_W, DFA_W, MAX_DOCUMENT, MAX_INSERTED, WE, WP, WR, WT};
+use super::sys::{Lin, Sys, cat, cst, nxts, one, xor_all, xors, zero};
+use super::{BYTE_W, DFA_W, MAX_DOCUMENT, MAX_INSERTED, Shape, WE, WP, WR, WT};
 
 /// A lookup query: the lookup's name, its gate (`None` is ungated) and the coordinate list
 /// without the leading constant 1.
@@ -87,12 +87,13 @@ pub fn build_step(sh: &Shape) -> Step {
         .iter()
         .map(|&(k, w)| s.field(&format!("ev.{k}"), w))
         .collect();
-    let (ev_cr, ev_ck, ev_removed, ev_b, ev_l, ev_j) = (
-        &evn[0], &evn[1], &evn[2], &evn[3], &evn[4], &evn[5],
-    );
+    let (ev_cr, ev_ck, ev_removed, ev_b, ev_l, ev_j) =
+        (&evn[0], &evn[1], &evn[2], &evn[3], &evn[4], &evn[5]);
     let flag = s.commit("ev.flag");
     let has_sel = s.commit("ev.has_sel");
-    let sv: Vec<Vec<Lin>> = (0..4).map(|i| s.field(&format!("ev.s{i}"), SW[i])).collect();
+    let sv: Vec<Vec<Lin>> = (0..4)
+        .map(|i| s.field(&format!("ev.s{i}"), SW[i]))
+        .collect();
     let foc = s.commit("ev.foc");
     let nz_l = s.commit("ev.nzL");
     let fd_ev = s.commit("ev.fd");
@@ -161,7 +162,10 @@ pub fn build_step(sh: &Shape) -> Step {
     let nat_len = s.nonzero(&rv[1].iter().map(Lin::not).collect::<Vec<_>>(), "len!=NONE");
     s.relate("len nat", &gnh, &nat_len.not());
     s.relate("live", &gpos, &rv3.not());
-    let nat_base = s.nonzero(&rv[0].iter().map(Lin::not).collect::<Vec<_>>(), "base!=NONE");
+    let nat_base = s.nonzero(
+        &rv[0].iter().map(Lin::not).collect::<Vec<_>>(),
+        "base!=NONE",
+    );
     s.relate("base nat", &gpos.x(&sel[DEL]), &nat_base.not());
     let eqk = s.nonzero(&dlen, "nz len-k").not();
     let (base_k, base_k_cy) = s.add(&rv[0], &pk, &zero(), "base+k");
@@ -216,12 +220,7 @@ pub fn build_step(sh: &Shape) -> Step {
     let byte3 = content_slot(&mut s, &mut qs, c, &hitg, &dba, &dba_cy, "dbyte");
 
     let same = xor_all([&sel[SA], &sel[SF], &sel[PAD], &sel[CUT], &cs]);
-    s.eq_gated(
-        &same.x(&cs).x(&dk).x(&sel[LINK]),
-        &wv[0],
-        &rv[0],
-        "wv0=rv0",
-    );
+    s.eq_gated(&same.x(&cs).x(&dk).x(&sel[LINK]), &wv[0], &rv[0], "wv0=rv0");
     s.eq_gated(
         &cs,
         &cat(&[&wv[1], &wv[2], &[wv3.clone()]]),
@@ -232,11 +231,7 @@ pub fn build_step(sh: &Shape) -> Step {
     s.eq_gated(&same.x(&dk).x(&ds), &wv[2], &rv[2], "wv2=rv2");
     s.relate("wv3=rv3", &same.x(&sel[LINK]), &wv3.x(&rv3));
     s.relate("kill wv3", &dk, &wv3);
-    s.relate(
-        "live wv3",
-        &ds.x(&sel[SAL]).x(&sel[IAL]),
-        &wv3.not(),
-    );
+    s.relate("live wv3", &ds.x(&sel[SAL]).x(&sel[IAL]), &wv3.not());
     let sal_n = sel[SAL].nxt();
     s.eq_gated(&sal_n, &nxts(&wv[0]), &base_k, "SAL wv0");
     s.eq_gated(&sal_n, &nxts(&wv[1]), &dlen, "SAL wv1");
@@ -320,7 +315,12 @@ pub fn build_step(sh: &Shape) -> Step {
     }
     s.relate("next fresh", &nl, &fresh.nxt().x(&nf));
     s.eq_gated(&nl, &nxts(&e), &ne, "next e");
-    let (nctr, _) = s.add(&counter, &cst(0, WR), &sel[SAL].x(&sel[IAL]), "counter+alloc");
+    let (nctr, _) = s.add(
+        &counter,
+        &cst(0, WR),
+        &sel[SAL].x(&sel[IAL]),
+        "counter+alloc",
+    );
     s.eq_gated(&nl, &nxts(&counter), &nctr, "next counter");
     let qs_ = s.product(&nl, &cs, "NL*cs");
     let qr = s.product(&nl, &sel[CUT].x(&cs).x(&dk), "NL*(cut no split|kill)");
@@ -339,7 +339,10 @@ pub fn build_step(sh: &Shape) -> Step {
     let last = s.rng("LAST", s.n - 1, s.n);
     s.relate("last PAD", &last, &sel[PAD].not());
     s.eq_gated(&last, &e, &cst(e_cnt + 1, WE), "last e");
-    Step { sys: s, queries: qs }
+    Step {
+        sys: s,
+        queries: qs,
+    }
 }
 
 pub struct Event {
@@ -375,7 +378,11 @@ pub fn build_event(sh: &Shape) -> Event {
     s.relate("boundary done", &done, &k_done.not());
     s.relate("record kind", &rec, &k_obs.x(k_rep).not());
     s.relate("obs rep exclusive", k_obs, k_rep);
-    s.relate("selection present", &k_init.x(k_obs).x(k_rep), &has_sel.not());
+    s.relate(
+        "selection present",
+        &k_init.x(k_obs).x(k_rep),
+        &has_sel.not(),
+    );
     s.eq_gated(
         &first,
         &cat(&[&sv[0], &sv[1], &sv[2], &sv[3], &[foc.clone()]]),
@@ -456,7 +463,11 @@ pub fn build_event(sh: &Shape) -> Event {
     let take = s.product(&recn, &gln.x(&keep_e), "end.take");
     s.eq_gated(&take, &nxts(&endc), &bln, "end take");
     s.eq_gated(&recn.x(&take), &nxts(&endc), &endc, "end keep");
-    Event { sys: s, docc, queries: qs }
+    Event {
+        sys: s,
+        docc,
+        queries: qs,
+    }
 }
 
 pub struct Content {
@@ -520,7 +531,11 @@ pub fn build_final(sh: &Shape) -> Final {
     let view_table = cat(&[&cell_id, &o, &[elig.clone()]]);
     let fin_q = vec![
         q("VIEW", Some(elig.clone()), cat(&[&v[2], &ol, &[one()]])),
-        q("VIEW", Some(head_row.clone()), cat(&[&v[2], &cst(0, WP), &[one()]])),
+        q(
+            "VIEW",
+            Some(head_row.clone()),
+            cat(&[&v[2], &cst(0, WP), &[one()]]),
+        ),
         q("FB", Some(elig.clone()), cat(&[&o, &v[0], &[one()]])),
     ];
     let tot_c = s.field("acc_len", WP);
@@ -598,6 +613,7 @@ pub fn build_scalars(sh: &Shape, ev: &mut Event) {
         let gate = se.product(&last, &not_head, &format!("sel{j}.gate"));
         let (rank, ge) = se.sub(&cst(p, WP), &k, &format!("sel{j}.P-k"));
         se.relate(&format!("sel{j} no underflow"), &gate, &ge.not());
-        ev.queries.push(q("VIEW", Some(gate), cat(&[&cell, &rank, &[one()]])));
+        ev.queries
+            .push(q("VIEW", Some(gate), cat(&[&cell, &rank, &[one()]])));
     }
 }

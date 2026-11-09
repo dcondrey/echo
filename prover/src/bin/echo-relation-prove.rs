@@ -13,7 +13,7 @@
 
 use std::{collections::HashMap, time::Instant};
 
-use anyhow::{anyhow, bail, ensure, Context, Result};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use binius_core::{
     constraint_system::{AndConstraint, ConstraintSystem, Operand, ShiftedValueIndex, ValueIndex},
     word::Word,
@@ -21,9 +21,9 @@ use binius_core::{
 use binius_hash::sha256::Sha256HashSuite;
 use binius_prover::{OptimalPackedB128, Prover};
 use binius_verifier::{
+    Verifier,
     config::StdChallenger,
     transcript::{ProverTranscript, VerifierTranscript},
-    Verifier,
 };
 use serde_json::Value;
 
@@ -105,7 +105,9 @@ fn main() -> Result<()> {
     );
     let domains = doc["domains"].as_object().context("domains")?;
     let bin = match doc["words_file"].as_str() {
-        Some(f) => Some(std::fs::read(std::path::Path::new(&args[0]).with_file_name(f))?),
+        Some(f) => Some(std::fs::read(
+            std::path::Path::new(&args[0]).with_file_name(f),
+        )?),
         None => None,
     };
     let chosen: Vec<String> = if args.len() > 1 {
@@ -125,12 +127,22 @@ fn main() -> Result<()> {
             .get(name)
             .ok_or_else(|| anyhow!("no domain {name}"))?;
         let n_words = d["rows"].as_u64().context("rows")? as usize / 64;
-        for (c, col) in d["columns"].as_array().context("columns")?.iter().enumerate() {
+        for (c, col) in d["columns"]
+            .as_array()
+            .context("columns")?
+            .iter()
+            .enumerate()
+        {
             let ws: Vec<Word> = match &bin {
                 Some(b) => {
                     let off = d["word_offsets"][c].as_u64().context("word offset")? as usize;
-                    let bytes = b.get(off * 8..(off + n_words) * 8).context("words file too short")?;
-                    bytes.chunks_exact(8).map(|x| Word(u64::from_le_bytes(x.try_into().unwrap()))).collect()
+                    let bytes = b
+                        .get(off * 8..(off + n_words) * 8)
+                        .context("words file too short")?;
+                    bytes
+                        .chunks_exact(8)
+                        .map(|x| Word(u64::from_le_bytes(x.try_into().unwrap())))
+                        .collect()
                 }
                 None => d["words"][c]
                     .as_array()
@@ -214,19 +226,20 @@ fn main() -> Result<()> {
     verifier.verify(witness.inout(), &mut vt)?;
     vt.finalize()?;
     let verify_s = t2.elapsed().as_secs_f64();
-	// control at proof level: the flipped witness must not yield an accepted proof
-	let mut bad = ctl.private.clone();
-	bad.resize(n_private, Word(0));
-	let bad_witness = verifier.constraint_system().value_vec_from_data(&[], &bad);
-	let control_rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
-		let mut pt = ProverTranscript::new(StdChallenger::default());
-		prover.prove(&bad_witness, &mut pt)?;
-		let mut vt = VerifierTranscript::new(StdChallenger::default(), pt.finalize());
-		verifier.verify(bad_witness.inout(), &mut vt)?;
-		vt.finalize()?;
-		Ok(())
-	}))
-	.map_or(true, |r| r.is_err());
+    // control at proof level: the flipped witness must not yield an accepted proof
+    let mut bad = ctl.private.clone();
+    bad.resize(n_private, Word(0));
+    let bad_witness = verifier.constraint_system().value_vec_from_data(&[], &bad);
+    let control_rejected =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<()> {
+            let mut pt = ProverTranscript::new(StdChallenger::default());
+            prover.prove(&bad_witness, &mut pt)?;
+            let mut vt = VerifierTranscript::new(StdChallenger::default(), pt.finalize());
+            verifier.verify(bad_witness.inout(), &mut vt)?;
+            vt.finalize()?;
+            Ok(())
+        }))
+        .map_or(true, |r| r.is_err());
     println!(
         "{}",
         serde_json::json!({"domains": chosen, "and_constraints": n_and, "constants": l.constants.len(),
@@ -234,7 +247,8 @@ fn main() -> Result<()> {
 			"control_flip_violations": ctl_violated, "setup_s": setup_s, "prove_s": prove_s,
 			"verify_s": verify_s, "proof_bytes": proof.len(), "verified": true, "control_proof_rejected": control_rejected})
     );
-    ensure!(ctl_violated > 0 && control_rejected,
+    ensure!(
+        ctl_violated > 0 && control_rejected,
         "control: a flipped committed bit went undetected"
     );
     Ok(())

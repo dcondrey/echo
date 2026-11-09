@@ -511,3 +511,5 @@ pub(crate) fn prover_ntt(
     let log_num_shares = binius_utils::rayon::current_num_threads().ilog2() as usize;
     NeighborsLastMultiThread::new(GaoMateerPreExpanded::generate(log_domain), log_num_shares)
 }
+
+mod salted;

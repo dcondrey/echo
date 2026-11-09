@@ -15,6 +15,7 @@ transcript-vectors = []
 
 [dependencies]
 anyhow = "=1.0.102"
+echo-wave62-verifier = { path = "../wave62-verifier" }
 binius-core = { path = "../../build/upstream-binius64-ca91c46/crates/core" }
 binius-compute = { path = "../../build/upstream-binius64-ca91c46/crates/compute" }
 binius-field = { path = "../../build/upstream-binius64-ca91c46/crates/field" }

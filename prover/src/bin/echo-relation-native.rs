@@ -71,6 +71,7 @@ fn main() -> Result<()> {
             _ => anyhow::bail!("--mask parrand|stream"),
         };
     }
+    cfg.salted = argv.iter().any(|a| a == "--salted-opening");
     let t0 = Instant::now();
     // the export is read straight into T: building T (columns placed, random cells drawn) is
     // proving work and is added to prove_s below; the rest of the load is input parsing
@@ -111,7 +112,11 @@ fn main() -> Result<()> {
     // the verifier's input is the public relation
     let public = rel.public();
     let t2 = Instant::now();
-    let phases = relation::verify_timed(&public, proven.proof.clone())?;
+    let phases = if cfg.salted {
+        relation::verify_salted_timed(&public, proven.proof.clone())?
+    } else {
+        relation::verify_timed(&public, proven.proof.clone())?
+    };
     let verify_s = t2.elapsed().as_secs_f64();
     if std::env::args().any(|a| a == "--no-controls") {
         println!(
@@ -180,7 +185,12 @@ fn main() -> Result<()> {
             let v = &mut altered.lookups[li].public[0].value;
             let mid = v.len() / 2;
             v[mid] ^= true;
-            relation::verify(&altered, proven.proof.clone()).is_err()
+            (if cfg.salted {
+                relation::verify_salted_timed(&altered, proven.proof.clone())
+            } else {
+                relation::verify_timed(&altered, proven.proof.clone())
+            })
+            .is_err()
         });
     // controls: one bit of a sent univariate value and of a sent A*(p), located by value
     let tamper = |v: B128| -> Option<bool> {
@@ -188,7 +198,14 @@ fn main() -> Result<()> {
         let at = proven.proof.windows(16).position(|w| w == needle)?;
         let mut p = proven.proof.clone();
         p[at] ^= 1;
-        Some(relation::verify(&public, p).is_err())
+        Some(
+            (if cfg.salted {
+                relation::verify_salted_timed(&public, p)
+            } else {
+                relation::verify_timed(&public, p)
+            })
+            .is_err(),
+        )
     };
     let [sent0, a_star] = proven.and_sent[0];
     let (univariate_rejected, a_star_rejected) = (tamper(sent0), tamper(a_star));

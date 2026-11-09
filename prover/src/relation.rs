@@ -1124,7 +1124,10 @@ pub fn prove_with_oracle_lowmem(
     let mut phases = Vec::new();
     let mut clock = std::time::Instant::now();
     let mut transcript = ProverTranscript::new(Challenger::default());
-    let statement = statement_bytes(layout, rel);
+    let mut statement = statement_bytes(layout, rel);
+    if cfg.salted {
+        statement.extend_from_slice(echo_wave62_verifier::opening::SALTED_DOMAIN);
+    }
     crate::vector_event!("statement", crate::transcript_vectors::hex(&statement));
     transcript.observe().write_bytes(&statement);
     let mut channel = crate::lowmem::Channel::new(&mut transcript, layout, rng, cfg);
@@ -1307,55 +1310,7 @@ pub fn verify_timed(public: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f6
             .recv_oracle(1 << layout.log_elems, true)
             .map_err(|e| anyhow!("oracle: {e}"))?;
         lap(&mut phases, "setup: oracle");
-        let mut claims = Vec::new();
-        for ((d, offs), cells) in public
-            .domains
-            .iter()
-            .zip(&offsets)
-            .zip(and_cells(&layout, public))
-        {
-            let Some(cells) = cells else { continue };
-            let end = andcheck::verify(&mut channel, cells, log_constraints(d))
-                .with_context(|| format!("{}: AND-check", d.name))?;
-            let lambda = IPVerifierChannel::sample(&mut channel);
-            claims.push(wiring_claim(d, offs, &end, cells, lambda)?);
-            claims.push(end.claim);
-        }
-        lap(&mut phases, "and-check");
-        for (di, base) in chain_cells(&layout, public).into_iter().enumerate() {
-            let Some(base) = base else { continue };
-            let cols = chain_columns(public, &offsets, di)?;
-            let cl = keccak::verify(&mut channel, &cols, base)
-                .with_context(|| format!("{}: keccak", public.domains[di].name))?;
-            claims.extend(cl);
-        }
-        if !public.row0.terms.is_empty() {
-            let lambda = IPVerifierChannel::sample(&mut channel);
-            claims.push(row0_claim(public, &offsets, lambda)?);
-        }
-        lap(&mut phases, "keccak and row 0");
-        for (lk, cells) in public.lookups.iter().zip(lookup_cells(&layout, public)) {
-            let gamma = IPVerifierChannel::sample(&mut channel);
-            let alpha = IPVerifierChannel::sample(&mut channel);
-            let pl = lk.placement(&public.domains);
-            let factor = lookup::public_factor(&lk.public, lk.sets[0].1.len(), gamma, alpha);
-            lap(&mut phases, &format!("{} public", lk.name));
-            let end = verify_tree(&mut channel, &cells, pl.n + 1, true, factor)
-                .with_context(|| format!("lookup {}", lk.name))?;
-            let leaf = lookup::leaf_claim(
-                lk,
-                &public.domains,
-                &offsets,
-                &pl,
-                &cells,
-                gamma,
-                alpha,
-                &end,
-            )?;
-            claims.extend(end.claims);
-            claims.push(leaf);
-            lap(&mut phases, &format!("{} tree", lk.name));
-        }
+        let claims = verify_subprotocols(&mut channel, public, &layout, &offsets, &mut phases)?;
         verify_claims_timed(&mut channel, handle, &layout, &claims, &mut phases)?;
         lap(&mut phases, "batch (total)");
         channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
@@ -1364,5 +1319,96 @@ pub fn verify_timed(public: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f6
     transcript
         .finalize()
         .map_err(|e| anyhow!("transcript: {e}"))?;
+    Ok(phases)
+}
+
+fn verify_subprotocols<C: IPVerifierChannel<B128, Elem = B128>>(
+    channel: &mut C,
+    public: &Relation,
+    layout: &Layout,
+    offsets: &[Vec<Option<usize>>],
+    phases: &mut Vec<(String, f64)>,
+) -> Result<Vec<Claim>> {
+    let mut clock = std::time::Instant::now();
+    let mut lap = |phases: &mut Vec<(String, f64)>, name: &str| {
+        phases.push((name.to_string(), clock.elapsed().as_secs_f64()));
+        clock = std::time::Instant::now();
+    };
+    let mut claims = Vec::new();
+    for ((d, offs), cells) in public
+        .domains
+        .iter()
+        .zip(offsets)
+        .zip(and_cells(layout, public))
+    {
+        let Some(cells) = cells else { continue };
+        let end = andcheck::verify(channel, cells, log_constraints(d))
+            .with_context(|| format!("{}: AND-check", d.name))?;
+        let lambda = IPVerifierChannel::sample(channel);
+        claims.push(wiring_claim(d, offs, &end, cells, lambda)?);
+        claims.push(end.claim);
+    }
+    lap(phases, "and-check");
+    for (di, base) in chain_cells(layout, public).into_iter().enumerate() {
+        let Some(base) = base else { continue };
+        let cols = chain_columns(public, offsets, di)?;
+        let cl = keccak::verify(channel, &cols, base)
+            .with_context(|| format!("{}: keccak", public.domains[di].name))?;
+        claims.extend(cl);
+    }
+    if !public.row0.terms.is_empty() {
+        let lambda = IPVerifierChannel::sample(channel);
+        claims.push(row0_claim(public, offsets, lambda)?);
+    }
+    lap(phases, "keccak and row 0");
+    for (lk, cells) in public.lookups.iter().zip(lookup_cells(layout, public)) {
+        let gamma = IPVerifierChannel::sample(channel);
+        let alpha = IPVerifierChannel::sample(channel);
+        let pl = lk.placement(&public.domains);
+        let factor = lookup::public_factor(&lk.public, lk.sets[0].1.len(), gamma, alpha);
+        lap(phases, &format!("{} public", lk.name));
+        let end = verify_tree(channel, &cells, pl.n + 1, true, factor)
+            .with_context(|| format!("lookup {}", lk.name))?;
+        let leaf = lookup::leaf_claim(
+            lk,
+            &public.domains,
+            offsets,
+            &pl,
+            &cells,
+            gamma,
+            alpha,
+            &end,
+        )?;
+        claims.extend(end.claims);
+        claims.push(leaf);
+        lap(phases, &format!("{} tree", lk.name));
+    }
+    Ok(claims)
+}
+
+pub fn verify_salted_timed(public: &Relation, proof: Vec<u8>) -> Result<Vec<(String, f64)>> {
+    use echo_wave62_verifier::{B128 as F, opening, transcript::Reader};
+    let mut phases = Vec::new();
+    let (layout, offsets) = placement(public)?;
+    let mut statement = statement_bytes(&layout, public);
+    statement.extend_from_slice(opening::SALTED_DOMAIN);
+    let mut channel = crate::salted::Channel(Reader::new(proof, &statement));
+    let first_root = channel.0.root()?;
+    let claims = verify_subprotocols(&mut channel, public, &layout, &offsets, &mut phases)?;
+    let (point, t, beta) =
+        crate::batch::verify_claims_ip(&mut channel, &layout, &claims, &mut phases)?;
+    let start = std::time::Instant::now();
+    opening::verify_profile(
+        &mut channel.0,
+        first_root,
+        &point
+            .into_iter()
+            .map(|x| F::new(x.into()))
+            .collect::<Vec<_>>(),
+        F::new(t.into()),
+        F::new(beta.into()),
+        true,
+    )?;
+    phases.push(("opening".into(), start.elapsed().as_secs_f64()));
     Ok(phases)
 }

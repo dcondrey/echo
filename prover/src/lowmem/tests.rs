@@ -27,6 +27,7 @@ fn assert_same(what: &str, reference: &[u8], got: &[u8]) {
 
 fn cfg(chunk_log: usize, accumulators: usize, keep: usize, stream_rounds: usize) -> Config {
     Config {
+        salted: false,
         mask: MaskKind::ParRand,
         chunk_log,
         accumulators,

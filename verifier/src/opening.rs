@@ -5,6 +5,7 @@ use crate::transcript::{IPVerifierChannel, Reader};
 use crate::{B128, eq_index, mask_weights};
 
 pub const QUERIES: usize = 232;
+pub const SALTED_DOMAIN: &[u8] = b"ECHO-r8-salted-opening-1";
 
 pub fn arities(l: usize) -> &'static [usize] {
     match l {
@@ -229,6 +230,17 @@ pub fn verify(
     t: B128,
     beta: B128,
 ) -> Result<()> {
+    verify_profile(reader, first_root, batch_point, t, beta, false)
+}
+
+pub fn verify_profile(
+    reader: &mut Reader,
+    first_root: [u8; 32],
+    batch_point: &[B128],
+    t: B128,
+    beta: B128,
+    salted: bool,
+) -> Result<()> {
     let l = batch_point.len() - 7;
     ensure!((14..=26).contains(&l), "oracle size");
     let values = reader.recv_many(128)?;
@@ -272,7 +284,13 @@ pub fn verify(
         challenges.push(c);
     }
     let positions: Vec<_> = (0..QUERIES).map(|_| reader.query(l + 1)).collect();
-    let leaves = open_tree(reader, roots[0], l + 1, 2, &positions)?;
+    let leaves = open_tree(
+        reader,
+        roots[0],
+        l + 1,
+        if salted { 4 } else { 2 },
+        &positions,
+    )?;
     let mut claims: Vec<_> = leaves.iter().map(|x| x[0] + psi * (x[0] + x[1])).collect();
     let (mut theta, chain_beta) = (0, cantor_basis());
     for (k, &a) in arities(l).iter().enumerate() {

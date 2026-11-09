@@ -61,6 +61,28 @@ pub fn hash_pairs(a: &[B128], b: &[B128]) -> Vec<Digest> {
     })
 }
 
+pub fn hash_salted_pairs(
+    a: &[B128],
+    b: &[B128],
+    salt: &super::mask::MaskSource,
+    start: usize,
+) -> Vec<Digest> {
+    let mut salts = vec![B128::default(); 2 * a.len()];
+    salts
+        .par_chunks_mut(512)
+        .enumerate()
+        .for_each(|(i, chunk)| salt.fill(2 * start + 512 * i, chunk));
+    collect_digests(a.len(), |out| {
+        LeafHash::default().digest_with_const_len(
+            4,
+            (0..a.len())
+                .into_par_iter()
+                .map(|i| [a[i], b[i], salts[2 * i], salts[2 * i + 1]]),
+            out,
+        )
+    })
+}
+
 pub fn fold_level(cur: &[Digest]) -> Vec<Digest> {
     collect_digests(cur.len() / 2, |out| {
         Compression::default().parallel_compress(cur, out)

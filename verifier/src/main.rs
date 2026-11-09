@@ -163,7 +163,7 @@ fn run() -> Result<i32> {
         None => None,
     };
     let t0 = Instant::now();
-    let outcome = verify::verify(&rel, proof.clone());
+    let outcome = verify::verify_profile(&rel, proof.clone(), !legacy_r7);
     let verify_ms = ms(t0);
     let (accepted, error, report) = match &outcome {
         Ok(r) => (true, None, Some(r)),

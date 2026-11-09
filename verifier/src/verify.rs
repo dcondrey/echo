@@ -94,6 +94,10 @@ fn flip_high(x: B128, logical_bit: usize) -> B128 {
 }
 
 pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
+    verify_profile(rel, proof, true)
+}
+
+pub fn verify_profile(rel: &Relation, proof: Vec<u8>, salted: bool) -> Result<Report> {
     // step 1: the device's checkpoint signatures
     let checkpoints = device::verify(rel)?;
     // extra cells: each lookup's tree, then each constrained domain's AND-check, then each chain
@@ -156,7 +160,10 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
         "extra cells do not add up"
     );
 
-    let statement = statement_bytes(&layout, rel);
+    let mut statement = statement_bytes(&layout, rel);
+    if salted {
+        statement.extend_from_slice(crate::opening::SALTED_DOMAIN);
+    }
     let description: [u8; 32] = Sha256::digest(description_bytes(rel)).into();
     let cols = Columns::new(rel, &place);
     {
@@ -212,7 +219,7 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
         let w = batched_weight(&claims, mu, &point, &cols);
         ensure!(w != B128::ZERO, "the batched weight vanishes at the point");
         let t_at_point = (current + rho * beta) * w.invert_or_zero();
-        crate::opening::verify(&mut channel, first_root, &point, t_at_point, beta)?;
+        crate::opening::verify_profile(&mut channel, first_root, &point, t_at_point, beta, salted)?;
         Ok(Report {
             log_elems: layout.log_elems,
             statement_len: statement.len(),

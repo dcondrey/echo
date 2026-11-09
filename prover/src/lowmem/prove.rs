@@ -72,6 +72,7 @@ fn resident_mib() -> f64 {
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub mask: MaskKind,
+    pub salted: bool,
     /// Base-2 log of the chunk length (positions per output chunk).
     pub chunk_log: usize,
     /// Output chunks encoded per pass over the inputs (rounded down to a power of two).
@@ -87,6 +88,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             mask: MaskKind::Stream,
+            salted: false,
             chunk_log: 17,
             accumulators: 8,
             keep: 0,
@@ -122,6 +124,7 @@ struct FriShape {
 
 struct Committed {
     mask: MaskSource,
+    salt: Option<MaskSource>,
     tree0: Tree,
 }
 
@@ -623,6 +626,10 @@ impl<'a> Channel<'a> {
         ensure!(t.log_len() == l, "oracle length does not match the layout");
         ensure!(P::LOG_WIDTH <= 12);
         let mask = MaskSource::draw(self.cfg.mask, &mut self.rng, l);
+        let salt = self
+            .cfg
+            .salted
+            .then(|| MaskSource::draw(MaskKind::Stream, &mut self.rng, l + r + 1));
         let cs = self.cs();
         let code = Code::new(l, r, cs);
         let log_len = l + r;
@@ -641,7 +648,16 @@ impl<'a> Channel<'a> {
             self.omega_passes += 1;
             code.encode_group(&mut ws, Input::Masked(src), group, h, Which::Pair);
             let chunks: Vec<Chunk<'_>> = (0..1usize << h).map(|a| ws.chunk(a)).collect();
-            if k > 0 {
+            if let Some(salt) = &salt {
+                for (i, c) in chunks.iter().enumerate() {
+                    tb.push(super::tree::hash_salted_pairs(
+                        c.pi,
+                        c.om,
+                        salt,
+                        ((group << h) + i) << cs,
+                    ));
+                }
+            } else if k > 0 {
                 let pairs: Vec<_> = chunks.iter().map(|c| (c.pi, c.om)).collect();
                 for roots in pair_group_roots(&pairs, k) {
                     tb.push_roots(k, roots);
@@ -656,7 +672,7 @@ impl<'a> Channel<'a> {
         let tree0 = tb.finish();
         self.tr.message().write(&tree0.root);
         crate::vector_event!("root", crate::transcript_vectors::hex(tree0.root.as_ref()));
-        self.state = Some(Committed { mask, tree0 });
+        self.state = Some(Committed { mask, salt, tree0 });
         self.lap("commit");
         Ok(())
     }
@@ -982,10 +998,24 @@ impl<'a> Channel<'a> {
             op0.ingest(
                 g,
                 cs0,
-                |start, n| hash_pairs(&o.pi[start..start + n], &o.om[start..start + n]),
+                |start, n| match &st.salt {
+                    Some(salt) => super::tree::hash_salted_pairs(
+                        &o.pi[start..start + n],
+                        &o.om[start..start + n],
+                        salt,
+                        (g << cs0) + start,
+                    ),
+                    None => hash_pairs(&o.pi[start..start + n], &o.om[start..start + n]),
+                },
                 |x| {
                     let u = x & ((1 << cs0) - 1);
-                    vec![o.pi[u], o.om[u]]
+                    let mut leaf = vec![o.pi[u], o.om[u]];
+                    if let Some(salt) = &st.salt {
+                        let mut pair = [B128::ZERO; 2];
+                        salt.fill(2 * x, &mut pair);
+                        leaf.extend(pair);
+                    }
+                    leaf
                 },
             );
             if both {

@@ -1002,6 +1002,58 @@ pub fn verify_claims_timed<C: IOPVerifierChannel<B128, Elem = B128>>(
     claims: &[Claim],
     phases: &mut Vec<(String, f64)>,
 ) -> Result<(Vec<B128>, B128)> {
+    let (point, t_at_point, beta) = verify_claims_ip(channel, layout, claims, phases)?;
+    let mut clock = std::time::Instant::now();
+    let mut lap = |phases: &mut Vec<(String, f64)>, name: &str| {
+        phases.push((name.to_string(), clock.elapsed().as_secs_f64()));
+        clock = std::time::Instant::now();
+    };
+    let point_c = committed_point(&point);
+    let rs_verify::RingSwitchVerifyOutput {
+        eq_r_double_prime,
+        sumcheck_claim,
+    } = rs_verify::verify(t_at_point, &point_c, channel)
+        .map_err(|e| anyhow!("ring switch: {e}"))?;
+    lap(phases, "batch: ring switch");
+    let point_high = point_c[LOG_PACKING..].to_vec();
+    channel
+        .verify_oracle_relation(
+            handle.clone(),
+            Box::new(move |x: &[B128]| {
+                rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())
+            }),
+            sumcheck_claim,
+        )
+        .map_err(|e| anyhow!("ring-switch relation: {e}"))?;
+
+    let (log_block, block) = (LOG_PAD, layout.batch_offset() >> LOG_PAD);
+    let weights = Mask::weights(&point, MASK_DEGREE);
+    channel
+        .verify_oracle_relation(
+            handle,
+            Box::new(move |z: &[B128]| {
+                let x = logical_coords(z);
+                let (lo, hi) = x.split_at(log_block);
+                let inner: B128 = weights
+                    .iter()
+                    .enumerate()
+                    .map(|(j, &w)| w * eq_index(lo, j))
+                    .sum();
+                inner * eq_index(hi, block)
+            }),
+            beta,
+        )
+        .map_err(|e| anyhow!("mask relation: {e}"))?;
+    lap(phases, "batch: relations");
+    Ok((point, t_at_point))
+}
+
+pub fn verify_claims_ip<C: IPVerifierChannel<B128, Elem = B128>>(
+    channel: &mut C,
+    layout: &Layout,
+    claims: &[Claim],
+    phases: &mut Vec<(String, f64)>,
+) -> Result<(Vec<B128>, B128, B128)> {
     let mut clock = std::time::Instant::now();
     let mut lap = |phases: &mut Vec<(String, f64)>, name: &str| {
         phases.push((name.to_string(), clock.elapsed().as_secs_f64()));
@@ -1041,44 +1093,7 @@ pub fn verify_claims_timed<C: IOPVerifierChannel<B128, Elem = B128>>(
     let t_at_point = (cur - rho * beta) * w_at_point.invert_or_zero();
     lap(phases, "batch: terms");
 
-    let point_c = committed_point(&point);
-    let rs_verify::RingSwitchVerifyOutput {
-        eq_r_double_prime,
-        sumcheck_claim,
-    } = rs_verify::verify(t_at_point, &point_c, channel)
-        .map_err(|e| anyhow!("ring switch: {e}"))?;
-    lap(phases, "batch: ring switch");
-    let point_high = point_c[LOG_PACKING..].to_vec();
-    channel
-        .verify_oracle_relation(
-            handle.clone(),
-            Box::new(move |x: &[B128]| {
-                rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())
-            }),
-            sumcheck_claim,
-        )
-        .map_err(|e| anyhow!("ring-switch relation: {e}"))?;
-
-    let (log_block, block) = (LOG_PAD, layout.batch_offset() >> LOG_PAD);
-    let weights = Mask::weights(&point, MASK_DEGREE);
-    channel
-        .verify_oracle_relation(
-            handle,
-            Box::new(move |z: &[B128]| {
-                let x = logical_coords(z);
-                let (lo, hi) = x.split_at(log_block);
-                let inner: B128 = weights
-                    .iter()
-                    .enumerate()
-                    .map(|(j, &w)| w * eq_index(lo, j))
-                    .sum();
-                inner * eq_index(hi, block)
-            }),
-            beta,
-        )
-        .map_err(|e| anyhow!("mask relation: {e}"))?;
-    lap(phases, "batch: relations");
-    Ok((point, t_at_point))
+    Ok((point, t_at_point, beta))
 }
 
 fn statement_bytes(layout: &Layout, specs: &[ClaimSpec]) -> Vec<u8> {

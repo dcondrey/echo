@@ -86,3 +86,47 @@ fn independent_opening_rejects_corruption_and_length_changes() {
     }
     std::fs::remove_file(scratch).unwrap();
 }
+
+#[test]
+fn salted_r8_vector_verifies_and_binds_every_salt_byte() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed-r8");
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let vector = &manifest["vectors"][0];
+    let public = dir.join("w1.public.json");
+    let proof = dir.join("w1.proof");
+    assert_eq!(
+        digest(&std::fs::read(&proof).unwrap()),
+        vector["proof_sha256"]
+    );
+    assert_eq!(
+        digest(&std::fs::read(&public).unwrap()),
+        vector["public_sha256"]
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
+        .args([&public, &proof])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["description_agrees"], true);
+    assert_eq!(result["profile"], "r8");
+    let salt = vector["transcript_checks"]["message_bytes"]
+        .as_u64()
+        .unwrap()
+        + 256 * 32
+        + 32;
+    for offset in [salt, salt + 15, salt + 16, salt + 31] {
+        let out = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
+            .args([&public, &proof])
+            .args(["--flip", &offset.to_string()])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "salt offset {offset}");
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(
+            result["error"].as_str().unwrap().contains("Merkle path"),
+            "{result}"
+        );
+    }
+}

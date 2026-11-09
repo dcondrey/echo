@@ -1,6 +1,6 @@
 # Clean-room verifier of the packed relation protocol, written from the draft
 # (spec/ietf/draft-condrey-echo-edit-proof.md, "Packed Relation Protocol" and "Proof Format").
-# It shares no proof-system implementation with the prover and depends on no Binius crates.
+# Its verification arithmetic is independent of proof generation and uses no Binius crates.
 # Field arithmetic, transcript, ring switch, Merkle trees and FRI implement the draft directly.
 [package]
 name = "echo-wave62-verifier"

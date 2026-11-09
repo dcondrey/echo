@@ -1344,7 +1344,10 @@ column. The multiplicity width k of a lookup is: VIEW 2; FB, REC, FLUSH and
 CBYTE 1; EVENT `bitlen(rows(STEP))`; CONTENT `bitlen(4 rows(STEP) +
 3 rows(EVENT) + rows(FBYTE))`; DFA `bitlen(rows(CONTENT))`; HCHK, GCHK and ENDCK
 `bitlen(rows(CKPT))`. The lookups, in order, are (the coordinate count includes
-the leading valid column or constant):
+the leading valid column or constant). After this list, append a second
+copy of each lookup in the same order with name `NAME.repeat`, reusing its
+columns, forms, multiplicities and public runs. Allocate separate mask
+cells and execute it with fresh challenges:
 
 | Lookup | Table segments (domain: valid, coordinates) | Queries (domain, gate) | Width |
 |---|---|---|---|
@@ -1488,6 +1491,7 @@ layout      = "ECHO-wave61-native-step1" || u64le(l)
               || u64le(log_inv_rate) || u64le(12) || u64le(13)
               || u64le(extra_cells)
 statement   = layout || description_digest || device_key || instance
+              || "ECHO-r8-salted-opening-1"
 description_digest = SHA-256(description)
 device_key  = the 32-byte Ed25519 public key of the device
 
@@ -1642,21 +1646,19 @@ publication as an RFC.
 * the constraint-inventory checker (`echo-wave61-air.py`);
 * a Rust implementation of the proof system (`experiments/wave61-native-prover`),
   which uses the unmodified {{BINIUS64}} crates at commit ca91c46c24d8;
-* a second relation verifier (`experiments/wave62-verifier`) written from
-  this document, sharing seven direct Binius crates: `binius-field`,
-  `binius-hash`, `binius-iop`, `binius-ip`, `binius-math`,
-  `binius-transcript` and `binius-verifier`. Its transitive graph adds
-  `binius-compute`, `binius-core`, `binius-spartan-frontend`,
-  `binius-spartan-verifier` and `binius-utils`; it also uses Ed25519,
-  SHA-256 and JSON libraries. Its independent work is the ECHO relation
-  protocol and description derivation, not those shared components;
+* a verifier (`experiments/wave62-verifier`) written from this document,
+  with independent polynomial-basis field arithmetic, transcript, ring
+  switch, Merkle and FRI implementations. It depends on no Binius crate;
+  its external libraries are anyhow, Ed25519, SHA-256 and JSON. The prover
+  also calls this verifier's opening code for its salted-format self-check;
+  its proof-generation arithmetic remains separately implemented;
 * a signer for the fixtures (`echo-wave62-device-sign.py`), which stands
   in for the capture device with a test key derived from the session.
 
 The Rust implementation covers the oracle commitment and ring switch, claim
 batching, the masked product GKR, the masked zerocheck, the composite
 protocol, and the packed relation protocol of {{packed}} over the exported
-relation: its twelve domains and twelve lookups, the two Keccak chains of
+relation: its twelve domains and twenty-four lookups, the two Keccak chains of
 the checkpoint binding gadget ({{gadget}}) by the chain protocol of
 {{chainproto}}, the row-0 claim, and the checkpoint signatures of
 {{signatures}}. Its 73 tests include tamper, truncation, statement-binding
@@ -1756,9 +1758,10 @@ acceptance of that history is expected. A malformed history must still
 fail the relation, even when every signature is valid.
 
 This version does not establish that intended claim at a 96-bit security
-level. There is a reproduced arithmetization mismatch ({{binding-security}}),
-an unresolved multiplicity bound, an incomplete knowledge-soundness
-composition, and two open hiding obligations. The arguments below separate
+level. Revision r8 repairs the reproduced record-trailer mismatch and the
+local lookup multiplicity bound. Knowledge-soundness composition, complete
+semantic refinement, chosen-blind binding and joint hiding remain under
+analysis. The arguments below separate
 proved elementary steps, conditional reductions and unproved obligations.
 The experimental status is substantive; these are blockers to a security
 claim, not editorial qualifications.
@@ -1821,31 +1824,33 @@ The shared nonzero delta cancels; rejecting a zero root is essential.
 This is a conservative bound, since it includes inactive rows as potential
 table rows and does not exploit further structure.
 
-The reproducible ledger `spec/ietf/vectors/echo-soundness-ledger.json`, made
-by `spec/ietf/security-bounds.py` from the public descriptions, gives:
+Revision r8 appends a second execution of each lookup, in the same order,
+with `.repeat` appended to its name. It reuses the identical committed
+multiplicity columns and tuple forms; its challenges and mask cells are
+distinct. For a fixed false multiset equality, both fingerprints must
+vanish. Conditional on fixed committed columns and correct sub-protocol
+reductions, independent uniform challenges give failure at most
+`(D_L/q)^2` for lookup L. The union bound is `sum_L D_L^2/q^2` over the
+twelve distinct equalities, not over twenty-four independent statements.
+
+The reproducible ledger `spec/ietf/vectors/echo-soundness-ledger-r8.json`,
+made by `spec/ietf/security-bounds.py` from the public descriptions, gives:
 
 | Layout | Negative log2 of lookup union bound |
 |---|---|
-| w1 | 100.13 |
-| mixed, either budget | 93.61 |
-| typing-100k, k = 5 | 81.94 |
-| typing-100k, k = 9 | 80.94 |
-{: title="Conservative lookup bounds, before other components"}
+| w1 | 201.53 |
+| mixed, either budget | 187.90 |
+| typing-100k, k = 5 | 164.88 |
+| typing-100k, k = 9 | 162.88 |
+{: title="Repeated lookup bounds, before other components"}
 
-At typing k = 5, EVENT allows 20 multiplicity bits on 131,072 table
-rows and CONTENT allows 22 bits on 262,272 rows across its two segments.
-Counting each table row or multiplicity-bit leaf once misses the exponent
-2^k. A small-field counterexample makes the issue explicit: one query
-factor X and a table factor X^16 agree at 16 points of GF(256), despite
-there being only one query. `spec/ietf/test-security.py` checks this
-example; it is not an attack on the 128-bit-field parameters.
-
-These numbers do not demonstrate an 82-bit attack. They show that the
-previous approximately 2^-103 lookup-error estimate, and consequently the
-approximately 2^-95.98 total, were unjustified. A sharper bound for the
-actual multiplicity construction or an additional proven integer-total
-constraint is required before claiming the 96-bit target. No parameter or
-wire-format change is made here to conceal the gap.
+The archived r7 ledger used one fingerprint and gave only 81.94 bits at
+k = 5 and 80.94 at k = 9. It had omitted adversarial integer multiplicity
+exponents in its original estimate. A small-field control in
+`spec/ietf/test-security.py` demonstrates why counting table leaves alone
+is insufficient: X and X^16 agree at sixteen points of GF(256).
+The repeated fingerprints repair that local bound; they do not establish
+knowledge extraction or the Fiat-Shamir theorem below.
 
 ### Opening and Compilation Obligations
 
@@ -1915,24 +1920,16 @@ constraints, before their randomized reduction. Then:
    continuation rows after the last selected output are not authenticated
    by g or h and must be excluded from the binding object's identity.
 
-Step 2 currently fails for the implemented relation description: the 48
-bits in bytes 162 through 167 of an active RBLK block are not constrained
-to zero. The generator fills them with zeros, but an adversarial prover
-need not. `spec/ietf/check-binding-trailer.py` changes byte 162 of w1's
-first active block to 1 in a copy of the export, recomputes that chain,
-checkpoint values and synthetic-device signatures, and produces a proof
-accepted by both the native and deriving verifiers with the original
-recognized description digest. The canonical records are unchanged.
-The resulting packed witness does not refine to the canonical binding
-computation required by {{binding}}. This is a concrete nonconformance;
-it is not a claim that no other witness exists for the public statement.
-
-The evidence is `spec/ietf/vectors/record-trailer-control.json`. Correcting
-the relation requires 48 gated zero constraints on each active record
-block and a versioned description/vector migration. The existing
-reference proofs and roots are retained for reproducibility; this version
-MUST NOT be treated as an implementation of the full semantic claim.
-The remaining refinement steps also need a complete argument, rather than
+The archived r7 relation omitted the 48 zero constraints on active RBLK
+bytes 162 through 167. Its accepted noncanonical witness is recorded in
+`spec/ietf/vectors/record-trailer-control.json`. Revision r8 adds
+`active * block[i] = 0` for every bit `1296 <= i < 1344`. A copy of the same
+control now fails the native constraint check before proving; see
+`record-trailer-control-r8.json`. The recognized description digests change
+accordingly. The original histories, checkpoint roots and r7 proofs remain
+archived and require an explicit local legacy-profile selection; the
+verifier MUST NOT select that profile from untrusted input.
+The remaining refinement steps still need a complete argument rather than
 reliance on witness-generator assertions or mutation tests.
 
 For binding, define the authenticated object to contain the session,
@@ -2015,20 +2012,33 @@ statement. A separating row u with `u^T B_c = 0` and
 `u^T A_c(w-w') != 0` would be an explicit leak. Rank screens at selected
 sizes establish only those instances, not a bound over all challenges.
 
-O4 is the unproved assertion that unopened Merkle siblings retain enough
-conditional entropy, given the entire algebraic view and the adaptive
-hash queries, to prevent a witness guess from being checked against an
-unsalted digest. A rank screen that ignores the phase-A functionals or
-uses an older mask placement does not discharge this obligation. A
-hash's collision resistance alone is not a hiding argument.
+Revision r8 removes O4's dependence on entropy of unopened algebraic
+leaves by salting the first tree. Model the leaf hash as a random oracle
+and each unrevealed 256-bit salt as uniform independently of the algebraic
+view. For N leaves and H adversarial hash queries, a union bound gives
+`N H / 2^256` for guessing any unopened leaf's salt. Conditioned on no such
+query, that leaf digest is a fresh random value; internal siblings are
+computed from these digests by the specified compression function. This
+is a hiding argument in the random-oracle model, not a consequence of
+collision resistance. Subsequent trees contain the simulated masked
+message and its folds, so they need no additional secret salt.
+
+The implementation regenerates salts with a fresh independent AES-256 key:
+`salt[p] = AES_key(u128le(2p)) || AES_key(u128le(2p+1))`. Under an ideal
+permutation, given s revealed blocks, an unrevealed ordered pair is
+uniform among `(2^128-s)(2^128-s-1)` pairs; a pair containing a revealed
+block is impossible. The analogous union bound uses that denominator.
+Replacing the ideal permutation by AES adds its PRP distinguishing
+advantage. This argument concerns salt guessing only; it does not prove
+the adaptive Fiat-Shamir simulator or the O2 algebraic condition.
 
 Bad events include rho = 0, a vanishing operand/layer factor, a zero
 lookup product, a zero required high coordinate, psi = 0, a vanishing Q,
-and failures of the joint pad and sibling conditions. Each local
+and failure of the joint pad condition or a successful salt guess. Each local
 polynomial event can be bounded by its degree/q; the isolated pad-span
-estimate below 2^-95 does not bound O2 or O4. No total statistical-distance
-bound or compiled zero-knowledge theorem is claimed until those two
-conditions and the adaptive simulation are proved. {{D25}} supplies
+estimate below 2^-95 does not bound O2. No total statistical-distance
+bound or compiled zero-knowledge theorem is claimed until the joint pad
+condition and adaptive simulation are proved. {{D25}} supplies
 background, but its different masking construction does not prove this
 composition or hiding of ring-switch values.
 
@@ -2303,7 +2313,11 @@ A reference computation: repeat `B` `2^R` times to length `2^n`
 
 The committed codeword of the oracle is the interleaved codeword of the
 message `M` and the mask `K` (each of `2^l` elements, `k = l`): leaf `p`
-holds `(C_M[p], C_K[p])`, in that order, `2^(l+R)` leaves of two elements.
+holds `(C_M[p], C_K[p], salt[p,0], salt[p,1])`, in that order,
+`2^(l+R)` leaves of four elements. The last two elements encode a fresh
+32-byte salt; they are hashed and decommitted with the leaf but do not
+participate in any field equation or FRI fold. Salts use randomness
+independent of all algebraic masks and are fresh for every proof.
 The ZK oracle is the vector `M || K` encoded with the batch lowest.
 
 Folding a coset. A coset has `2^w` entries at the consecutive positions
@@ -2365,8 +2379,8 @@ Trees. For `k < K`, oracle `k` is the codeword of the message folded by
 `c_0 .. c_(Theta_k - 1)`, `Theta_k = theta_0 + ... + theta_(k-1)`, with
 `2^(n - Theta_k)` positions in `2^(n - Theta_k - theta_k)` leaves of
 `2^theta_k` consecutive elements: depth `n - Theta_k - theta_k`. The
-committed oracle (the root sent first) has depth `n` and two elements per
-leaf. The terminal codeword has `2^(lt + R)` entries in `2^R` leaves of
+committed oracle (the root sent first) has depth `n` and four elements per
+leaf, including its two salt elements. The terminal codeword has `2^(lt + R)` entries in `2^R` leaves of
 `2^lt` elements.
 
 Values at `l = 23` (the 100,000-event layout with `k = 5`): `n = 24`,
@@ -2480,8 +2494,9 @@ commit rounds for `l`. The verifier:
    The fold challenges are `ch_0 = psi`, `ch_(1+j) = c_j`.
 6. Squeeze `q` indices `i_0 .. i_(q-1)` of `n` bits each, before reading any
    advice.
-7. Open the committed tree (depth `n`, 2 elements per leaf) at the `i_s`.
-   For each `s`, with leaf `(x, y)`: `claim_s = (1 + psi) x + psi y`.
+7. Open the committed tree (depth `n`, 4 elements per leaf) at the `i_s`.
+   For each `s`, authenticate all four elements of `(x, y, salt0, salt1)`
+   and set `claim_s = (1 + psi) x + psi y`.
 8. For `k = 0 .. K - 1`: `p_s = i_s >> Theta_k` (the position in oracle `k`);
    open tree `k` (depth `n - Theta_k - theta_k`, `2^theta_k` per leaf) at
    the coset index `p_s >> theta_k`; reject unless the coset entry at offset

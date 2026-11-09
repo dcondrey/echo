@@ -7,7 +7,7 @@ recorded by digest and generation command. The two mixed proofs are identical:
 these inputs derive the same relation and statement under both step budgets.
 
 Public inputs retain the export's relation and instance but omit witness
-words and their offsets. The verifier derives the relation from `shape`,
+words. The verifier derives the relation from `shape`,
 compares it with the supplied description and instance, and checks signatures.
 It never trusts the supplied relation as an acceptance policy. The mixed
 history is public synthetic data; the worst-case and typing histories are
@@ -43,3 +43,32 @@ CARGO_TARGET_DIR=/Volumes/C/rust-target-cleanroom cargo +1.99.0 test \
 
 The fixed-randomness runs test reproducibility, not performance; final7
 remains the measurement window of record.
+
+`*.trace.json` records the prover's actual sent messages, sampled challenges,
+unmasked sumcheck input claims, final round claims, ring-switch claim and
+opening round claims. Field values are 16-byte little-endian hex. Trace
+events are diagnostic records, not additional proof messages. The manifest
+fixes the trace digests and counts for all five proofs; the three small
+traces are committed. Regenerate and check all five with `--trace` added to
+the regeneration command. The feature is off in production builds:
+
+```sh
+uv run --no-project python spec/ietf/vectors/regenerate-packed.py --trace \
+  --exports /Volumes/C/echo-export/r7s --reference /Volumes/C/echo-export/r7/p3-ref
+uv run --no-project python spec/ietf/check-transcript.py w1
+uv run --no-project python spec/ietf/test-transcript.py
+```
+
+`check-transcript.py` uses only Python's standard library. It implements the
+draft's polynomial field and subfield embedding, challenger, sumcheck
+coefficient recovery, domain interpolation, ring switch, both opening
+sumchecks, Merkle compression and paths, FRI folds and terminal checks.
+It checks the message schedule against the public domain and lookup sizes,
+matches every sent byte to the proof, and reproduces every recorded
+challenge and scalar round claim. It consumes the entire opening and rejects
+missing or trailing proof bytes. This is an opening and transcript
+conformance check: it takes the subprotocols' final linear claim values from
+the trace and does not independently construct their weights on T, derive
+the ECHO relation, or verify device signatures. Those remain covered by the
+Rust verifier's integration test. Neither check establishes soundness or
+zero knowledge.

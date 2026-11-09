@@ -959,6 +959,10 @@ pub fn prove_claims_lowmem(
         clock = std::time::Instant::now();
     };
     check_terms(layout, claims)?;
+    crate::vector_event!(
+        "batch",
+        crate::transcript_vectors::fields(&claims.iter().map(|c| c.value).collect::<Vec<_>>())
+    );
     let mu = IPProverChannel::sample(channel);
     let (terms, _) = weighted_terms(claims, mu);
     let mut prover = BatchProver::new(layout, oracle, terms);

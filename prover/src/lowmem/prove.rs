@@ -150,9 +150,11 @@ pub struct Channel<'a> {
 
 impl IPProverChannel<B128> for Channel<'_> {
     fn send_one(&mut self, elem: B128) {
+        crate::vector_event!("message", crate::transcript_vectors::fields(&[elem]));
         IPProverChannel::<B128>::send_one(&mut *self.tr, elem);
     }
     fn send_many(&mut self, elems: &[B128]) {
+        crate::vector_event!("message", crate::transcript_vectors::fields(elems));
         IPProverChannel::<B128>::send_many(&mut *self.tr, elems);
     }
     fn observe_one(&mut self, val: B128) {
@@ -162,7 +164,9 @@ impl IPProverChannel<B128> for Channel<'_> {
         IPProverChannel::<B128>::observe_many(&mut *self.tr, vals);
     }
     fn sample(&mut self) -> B128 {
-        IPProverChannel::<B128>::sample(&mut *self.tr)
+        let value = IPProverChannel::<B128>::sample(&mut *self.tr);
+        crate::vector_event!("sample", crate::transcript_vectors::fields(&[value]));
+        value
     }
 }
 
@@ -651,6 +655,7 @@ impl<'a> Channel<'a> {
         self.ws = ws;
         let tree0 = tb.finish();
         self.tr.message().write(&tree0.root);
+        crate::vector_event!("root", crate::transcript_vectors::hex(tree0.root.as_ref()));
         self.state = Some(Committed { mask, tree0 });
         self.lap("commit");
         Ok(())
@@ -660,6 +665,10 @@ impl<'a> Channel<'a> {
     /// logical order). Sends `s_hat_v`, samples the row-batching challenge and returns the
     /// reduced claim.
     pub fn ring_switch(&mut self, t: &FieldBuffer<P>, point: &[B128]) -> B128 {
+        crate::vector_event!(
+            "ring_switch_start",
+            crate::transcript_vectors::fields(point)
+        );
         let elems = &point[LOG_PACKING..];
         let (a, b) = elems.split_at(elems.len().min(LOG_PACKING));
         let s_hat_v = ring_switch::fold_1b_rows_for_b128_split(
@@ -687,6 +696,10 @@ impl<'a> Channel<'a> {
             eq_r: eq_r.as_ref().to_vec(),
         });
         self.lap("ring switch");
+        crate::vector_event!(
+            "ring_switch_end",
+            crate::transcript_vectors::fields(&[claim])
+        );
         claim
     }
 
@@ -717,6 +730,7 @@ impl<'a> Channel<'a> {
         let ks = self.cfg.stream_rounds.clamp(1, 12);
         let ks_b = ks.min(a0);
 
+        crate::vector_event!("opening_start", {"log_elems": l, "arities": self.fri.arities});
         let mu = self.sample();
         let h = high(l);
         let mut sp: Vec<(usize, B128)> = sparse.iter().map(|&(e, v)| (e ^ h, v)).collect();
@@ -770,6 +784,10 @@ impl<'a> Channel<'a> {
 
         // Phase A: sumcheck on <pi', combined>.
         let mut claim = (B128::ONE + gamma) * s_pi + gamma * sigma;
+        crate::vector_event!(
+            "opening_claim",
+            crate::transcript_vectors::fields(&[s_pi, claim])
+        );
         let mut chal_a: Vec<B128> = Vec::with_capacity(l);
         // The dense tables live in the encode arena, which is idle here.
         let size0 = 1usize << (l - ks);
@@ -790,6 +808,7 @@ impl<'a> Channel<'a> {
             self.send_many(coeffs.clone().truncate().coeffs());
             let c = self.sample();
             claim = coeffs.evaluate(&c);
+            crate::vector_event!("phase_a_claim", crate::transcript_vectors::fields(&[claim]));
             chal_a.push(c);
             if len > 0 {
                 fold_slice(&mut arena[..len], c);
@@ -884,6 +903,10 @@ impl<'a> Channel<'a> {
                     self.ws = ws;
                     let tree = tb.finish();
                     self.tr.message().write(&tree.root);
+                    crate::vector_event!(
+                        "root",
+                        crate::transcript_vectors::hex(tree.root.as_ref())
+                    );
                     tree1 = Some(tree);
                     self.lap("commit pi'");
                 } else {
@@ -900,6 +923,10 @@ impl<'a> Channel<'a> {
                     self.dense_chunks(tbl, |_, ch| tb.push(hash_leaves(ch, 1 << log_leaf)));
                     let tree = tb.finish();
                     self.tr.message().write(&tree.root);
+                    crate::vector_event!(
+                        "root",
+                        crate::transcript_vectors::hex(tree.root.as_ref())
+                    );
                     small.push(DenseOracle {
                         table: dense.take().expect("dense table"),
                         log_leaf,
@@ -911,6 +938,7 @@ impl<'a> Channel<'a> {
             if let Some(cf) = coeffs {
                 let c = self.sample();
                 claim = cf.evaluate(&c);
+                crate::vector_event!("phase_b_claim", crate::transcript_vectors::fields(&[claim]));
                 chal_b.push(c);
                 match &mut dense {
                     None if refold => {
@@ -934,8 +962,11 @@ impl<'a> Channel<'a> {
         let nq = self.fri.n_queries;
         let xs: Vec<usize> = (0..nq)
             .map(|_| {
-                WordIPProverChannel::<B128>::sample_bits(&mut *self.tr, self.fri.index_bits)
-                    .as_u64() as usize
+                let value =
+                    WordIPProverChannel::<B128>::sample_bits(&mut *self.tr, self.fri.index_bits)
+                        .as_u64() as usize;
+                crate::vector_event!("query", {"bits": self.fri.index_bits, "value": value});
+                value
             })
             .collect();
         let tree1 = tree1.expect("pi' committed");

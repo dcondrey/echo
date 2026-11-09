@@ -32,6 +32,23 @@ fn main() -> Result<()> {
     // `--seed N` fixes the prover's randomness (reproducible proofs for equivalence checks);
     // without it the masks come from fresh system randomness, as a deployment must
     let argv: Vec<String> = std::env::args().collect();
+    let trace_out = argv
+        .iter()
+        .position(|a| a == "--trace-out")
+        .map(|i| argv.get(i + 1).context("--trace-out needs a path"))
+        .transpose()?;
+    if trace_out.is_some() {
+        ensure!(
+            cfg!(feature = "transcript-vectors"),
+            "--trace-out requires --features transcript-vectors"
+        );
+        ensure!(
+            argv.iter().any(|a| a == "--no-controls"),
+            "--trace-out requires --no-controls"
+        );
+        #[cfg(feature = "transcript-vectors")]
+        echo_wave61_native_prover::transcript_vectors::start();
+    }
     let seed = match argv.iter().position(|a| a == "--seed") {
         Some(i) => Some(
             argv.get(i + 1)
@@ -67,6 +84,11 @@ fn main() -> Result<()> {
     let signatures_s = t_sig.elapsed().as_secs_f64();
     let t1 = Instant::now();
     let proven = relation::prove_loaded(&rel, rng, cfg)?;
+    #[cfg(feature = "transcript-vectors")]
+    if let Some(path) = trace_out {
+        use echo_wave61_native_prover::transcript_vectors::finish;
+        std::fs::write(path, serde_json::to_vec(&finish())?)?;
+    }
     let prove_s = t1.elapsed().as_secs_f64() + build_s;
     // `--proof-out PATH` writes the honest proof for an external verifier
     let args: Vec<String> = std::env::args().collect();

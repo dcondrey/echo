@@ -1125,6 +1125,7 @@ pub fn prove_with_oracle_lowmem(
     let mut clock = std::time::Instant::now();
     let mut transcript = ProverTranscript::new(Challenger::default());
     let statement = statement_bytes(layout, rel);
+    crate::vector_event!("statement", crate::transcript_vectors::hex(&statement));
     transcript.observe().write_bytes(&statement);
     let mut channel = crate::lowmem::Channel::new(&mut transcript, layout, rng, cfg);
     lap(&mut phases, &mut clock, "ntt and channel");
@@ -1193,6 +1194,7 @@ fn prove_subprotocols<C: IPProverChannel<B128>>(
     let mut and_sent = Vec::new();
     for ((d, offs), cells) in domains.iter().zip(offsets).zip(and_cells(layout, rel)) {
         let Some(cells) = cells else { continue };
+        crate::vector_event!("andcheck", {"domain": d.name, "variables": log_constraints(d)});
         let end = andcheck::prove_domain(channel, oracle, d, cells)?;
         for (step, secs) in &end.steps {
             phases.push((format!("{}: and {step}", d.name), *secs, crate::rusage().1));
@@ -1209,6 +1211,7 @@ fn prove_subprotocols<C: IPProverChannel<B128>>(
         let Some(base) = base else { continue };
         let d = &domains[di];
         let ch = d.chain.as_ref().context("chain")?;
+        crate::vector_event!("chain", {"domain": d.name, "lb": d.lb});
         let cols = chain_columns(rel, offsets, di)?;
         let words = (0..STATE_BITS)
             .flat_map(|c| d.cols[ch.inp + c].iter().map(|w| w.0))
@@ -1234,12 +1237,14 @@ fn prove_subprotocols<C: IPProverChannel<B128>>(
         lap(phases, clock, &format!("{}: keccak", d.name));
     }
     if !rel.row0.terms.is_empty() {
+        crate::vector_event!("row0", {});
         let lambda = IPProverChannel::sample(channel);
         claims.push(row0_claim(rel, offsets, lambda)?);
     }
     let n_terms = claims.iter().map(|c| c.terms.len()).sum();
     let mut lookup_s = Vec::new();
     for (lk, cells) in rel.lookups.iter().zip(lookup_cells(layout, rel)) {
+        crate::vector_event!("lookup", {"name": lk.name});
         let t = std::time::Instant::now();
         let gamma = IPProverChannel::sample(channel);
         let alpha = IPProverChannel::sample(channel);

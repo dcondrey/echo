@@ -118,6 +118,7 @@ pub fn prove<C: IPProverChannel<B128>>(
 ) -> Bound {
     assert_eq!(mask.g.len(), n_vars);
     let degree = mask.degree();
+    crate::vector_event!("sumcheck_start", {"variables": n_vars, "degree": degree});
     channel.send_one(mask.sum());
     let rho = channel.sample();
     let mut acc = mask.c;
@@ -130,6 +131,13 @@ pub fn prove<C: IPProverChannel<B128>>(
             "summand degree exceeds the mask degree"
         );
         coeffs.resize(degree + 1, B128::ZERO);
+        #[cfg(feature = "transcript-vectors")]
+        if i == 0 {
+            crate::vector_event!(
+                "sumcheck_claim",
+                crate::transcript_vectors::fields(&[coeffs[1..].iter().copied().sum()])
+            );
+        }
         for (c, m) in coeffs.iter_mut().zip(mask.round(i, acc)) {
             *c += rho * m;
         }
@@ -141,6 +149,10 @@ pub fn prove<C: IPProverChannel<B128>>(
         acc = acc * r + mask.g_at(i, r);
         point.push(r);
     }
+    crate::vector_event!(
+        "sumcheck_end",
+        crate::transcript_vectors::fields(&[final_value])
+    );
     Bound {
         point,
         rho,

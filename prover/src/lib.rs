@@ -81,6 +81,17 @@ pub fn rusage() -> (f64, f64) {
 pub type P = OptimalPackedB128;
 pub type Challenger = HasherChallenger<StdDigest>;
 
+#[cfg(feature = "transcript-vectors")]
+pub mod transcript_vectors;
+
+#[macro_export]
+macro_rules! vector_event {
+    ($kind:expr, $($data:tt)+) => {
+        #[cfg(feature = "transcript-vectors")]
+        $crate::transcript_vectors::event($kind, serde_json::json!($($data)+));
+    };
+}
+
 /// Base-2 log of the pad column's length in packed elements (Wave61b: failure at most ~2^-95).
 pub const LOG_PAD: usize = 12;
 /// Base-2 log of the top slice no claim reads: the batching mask's block and the pad above it.

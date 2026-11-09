@@ -3,6 +3,27 @@
 //! `nonzero` expansions.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// FxHash-style hasher for the column index. Its keys are column names the derivation
+/// itself generates, never input, so SipHash's flooding resistance buys nothing here.
+#[derive(Default)]
+struct NameHasher(u64);
+
+impl Hasher for NameHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for c in bytes.chunks(8) {
+            let mut w = [0u8; 8];
+            w[..c.len()].copy_from_slice(c);
+            self.0 =
+                (self.0.rotate_left(5) ^ u64::from_le_bytes(w)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+}
 
 /// A form: the XOR of `(column, shift)` reads and a constant bit. XOR cancels equal reads; the
 /// reads are kept sorted by (column, shift), the order the description writes them in.
@@ -142,7 +163,7 @@ pub struct Sys {
     pub n: u64,
     pub names: Vec<String>,
     pub kinds: Vec<Kind>,
-    index: HashMap<String, usize>,
+    index: HashMap<String, usize, BuildHasherDefault<NameHasher>>,
     pub rels: Vec<Rel>,
 }
 
@@ -152,7 +173,7 @@ impl Sys {
             n,
             names: Vec::new(),
             kinds: Vec::new(),
-            index: HashMap::new(),
+            index: HashMap::default(),
             rels: Vec::new(),
         }
     }
@@ -184,9 +205,13 @@ impl Sys {
         self.push(name.to_string(), Kind::Committed)
     }
 
+    fn commit_owned(&mut self, name: String) -> Lin {
+        self.push(name, Kind::Committed)
+    }
+
     pub fn field(&mut self, name: &str, w: usize) -> Vec<Lin> {
         (0..w)
-            .map(|i| self.commit(&format!("{name}.{i}")))
+            .map(|i| self.commit_owned(format!("{name}.{i}")))
             .collect()
     }
 
@@ -239,13 +264,9 @@ impl Sys {
         let mut c = cin.clone();
         let mut out = Vec::with_capacity(xs.len());
         for (i, (x, y)) in xs.iter().zip(ys).enumerate() {
-            let nxt = self.commit(&format!("{name}.c{}", i + 1));
-            self.relate3(
-                &format!("{name}.c{}", i + 1),
-                &x.x(&c),
-                &y.x(&c),
-                &nxt.x(&c),
-            );
+            let carry = format!("{name}.c{}", i + 1);
+            let nxt = self.commit(&carry);
+            self.relate3(&carry, &x.x(&c), &y.x(&c), &nxt.x(&c));
             out.push(x.x(y).x(&c));
             c = nxt;
         }
@@ -262,8 +283,9 @@ impl Sys {
     pub fn nonzero(&mut self, xs: &[Lin], name: &str) -> Lin {
         let mut o = xs[0].clone();
         for (i, x) in xs.iter().enumerate().skip(1) {
-            let nxt = self.commit(&format!("{name}.o{i}"));
-            self.relate3(&format!("{name}.o{i}"), &o, x, &o.x(x).x(&nxt));
+            let step = format!("{name}.o{i}");
+            let nxt = self.commit(&step);
+            self.relate3(&step, &o, x, &o.x(x).x(&nxt));
             o = nxt;
         }
         o

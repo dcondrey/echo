@@ -398,8 +398,9 @@ pub fn derive(sh: &Shape) -> Derived {
                 .collect(),
             chain,
         });
-        col_names.push(d.names.clone());
-        rel_names.push(d.rels.iter().map(|r| r.name.clone()).collect());
+        let d = doms.remove(name).expect("domain");
+        col_names.push(d.names);
+        rel_names.push(d.rels.into_iter().map(|r| r.name).collect());
     }
 
     let mut lookups = Vec::new();

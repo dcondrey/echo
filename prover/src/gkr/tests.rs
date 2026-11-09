@@ -234,7 +234,9 @@ fn fold_in_place_equals_the_pairwise_fold() {
     for log in [1, 5, 12, 13, 14, 17] {
         let t: Vec<B128> = (0..1 << log).map(|_| B128::random(&mut rng)).collect();
         let want: Vec<B128> = t
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|p| p[0] + r * (p[0] + p[1]))
             .collect();
         let mut got = t;

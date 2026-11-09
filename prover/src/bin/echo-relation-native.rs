@@ -119,7 +119,7 @@ fn main() -> Result<()> {
         })
         .ok_or_else(|| anyhow::anyhow!("no committed column in any relation"))?;
     let at = offsets[di][c].ok_or_else(|| anyhow::anyhow!("no offset"))?;
-    witness[at] = witness[at] + B128::new(2);
+    witness[at] += B128::new(2);
     let mut rng = StdRng::seed_from_u64(2);
     let oracle = build_oracle(&layout, &witness, &mut rng)?;
     let bad = relation::prove_with_oracle(&rel, &layout, &offsets, &oracle, rng)?;
@@ -140,7 +140,7 @@ fn main() -> Result<()> {
         Some((di, c)) => {
             let mut w = honest.clone();
             let at = offsets[di][c].ok_or_else(|| anyhow::anyhow!("no offset"))?;
-            w[at] = w[at] + B128::new(1);
+            w[at] += B128::new(1);
             let mut rng = StdRng::seed_from_u64(3);
             let oracle = build_oracle(&layout, &w, &mut rng)?;
             let bad = relation::prove_with_oracle(&rel, &layout, &offsets, &oracle, rng)?;

@@ -64,10 +64,7 @@ fn gf2_rank(vectors: impl Iterator<Item = [u64; WORDS]>) -> usize {
     let mut basis: Vec<Option<Box<[u64; WORDS]>>> = vec![None; WORDS * 64];
     let mut rank = 0;
     for mut v in vectors {
-        loop {
-            let Some(w) = (0..WORDS).rev().find(|&w| v[w] != 0) else {
-                break;
-            };
+        while let Some(w) = (0..WORDS).rev().find(|&w| v[w] != 0) {
             let lead = w * 64 + 63 - v[w].leading_zeros() as usize;
             match &basis[lead] {
                 Some(b) => v.iter_mut().zip(b.iter()).for_each(|(a, &x)| *a ^= x),

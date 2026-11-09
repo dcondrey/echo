@@ -1040,13 +1040,12 @@ impl<'a> Channel<'a> {
             for (&i, vals) in idx.iter().zip(leaves) {
                 adv.write_scalar_iter(vals.iter().copied());
                 let br: Vec<Digest> = (0..o.tree.log_len - vl)
-                    .map(|j| o.tree.layer(o.tree.log_len - j)[(i >> j) ^ 1].clone())
+                    .map(|j| o.tree.layer(o.tree.log_len - j)[(i >> j) ^ 1])
                     .collect();
                 adv.write_slice(&br);
             }
         }
         adv.write_scalar_iter(terminal.iter().copied());
-        drop(adv);
         self.lap("openings");
         Ok(Finished {
             phases: self.phases,

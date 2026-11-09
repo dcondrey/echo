@@ -23,7 +23,7 @@ fn eq1(p: B128, bit: usize) -> B128 {
 
 fn block(offset: usize, lb: usize) -> ClaimSpec {
     assert!(
-        lb >= 1 && offset % (1 << (lb - 1)) == 0,
+        lb >= 1 && offset.is_multiple_of(1 << (lb - 1)),
         "column must be >= 2 words and aligned"
     );
     ClaimSpec {

@@ -453,7 +453,13 @@ impl Pairs {
     #[inline]
     fn add(&self, acc: &mut [B128; 6], base: usize, a: &[B128], b: &[B128]) {
         let (zs0, zs1) = (self.zs0, self.zs1);
-        for (i, (a, b)) in a.chunks_exact(2).zip(b.chunks_exact(2)).enumerate() {
+        for (i, (a, b)) in a
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<2>().0)
+            .enumerate()
+        {
             let w = self.eqi.at(base + i);
             let (e0, e1) = (self.c0 * w, self.c1 * w);
             let (a0, a1) = (a[0], a[0] + a[1] + zs0);
@@ -669,6 +675,8 @@ impl RoundProver for LayerProver<'_> {
 
 /// Layer `j`'s final check as a claim on the mask cells:
 /// `eq(0, c) Z_j(r) R_j(r_j, c_w) + rho g_j(bound) = final - (1 + c_w) eq(r, c) e0 e1`.
+// the layer's claim is built from eight independent scalars; a parameter struct would only rename them
+#[allow(clippy::too_many_arguments)]
 fn layer_claim(
     cells: &Cells,
     j: usize,
@@ -963,12 +971,15 @@ pub fn prove_multiset(
     prove_multiset_on(layout, oracle, shape, rng, None)
 }
 
+/// Replaces the opened leaf pairs, for controls that forge them.
+type ForgeLeaves = fn(&[Vec<B128>; 2]) -> [Vec<B128>; 2];
+
 fn prove_multiset_on(
     layout: &Layout,
     oracle: &FieldBuffer<P>,
     shape: &Shape,
     rng: impl CryptoRng,
-    forged_leaves: Option<fn(&[Vec<B128>; 2]) -> [Vec<B128>; 2]>,
+    forged_leaves: Option<ForgeLeaves>,
 ) -> Result<Vec<u8>> {
     shape.check(layout)?;
     ensure!(

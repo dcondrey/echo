@@ -291,8 +291,8 @@ fn the_summand_meets_the_slice_only_in_its_top_rounds_and_only_through_tau() {
             (first..layout.n_bit_vars()).any(|i| d[i].iter().any(|c| *c != B128::ZERO)),
             "the top rounds do read slice element {at}"
         );
-        for i in first..layout.n_bit_vars() {
-            assert_eq!(d[i][0], B128::ZERO, "round {i}: constant coefficient");
+        for (i, di) in d.iter().enumerate().take(layout.n_bit_vars()).skip(first) {
+            assert_eq!(di[0], B128::ZERO, "round {i}: constant coefficient");
         }
         assert_eq!(d[first][1], d[first][2], "round {first} moves as X (1 + X)");
     }
@@ -301,11 +301,12 @@ fn the_summand_meets_the_slice_only_in_its_top_rounds_and_only_through_tau() {
         d_tau(changes[1].0, changes[1].1),
     );
     assert!(tau0 != B128::ZERO && tau1 != B128::ZERO && tau0 != tau1);
-    for i in first..layout.n_bit_vars() {
-        for c in 0..3 {
+    let rounds = diffs[0].iter().zip(&diffs[1]).enumerate();
+    for (i, (d0, d1)) in rounds.take(layout.n_bit_vars()).skip(first) {
+        for (c, (x, y)) in d0.iter().zip(d1).enumerate().take(3) {
             assert_eq!(
-                diffs[0][i][c] * tau1,
-                diffs[1][i][c] * tau0,
+                *x * tau1,
+                *y * tau0,
                 "round {i} coefficient {c}: the slice enters only through tau"
             );
         }

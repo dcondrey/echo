@@ -267,8 +267,8 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
                 ensure!(Some(end) <= bin_len, "words file too short");
                 let mut bytes = vec![0u8; out.len() * 8];
                 f.read_exact_at(&mut bytes, off * 8)?;
-                for (w, x) in out.iter_mut().zip(bytes.chunks_exact(8)) {
-                    *w = Word(u64::from_le_bytes(x.try_into().expect("8 bytes")));
+                for (w, x) in out.iter_mut().zip(bytes.as_chunks::<8>().0) {
+                    *w = Word(u64::from_le_bytes(*x));
                 }
             }
             None => {
@@ -402,7 +402,7 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
     for e in doc["row0"]["konst"].as_array().unwrap_or(&empty) {
         row0.konst.push(e.as_u64().context("row0 constant")? as u32);
     }
-    let lookups = lookup::parse(&doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
+    let lookups = lookup::parse(doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
     let device = Device::parse(&doc["device"])?;
     let mut rel = Relation::new(out, lookups, row0, device);
     // only the column sources outlive the parsed export, whose pages go back to the system
@@ -511,7 +511,7 @@ pub(crate) fn lagrange_byte_tables(lag: &[B128; 64]) -> [[B128; 256]; 8] {
     std::array::from_fn(|j| {
         let mut t = [B128::ZERO; 256];
         for v in 1..256usize {
-            let low = v & v.wrapping_neg();
+            let low = v.isolate_lowest_one();
             t[v] = t[v ^ low] + lag[8 * j + low.trailing_zeros() as usize];
         }
         t
@@ -576,10 +576,10 @@ fn placement(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
     let mut log_elems = crate::LOG_SLICE + 1;
     let layout = loop {
         // the mask cells must fit too, so a too-small layout is grown rather than an error
-        if let Ok(l) = Layout::with_extra_cells(log_elems, 1, extra) {
-            if l.witness_capacity() >= next {
-                break l;
-            }
+        if let Ok(l) = Layout::with_extra_cells(log_elems, 1, extra)
+            && l.witness_capacity() >= next
+        {
+            break l;
         }
         ensure!(log_elems < 40, "no layout fits the witness and mask cells");
         log_elems += 1;
@@ -587,8 +587,11 @@ fn placement(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
     Ok((layout, offsets))
 }
 
+/// The layout, the per-domain cell offsets and the packed witness.
+pub type PlacedWitness = (Layout, Vec<Vec<Option<usize>>>, Vec<B128>);
+
 /// The placement and the packed witness.
-fn place(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
+fn place(rel: &Relation) -> Result<PlacedWitness> {
     let domains = &rel.domains;
     let (layout, offsets) = placement(rel)?;
     let next = offsets
@@ -816,7 +819,7 @@ fn statement_bytes(layout: &Layout, rel: &Relation) -> Vec<u8> {
 }
 
 /// The placement, for controls that tamper with the witness before committing.
-pub fn place_for_test(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>, Vec<B128>)> {
+pub fn place_for_test(rel: &Relation) -> Result<PlacedWitness> {
     place(rel)
 }
 

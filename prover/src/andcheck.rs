@@ -164,6 +164,11 @@ pub trait Operands: Sync {
     /// Words before the zero rows that pad the constraint axis.
     fn len(&self) -> usize;
 
+    /// Whether there are no words before the padding.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Writes the words `start..start + a.len()` into `a` and `b` (zero past [`Self::len`]). With
     /// `check`, fails if `A & B != C` on one of them.
     fn read(&self, start: usize, a: &mut [Word], b: &mut [Word], check: bool) -> Result<()>;
@@ -488,7 +493,7 @@ impl<O: Operands> RoundProver for Rounds<'_, O> {
         } else {
             let pair_sums = |o: &[[B128; 3]], first: usize, acc: [B128; 3]| {
                 let mut acc = acc;
-                for (p, pair) in o.chunks_exact(2).enumerate() {
+                for (p, pair) in o.as_chunks::<2>().0.iter().enumerate() {
                     let [a0, b0, c0] = pair[0];
                     let [a1, b1, c1] = pair[1];
                     let (da, db) = (a0 + a1, b0 + b1);
@@ -757,9 +762,9 @@ mod tests {
                 ab[0].iter().zip(&ab[1]).map(|(x, y)| x.0 & y.0).collect(),
             ];
             let p0 = ve.point[0];
-            for o in 0..3 {
+            for (o, w) in words.iter().enumerate() {
                 let unmasked = ve.evals[o] + p0 * (B128::ONE + p0) * oracle.get(cells.r(o));
-                assert_eq!(unmasked, direct(&words[o], &lag, &ve.point), "operand {o}");
+                assert_eq!(unmasked, direct(w, &lag, &ve.point), "operand {o}");
             }
         }
     }

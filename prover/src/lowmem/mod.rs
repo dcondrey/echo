@@ -160,7 +160,7 @@ pub fn verify_open(
         let point_high = point_c[LOG_PACKING..].to_vec();
         channel
             .verify_oracle_relation(
-                handle.clone(),
+                handle,
                 Box::new(move |x: &[B128]| {
                     rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())
                 }),

@@ -93,7 +93,7 @@ pub fn public_factor(runs: &[PublicRun], width: usize, gamma: B128, alpha: B128)
             .map(|g| {
                 let mut t = [B128::ZERO; 256];
                 for v in 1..256usize {
-                    let low = v & v.wrapping_neg();
+                    let low = v.isolate_lowest_one();
                     let i = 8 * g + low.trailing_zeros() as usize;
                     t[v] = t[v ^ low] + if i < w { pows[at + i] } else { B128::ZERO };
                 }
@@ -368,7 +368,7 @@ fn byte_tables(width: usize, alpha: B128) -> Vec<[B128; 256]> {
             }
             let mut t = [B128::ZERO; 256];
             for v in 1..256usize {
-                let low = v & v.wrapping_neg();
+                let low = v.isolate_lowest_one();
                 t[v] = t[v ^ low] + a[low.trailing_zeros() as usize];
             }
             t

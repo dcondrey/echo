@@ -140,8 +140,10 @@ fn main() -> Result<()> {
                         .get(off * 8..(off + n_words) * 8)
                         .context("words file too short")?;
                     bytes
-                        .chunks_exact(8)
-                        .map(|x| Word(u64::from_le_bytes(x.try_into().unwrap())))
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|x| Word(u64::from_le_bytes(*x)))
                         .collect()
                 }
                 None => d["words"][c]

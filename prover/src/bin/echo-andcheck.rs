@@ -31,11 +31,14 @@ use binius_verifier::{
 };
 use serde_json::Value;
 
+/// One relation operand: its (column, shift) terms and a negation flag.
+type RelTerm = (Vec<(usize, u8)>, bool);
+
 struct Domain {
     name: String,
     n_blocks: usize,
     cols: Vec<Vec<Word>>,
-    rels: Vec<[(Vec<(usize, u8)>, bool); 3]>,
+    rels: Vec<[RelTerm; 3]>,
 }
 
 fn load(path: &str, chosen: &[String]) -> Result<Vec<Domain>> {
@@ -62,8 +65,10 @@ fn load(path: &str, chosen: &[String]) -> Result<Vec<Domain>> {
                     let off = d["word_offsets"][c].as_u64().context("offset")? as usize;
                     b.get(off * 8..(off + n_blocks) * 8)
                         .context("words file too short")?
-                        .chunks_exact(8)
-                        .map(|x| Word(u64::from_le_bytes(x.try_into().expect("8 bytes"))))
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
+                        .map(|x| Word(u64::from_le_bytes(*x)))
                         .collect()
                 }
                 None => d["words"][c]
@@ -138,7 +143,7 @@ fn eq_table(p: &[B128]) -> Vec<B128> {
 /// Bit multilinear of a word column at (z via Lagrange weights, block point via eq table).
 fn column_eval(col: &[Word], s: u8, lag: &[B128], eq_lo: &[B128]) -> B128 {
     let mut acc = B128::ZERO;
-    for b in 0..col.len() {
+    for (b, e) in eq_lo.iter().enumerate().take(col.len()) {
         let w = shifted(col, b, s);
         if w == 0 {
             continue;
@@ -149,7 +154,7 @@ fn column_eval(col: &[Word], s: u8, lag: &[B128], eq_lo: &[B128]) -> B128 {
                 v += *l;
             }
         }
-        acc += v * eq_lo[b];
+        acc += v * *e;
     }
     acc
 }

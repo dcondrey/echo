@@ -972,7 +972,7 @@ fn prove_layer<C: IPProverChannel<B128>>(
         cs: Vec::new(),
         n_stream: n_vars.saturating_sub(limits.table_log).min(lb),
         r_op: std::array::from_fn(|o| oracle.get(cells.r(o))),
-        pool: Pool::new(|| Vec::new()),
+        pool: Pool::new(Vec::new),
     };
     let mut rounds = Rounds::new(src, mu);
     lap("tables");

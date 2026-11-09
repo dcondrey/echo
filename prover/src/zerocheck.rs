@@ -233,7 +233,9 @@ impl RoundProver for ZcProver<'_> {
     fn bind(&mut self, r: B128) {
         let fold = |t: &mut Vec<B128>| {
             *t = t
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|p| p[0] + r * (p[0] + p[1]))
                 .collect()
         };

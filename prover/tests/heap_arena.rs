@@ -51,6 +51,8 @@ fn a_panic_inside_the_build_stops_bumping() {
         // SAFETY: the closure allocates nothing it keeps.
         unsafe {
             Frozen::new(1 << 20, || -> Vec<u8> {
+                #[allow(clippy::useless_vec)]
+                // the heap allocation inside the arena is what the test exercises
                 let _v = vec![1u8; 10];
                 panic!("inside the arena")
             })

@@ -366,7 +366,7 @@ fn bit_fold_tables(r_bits: &[B128]) -> Vec<[B128; 256]> {
         .map(|j| {
             let mut t = [B128::ZERO; 256];
             for v in 1..256usize {
-                let low = v & v.wrapping_neg();
+                let low = v.isolate_lowest_one();
                 t[v] = t[v ^ low] + weights[8 * j + low.trailing_zeros() as usize];
             }
             t
@@ -412,7 +412,7 @@ const LOG_PAR: usize = 14;
 /// `(sum a0 b0, sum a1 b1, sum (a0 + a1)(b0 + b1))` over the pairs of `a` and `b`.
 fn product_sums(a: &[B128], b: &[B128]) -> [B128; 3] {
     let (mut c0, mut p1, mut c2) = (B128::ZERO, B128::ZERO, B128::ZERO);
-    for (pa, pb) in a.chunks_exact(2).zip(b.chunks_exact(2)) {
+    for (pa, pb) in a.as_chunks::<2>().0.iter().zip(b.as_chunks::<2>().0) {
         c0 += pa[0] * pb[0];
         p1 += pa[1] * pb[1];
         c2 += (pa[0] + pa[1]) * (pb[0] + pb[1]);
@@ -447,7 +447,7 @@ fn add3(a: [B128; 3], b: [B128; 3]) -> [B128; 3] {
 fn fold_low(t: &mut Vec<B128>, r: B128) {
     let f = |p: &[B128]| p[0] + r * (p[0] + p[1]);
     *t = if t.len() < 1 << LOG_PAR {
-        t.chunks_exact(2).map(f).collect()
+        t.as_chunks::<2>().0.iter().map(|p| f(p)).collect()
     } else {
         t.par_chunks_exact(2).with_min_len(1 << 12).map(f).collect()
     };
@@ -710,8 +710,8 @@ impl ElemStream {
             let a0 = kappa * groups[g].0[0];
             for (block, k) in t.blocks() {
                 let r = block.range();
-                for c in r.start >> log_chunk..=(r.end - 1) >> log_chunk {
-                    buckets[c].push((ti, r.start, r.end, a0 * k));
+                for bucket in &mut buckets[r.start >> log_chunk..=(r.end - 1) >> log_chunk] {
+                    bucket.push((ti, r.start, r.end, a0 * k));
                 }
             }
         }
@@ -874,6 +874,8 @@ pub fn prove_claims_timed<C: IOPProverChannel<P, GlobalAllocator>>(
     )
 }
 
+// the phase log is the eighth parameter; folding it into a struct would only rename the arguments
+#[allow(clippy::too_many_arguments)]
 fn prove_claims_with<'a, C: IOPProverChannel<P, GlobalAllocator>>(
     channel: &mut C,
     handle: C::Oracle,

@@ -91,7 +91,12 @@ fn fold_to_root(mut level: Vec<[u8; 32]>, init: &[u32; 8]) -> Digest {
             let mut states = [*init; LANES];
             compress256_multi(&mut states, &blocks);
             for (j, state) in states.iter().enumerate().take(n) {
-                for (c, w) in level[start + j].chunks_exact_mut(4).zip(state) {
+                for (c, w) in level[start + j]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(state)
+                {
                     c.copy_from_slice(&w.to_ne_bytes());
                 }
             }
@@ -130,7 +135,7 @@ pub fn pair_group_roots(chunks: &[(&[B128], &[B128])], k: usize) -> Vec<Vec<Dige
                 let mut states = [IV; LANES];
                 compress256_multi(&mut states, &blocks);
                 for (slot, state) in lv.iter_mut().zip(&states) {
-                    for (c, w) in slot.chunks_exact_mut(4).zip(state) {
+                    for (c, w) in slot.as_chunks_mut::<4>().0.iter_mut().zip(state) {
                         c.copy_from_slice(&w.to_be_bytes());
                     }
                 }
@@ -156,7 +161,7 @@ pub fn leaf_group_roots(chunks: &[&[B128]], leaf_len: usize, k: usize) -> Vec<Ve
             for (lv, group) in level.chunks_mut(LANES).zip(vals.chunks(LANES * leaf_len)) {
                 for (j, buf) in bufs.iter_mut().enumerate() {
                     if let Some(leaf) = group.chunks(leaf_len).nth(j) {
-                        for (c, x) in buf.chunks_exact_mut(16).zip(leaf) {
+                        for (c, x) in buf.as_chunks_mut::<16>().0.iter_mut().zip(leaf) {
                             c.copy_from_slice(&u128::from(*x).to_le_bytes());
                         }
                     }
@@ -265,7 +270,7 @@ impl TreeBuilder {
         for d in (1..=d0).rev() {
             self.layers[d - 1] = fold_level(&self.layers[d]);
         }
-        let root = self.layers[0][0].clone();
+        let root = self.layers[0][0];
         Tree {
             log_len: self.log_len,
             keep: self.keep,
@@ -312,7 +317,7 @@ impl Probe {
             let start = blk << (self.b - t);
             for &k in want.get(&depth).into_iter().flatten() {
                 if (start..start + cur.len()).contains(&k) {
-                    self.nodes.insert((depth, k), cur[k - start].clone());
+                    self.nodes.insert((depth, k), cur[k - start]);
                 }
             }
             if t < self.b {
@@ -331,9 +336,9 @@ impl Probe {
                 let depth = self.log_len - j;
                 let k = (idx >> j) ^ 1;
                 if depth <= tree.keep {
-                    tree.layers[depth][k].clone()
+                    tree.layers[depth][k]
                 } else {
-                    self.nodes[&(depth, k)].clone()
+                    self.nodes[&(depth, k)]
                 }
             })
             .collect()

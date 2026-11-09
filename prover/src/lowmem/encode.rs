@@ -310,9 +310,8 @@ impl Code {
             .map(|k| self.otf.twiddle(r + m + k, g << k))
             .collect();
         let s = cs.saturating_sub(12);
-        for k in 0..s {
+        for (k, &off) in offs.iter().enumerate().take(s) {
             let half = 1usize << (cs - 1 - k);
-            let off = offs[k];
             data.par_chunks_mut(2 * half)
                 .enumerate()
                 .for_each(|(b, blk)| {
@@ -328,11 +327,11 @@ impl Code {
                 });
         }
         let run = |b0: usize, sub: &mut [B128]| {
-            for k in s..cs {
+            for (k, &off) in offs.iter().enumerate().skip(s) {
                 let half = 1usize << (cs - 1 - k);
                 for lb in 0..1usize << (k - s) {
                     let b = (b0 << (k - s)) | lb;
-                    let t = self.etab[b] + offs[k];
+                    let t = self.etab[b] + off;
                     let (lo, hi) = sub[lb * 2 * half..(lb + 1) * 2 * half].split_at_mut(half);
                     Self::butterflies(lo, hi, t);
                 }

@@ -10,6 +10,7 @@
 //! - alpha = eq(rho, .);
 //! - c0, c1, c2 of every Phase A round (product with A, both binding orders) and of the first
 //!   theta Phase B rounds (product with eq(rho, .), both orders). That is a superset of what is sent.
+//!
 //! For each sibling coset the screen reports how many of its 2^theta functionals are new modulo
 //! the view. 2^theta - 1 is the maximum (the round-1 fold value is in the view); 0 means
 //! determined. Control: one sibling with 2^theta - 1 random combinations of its own functionals
@@ -150,7 +151,7 @@ fn main() -> Result<()> {
     let q = binius_iop::fri::calculate_n_test_queries(SECURITY_BITS, 1);
     let theta = compiler.fri_params().fold_arities()[0];
     let n = 1usize << l;
-    let n_cosets = 2 * n >> theta;
+    let n_cosets = (2 * n) >> theta;
     let coset = 1usize << theta;
 
     // Opened cosets (distinct) and their unopened coset siblings.

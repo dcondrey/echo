@@ -545,13 +545,16 @@ mod tests {
                 } else {
                     0
                 };
-                let data = (z >= field.start && z < field.start + len)
-                    .then(|| field.values[(z - field.start) as usize])
-                    .unwrap_or(0);
+                let data = if z >= field.start && z < field.start + len {
+                    field.values[(z - field.start) as usize]
+                } else {
+                    0
+                };
                 idx ^ data
             };
             for bit in [0u8, 1, 3, 5, 6, 7, 12, 40, 62, 63] {
-                let words = Transparent::Bit { bit, field: 0 }.words(&[field.clone()], n_blocks);
+                let words = Transparent::Bit { bit, field: 0 }
+                    .words(std::slice::from_ref(&field), n_blocks);
                 for z in 0..rows {
                     let got = words[(z / 64) as usize].0 >> (z % 64) & 1;
                     assert_eq!(

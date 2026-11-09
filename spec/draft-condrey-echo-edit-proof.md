@@ -213,7 +213,7 @@ same bytes as a prover that holds the whole codeword and its Merkle tree.
 
 # Conventions and Definitions
 
-{::boilerplate bcp14-tagged}
+{::boilerplate bcp14-tagged-bcp14}
 
 Byte strings are written in hexadecimal. `||` denotes concatenation. `u32le(x)`
 and `u64le(x)` are the 4- and 8-byte little-endian encodings of an unsigned
@@ -1061,7 +1061,7 @@ identities over GF(2^128) whose multiplicities are committed bit columns
 ({{packed}}); the width of each multiplicity is fixed by the row counts
 ({{description-lookups}}).
 
-{{inventory}} lists every check of the relation by class:
+Every check of the relation is listed by class in {{inventory}}:
 
 * a per-row constraint;
 * a transition between consecutive rows;
@@ -2124,8 +2124,8 @@ SHA-256. Known answer: `C(32 zero bytes, bytes 0 to 31) =
 A tree of depth `d` has `2^d` leaves; leaf `i` is the child `i mod 2` of
 node `floor(i / 2)` one level up, the left child for even `i`, and the root
 is the node above all levels. A commitment is its root. The depth and the
-number of elements per leaf of every tree are fixed by {{opening-params}}
-and are not sent.
+number of elements per leaf of every tree are not sent; the parameters of
+{{opening-params}} fix them.
 
 A tree of depth `d` is opened at the `q` sampled positions, in sampling
 order, in this advice layout:
@@ -2330,8 +2330,8 @@ message. They are unrelated to the symbols of the sub-protocols.
 
 ### Verifier
 
-Let `K`, `theta_k`, `Theta_k`, `lt` and the commit rounds be those of
-{{opening-params}} for `l`. The verifier:
+From {{opening-params}} take `K`, `theta_k`, `Theta_k`, `lt` and the
+commit rounds for `l`. The verifier:
 
 1. Has read the first root as a message and holds the relations. Squeeze
    `eta`; form `S = S_0 + eta S_1` and the transparent
@@ -2426,8 +2426,8 @@ including the root, takes 563,504 bytes:
 
 The sizes follow for any `l`: roots `32 (K + 2)`; messages `16 (3 l + 2)`;
 per tree `32 * 2^lam + q (16 L + 32 (d - lam))`; terminal `16 * 2^(lt+R)`.
-The ring switch adds 2,048 bytes. In the toy vector of {{vectors}}
-(`l = 14`, arities 3, 3, `lt = 8`) the ring-switch values end at byte 7,616
+The ring switch adds 2,048 bytes. In the toy vector (`l = 14`, arities 3,
+3, `lt = 8`; {{vectors}}) the ring-switch values end at byte 7,616
 of the 197,088-byte proof, `sigma` starts there, and the terminal vector
 ends at the last byte, so the opening after the ring switch takes 189,472
 bytes.

@@ -200,9 +200,19 @@ Whether these sections suffice for an independent interoperable
 implementation is being tested with a verifier written from this document
 ({{status}}).
 
-The test vectors in {{vectors}} exercise the composite proof system on a small
-statement, and {{description}} lists description vectors for seven
-statements. Vectors for complete packed-relation proofs will follow.
+The test vectors in {{vectors}} include complete packed-relation proofs,
+public inputs, deterministic generation commands and SHA-256 digests;
+{{description}} also lists description vectors for seven statements.
+
+The normative dependence on {{BINIUS64}}, an implementation pinned to
+commit ca91c46c24d8, is a known specification gap. In particular, the
+AND-check's subfield embedding is still named by an implementation type.
+The verifier in {{status}} independently implements ECHO's relation
+protocol but shares Binius field, hash, transcript, interactive-protocol,
+polynomial-commitment, mathematics and verifier crates. Its acceptance of
+the vectors does not validate those shared components from this text.
+Removing this dependency requires explicit constants and algorithms and
+independent reproduction of intermediate challenges and claims.
 
 The reference prover streams the commitment and the opening: besides T
 (128 MiB at 100,000 events) it holds only bounded working buffers, and the
@@ -2433,6 +2443,35 @@ ends at the last byte, so the opening after the ring switch takes 189,472
 bytes.
 
 # Test Vectors {#vectors}
+
+## Complete Packed-Relation Proofs
+
+`spec/ietf/vectors/packed/manifest.json` in {{ECHO-REPO}} records the
+inputs, proof sizes, proof SHA-256 digests, statement and description
+SHA-256 digests, and exact generator commands for five deterministic
+proofs. The commands use `--no-controls --seed 1 --mask parrand`; these
+proofs reproduce the recorded reference bytes. Fixed randomness and the
+synthetic device keys MUST NOT be used for private histories.
+
+| Vector | Events | Step budget | Proof bytes | Distribution |
+|---|---|---|---|---|
+| w1 | 2 | 9 | 447,776 | full proof and public input |
+| mixed | 1,709 | 9 | 609,776 | full proof and public input |
+| mixed-k5 | 1,709 | 5 | 609,776 | full proof and public input |
+| typing-100k-k5 | 100,000 | 5 | 910,528 | digest and regeneration command |
+| typing-100k | 100,000 | 9 | 964,544 | digest and regeneration command |
+{: title="Complete packed-relation vectors"}
+
+All five MUST verify against their derived descriptions and signatures.
+The two mixed proofs are byte-identical. `mixed.history.json` supplies the
+synthetic history; `w1` uses the exporter's `--worst=1` generator; the typing
+history uses `echo-wave59-typing-fixture.py` with 100000 events and seed 59.
+The manifest fixes the history digests. The companion
+`spec/ietf/vectors/regenerate-packed.py` regenerates the proofs and fails on
+any changed digest. The verifier's `packed_vectors` integration test
+accepts each committed vector without reading files outside the repository.
+
+## Composite Toy
 
 The file `spec/ietf/vectors/echo-composite-toy.json` in {{ECHO-REPO}} holds
 vectors for the composite protocol on a toy statement over 2^8 rows. The

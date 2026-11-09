@@ -3,12 +3,11 @@
 //! every round state is virtual. Written from the draft's text; the Keccak wiring is derived from
 //! FIPS 202 here (round constants by the LFSR, rotation offsets by the rho walk).
 
+use crate::field::SkipDomain;
+use crate::transcript::IPVerifierChannel;
 use std::rc::Rc;
 
 use anyhow::{Result, anyhow, ensure};
-use binius_field::{Field, Rijndael8b};
-use binius_ip::channel::IPVerifierChannel;
-use binius_math::{BinarySubspace, univariate::EvaluationDomain};
 
 use crate::claims::{Claim, Columns, ElemTable};
 use crate::export::Chain;
@@ -132,8 +131,8 @@ impl Default for Wiring {
 }
 
 /// The 128-point domain `D || E` of the univariate skip, as in the AND-check.
-fn skip_domain() -> BinarySubspace<B128> {
-    BinarySubspace::<Rijndael8b>::with_dim(7).isomorphic::<B128>()
+fn skip_domain() -> SkipDomain {
+    SkipDomain::new()
 }
 
 /// A claim `sum_c kappa_c out[c](z, p) = v` on a layer's output, `v` completed by the mask cells
@@ -166,7 +165,7 @@ impl RoundCells {
 
 /// Reduces `claim` on round `k`'s output to a claim on its input, pushing the two cell claims of
 /// the round.
-fn verify_round<C: IPVerifierChannel<B128, Elem = B128>>(
+fn verify_round<C: IPVerifierChannel>(
     channel: &mut C,
     wiring: &Wiring,
     cells: RoundCells,
@@ -175,7 +174,7 @@ fn verify_round<C: IPVerifierChannel<B128, Elem = B128>>(
     claim: &LayerClaim,
     claims: &mut Vec<Claim>,
 ) -> Result<LayerClaim> {
-    let err = |what: &'static str| move |e: binius_ip::channel::Error| anyhow!("round {what}: {e}");
+    let err = |what: &'static str| move |e: anyhow::Error| anyhow!("round {what}: {e}");
     let n_vars = LOG_C + lb;
     let domain = skip_domain();
     let sent = channel.recv_many(128).map_err(err("message"))?;
@@ -258,7 +257,7 @@ fn verify_round<C: IPVerifierChannel<B128, Elem = B128>>(
 
 /// Verifies the chain of domain `di` whose cells start at `base`: the top claim on the shifted
 /// `in` and `block` columns and the fin block, twelve rounds, and the bottom claim on `in`.
-pub fn verify<C: IPVerifierChannel<B128, Elem = B128>>(
+pub fn verify<C: IPVerifierChannel>(
     channel: &mut C,
     wiring: &Wiring,
     cols: &Columns,

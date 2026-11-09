@@ -1,17 +1,9 @@
 //! The oracle layout and the placement of committed columns (draft, "Oracle Layout" and
 //! "Domains, Columns and Forms").
 
-use anyhow::{Result, ensure};
-use binius_hash::StdHashSuite;
-use binius_iop::{
-    basefold::compiler::BaseFoldVerifierCompiler,
-    channel::{OracleSchedule, OracleSpec},
-    fri::{ConstantArityStrategy, calculate_n_test_queries},
-    merkle_tree::BinaryMerkleTreeScheme,
-};
-
 use crate::export::{Domain, Relation};
-use crate::{B128, DEGREE_2, DEGREE_5, LOG_PACKING, LOG_PAD, LOG_SLICE, SECURITY_BITS, mask_cells};
+use crate::{DEGREE_2, DEGREE_5, LOG_PACKING, LOG_PAD, LOG_SLICE, mask_cells};
+use anyhow::{Result, ensure};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
@@ -63,29 +55,16 @@ impl Layout {
         self.mask_offset()
     }
 
-    pub fn compiler(&self) -> BaseFoldVerifierCompiler<B128> {
-        let merkle = BinaryMerkleTreeScheme::<B128, StdHashSuite>::new();
-        let log_code_len = self.log_elems + self.log_inv_rate;
-        let arity =
-            ConstantArityStrategy::with_optimal_arity::<B128, _>(&merkle, log_code_len).arity;
-        BaseFoldVerifierCompiler::new(
-            &merkle,
-            OracleSchedule::from_rounds([[OracleSpec::new_zk(1 << self.log_elems)]]),
-            self.log_inv_rate,
-            calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate),
-            &ConstantArityStrategy::new(arity),
-        )
-    }
-
     /// Whether the layout is valid: the pad covers every opened position plus the 128 ring-switch
     /// values, and the mask block takes at most a quarter of T.
     fn valid(&self) -> bool {
         if self.log_elems <= LOG_SLICE || self.log_elems > 26 {
             return false;
         }
-        let compiler = self.compiler();
-        let opened = calculate_n_test_queries(SECURITY_BITS, self.log_inv_rate)
-            << compiler.fri_params().fold_arities()[0];
+        if self.log_inv_rate != 1 {
+            return false;
+        }
+        let opened = crate::opening::QUERIES << crate::opening::arities(self.log_elems)[0];
         opened + 128 <= 1 << LOG_PAD && self.extra_cells <= 1 << (self.log_elems - 2)
     }
 }

@@ -13,6 +13,7 @@ const PROOFS: &str = "/Volumes/C/echo-export/r7/p3-head";
 fn run(args: &[&str]) -> (i32, Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
         .args(args)
+        .arg("--legacy-r7")
         .output()
         .expect("run");
     let line = String::from_utf8_lossy(&out.stdout);

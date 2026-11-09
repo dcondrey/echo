@@ -3,7 +3,6 @@
 
 use crate::B128;
 use crate::export::{Descriptor, Domain, Field};
-use binius_field::Field as _;
 
 /// The value of a field on row `z`.
 fn field_value(f: &Field, z: u64) -> u64 {

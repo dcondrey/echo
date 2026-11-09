@@ -1,10 +1,7 @@
 //! Clean-room verifier of the packed relation protocol (draft, "Packed Relation Protocol").
 //!
-//! Everything here is written from the draft's text; the only shared code with the prover is
-//! upstream binius64 (verifier-side crates), which the draft cites for the field, the commitment,
-//! the ring switch and the BaseFold opening.
-
-use binius_field::Field;
+//! The field, transcript, ring switch and BaseFold opening implement the draft directly.
+//! No Binius crate or prover code is used.
 
 pub mod andcheck;
 pub mod chain;
@@ -21,7 +18,10 @@ pub mod tree;
 pub mod verify;
 
 /// GF(2^128) with the GHASH polynomial, as upstream encodes it.
-pub type B128 = binius_field::Ghash128b;
+pub use field::B128;
+pub mod field;
+pub mod opening;
+pub mod transcript;
 
 /// The pad is the top aligned `2^LOG_PAD` elements of T.
 pub const LOG_PAD: usize = 12;

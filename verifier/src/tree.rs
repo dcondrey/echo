@@ -1,9 +1,8 @@
 //! The verifier of a masked product tree's layers (draft, "Masked Lookup Tree" and "Masked
 //! Product GKR").
 
+use crate::transcript::IPVerifierChannel;
 use anyhow::{Result, anyhow, ensure};
-use binius_field::Field;
-use binius_ip::channel::IPVerifierChannel;
 
 use crate::claims::Claim;
 use crate::layout::{layer_vars, mask_cells_of_layer};
@@ -55,13 +54,13 @@ pub fn z_factor(coords: &[B128]) -> B128 {
 
 /// Verifies a tree of `depth` layers whose lowest combine is `1 + u v`, with
 /// `root_0 = root_1 * side1_factor`.
-pub fn verify_tree<C: IPVerifierChannel<B128, Elem = B128>>(
+pub fn verify_tree<C: IPVerifierChannel>(
     channel: &mut C,
     cells: &TreeCells,
     depth: usize,
     side1_factor: B128,
 ) -> Result<TreeEnd> {
-    let err = |what: &'static str| move |e: binius_ip::channel::Error| anyhow!("tree {what}: {e}");
+    let err = |what: &'static str| move |e: anyhow::Error| anyhow!("tree {what}: {e}");
     let roots = channel.recv_many(2).map_err(err("roots"))?;
     ensure!(roots[0] == roots[1] * side1_factor, "unequal roots");
     ensure!(roots[0] != B128::ZERO, "zero root");

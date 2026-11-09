@@ -5,8 +5,6 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use binius_field::{BinaryField1b, ExtensionField, Field};
-
 use crate::export::Relation;
 use crate::layout::Placement;
 use crate::public::{self, RowPoint};
@@ -104,7 +102,7 @@ impl<'a> Columns<'a> {
 /// `sum_b basis(b) eq(bits, b)`: the multilinear of "the element itself" over its bit positions.
 fn xi(eq_bits: &[B128]) -> B128 {
     (0..1 << LOG_PACKING)
-        .map(|b| <B128 as ExtensionField<BinaryField1b>>::basis(b) * eq_bits[b])
+        .map(|b| B128::new(1u128 << b) * eq_bits[b])
         .sum()
 }
 
@@ -289,7 +287,7 @@ mod tests {
                     .enumerate()
                     .map(|(k, &c)| eq1(c, x >> k & 1 == 1))
                     .product();
-                B128::new(9) * <B128 as ExtensionField<BinaryField1b>>::basis(b) * e
+                B128::new(9) * B128::new(1u128 << b) * e
             })
             .sum();
         assert_eq!(got, direct);

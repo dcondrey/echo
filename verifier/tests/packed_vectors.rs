@@ -56,3 +56,33 @@ fn committed_packed_vectors_verify_against_the_derived_relation() {
     }
     assert_eq!(checked, 3);
 }
+
+#[test]
+fn independent_opening_rejects_corruption_and_length_changes() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed");
+    let public = dir.join("w1.public.json");
+    let proof = dir.join("w1.proof");
+    for offset in [0, 1000, 200_000, 447_775] {
+        let out = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
+            .args([&public, &proof])
+            .args(["--legacy-r7", "--flip", &offset.to_string()])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "offset {offset}");
+    }
+    let original = std::fs::read(&proof).unwrap();
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("opening-length-control.proof");
+    std::fs::create_dir_all(scratch.parent().unwrap()).unwrap();
+    for size in [original.len() - 1, original.len() + 1] {
+        let mut bytes = original.clone();
+        bytes.resize(size, 0);
+        std::fs::write(&scratch, bytes).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_echo-wave62-verifier"))
+            .args([&public, &scratch])
+            .arg("--legacy-r7")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "size {size}");
+    }
+    std::fs::remove_file(scratch).unwrap();
+}

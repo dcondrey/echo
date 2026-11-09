@@ -1,12 +1,6 @@
 //! The verifier of a packed relation proof, in the draft's message order.
 
 use anyhow::{Result, anyhow, ensure};
-use binius_field::{Field, arithmetic_traits::InvertOrZero};
-use binius_hash::{StdDigest, StdHashSuite};
-use binius_iop::channel::IOPVerifierChannel;
-use binius_ip::channel::IPVerifierChannel;
-use binius_transcript::{VerifierTranscript, fiat_shamir::HasherChallenger};
-use binius_verifier::ring_switch as rs_verify;
 
 use std::rc::Rc;
 
@@ -21,10 +15,10 @@ use crate::public::RowPoint;
 use crate::statement::{description_bytes, statement_bytes};
 use crate::sumcheck;
 use crate::tree::{TreeCells, verify_tree};
-use crate::{B128, DEGREE_2, LOG_PACKING, LOG_PAD, eq_index, mask_weights};
+use crate::{B128, DEGREE_2, LOG_PAD};
 use sha2::{Digest, Sha256};
 
-type Challenger = HasherChallenger<StdDigest>;
+use crate::transcript::{IPVerifierChannel, Reader};
 
 pub struct Report {
     pub log_elems: usize,
@@ -78,7 +72,7 @@ fn row0_claim(cols: &Columns, lambda: B128) -> Claim {
 
 /// Commitment-order coordinates of an element-index point: `z[k] = e[l-1-k]`, plus one for the
 /// index bits at and above `LOG_PAD` (draft, "Oracle Layout").
-fn committed_coords(elems: &[B128]) -> Vec<B128> {
+pub(crate) fn committed_coords(elems: &[B128]) -> Vec<B128> {
     let l = elems.len();
     (0..l)
         .map(|k| flip_high(elems[l - 1 - k], l - 1 - k))
@@ -86,7 +80,7 @@ fn committed_coords(elems: &[B128]) -> Vec<B128> {
 }
 
 /// The element-index point of commitment-order coordinates (the inverse map).
-fn logical_coords(z: &[B128]) -> Vec<B128> {
+pub(crate) fn logical_coords(z: &[B128]) -> Vec<B128> {
     let l = z.len();
     (0..l).map(|j| flip_high(z[l - 1 - j], j)).collect()
 }
@@ -164,16 +158,10 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
 
     let statement = statement_bytes(&layout, rel);
     let description: [u8; 32] = Sha256::digest(description_bytes(rel)).into();
-    let mut transcript = VerifierTranscript::new(Challenger::default(), proof);
-    transcript.observe().write_bytes(&statement);
-    let compiler = layout.compiler();
     let cols = Columns::new(rel, &place);
     {
-        let mut channel =
-            compiler.create_channel_from_transcript::<StdHashSuite, Challenger, _>(&mut transcript);
-        let handle = channel
-            .recv_oracle(1 << layout.log_elems, true)
-            .map_err(|e| anyhow!("oracle: {e}"))?;
+        let mut channel = Reader::new(proof, &statement);
+        let first_root = channel.root()?;
         let mut claims: Vec<Claim> = Vec::new();
         for (di, d) in rel.domains.iter().enumerate() {
             let Some(base) = and_bases[di] else { continue };
@@ -224,51 +212,7 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
         let w = batched_weight(&claims, mu, &point, &cols);
         ensure!(w != B128::ZERO, "the batched weight vanishes at the point");
         let t_at_point = (current + rho * beta) * w.invert_or_zero();
-        // ring switch and the two oracle relations
-        let (bits, elems) = point.split_at(LOG_PACKING);
-        let point_c: Vec<B128> = bits
-            .iter()
-            .copied()
-            .chain(committed_coords(elems))
-            .collect();
-        let rs_verify::RingSwitchVerifyOutput {
-            eq_r_double_prime,
-            sumcheck_claim,
-        } = rs_verify::verify(t_at_point, &point_c, &mut channel)
-            .map_err(|e| anyhow!("ring switch: {e}"))?;
-        let point_high = point_c[LOG_PACKING..].to_vec();
-        channel
-            .verify_oracle_relation(
-                handle,
-                Box::new(move |x: &[B128]| {
-                    rs_verify::eval_rs_eq(&point_high, x, eq_r_double_prime.as_ref())
-                }),
-                sumcheck_claim,
-            )
-            .map_err(|e| anyhow!("ring-switch relation: {e}"))?;
-        let log_block = LOG_PAD;
-        let block = (layout.batch_offset() >> log_block) as u64;
-        let weights = mask_weights(&point, DEGREE_2);
-        channel
-            .verify_oracle_relation(
-                handle,
-                Box::new(move |z: &[B128]| {
-                    let x = logical_coords(z);
-                    let (lo, hi) = x.split_at(log_block);
-                    let inner: B128 = weights
-                        .iter()
-                        .enumerate()
-                        .map(|(j, &w)| w * eq_index(lo, j as u64))
-                        .sum();
-                    inner * eq_index(hi, block)
-                }),
-                beta,
-            )
-            .map_err(|e| anyhow!("mask relation: {e}"))?;
-        channel.finish().map_err(|e| anyhow!("opening: {e}"))?;
-        transcript
-            .finalize()
-            .map_err(|e| anyhow!("transcript: {e}"))?;
+        crate::opening::verify(&mut channel, first_root, &point, t_at_point, beta)?;
         Ok(Report {
             log_elems: layout.log_elems,
             statement_len: statement.len(),

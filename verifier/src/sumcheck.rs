@@ -1,21 +1,20 @@
 //! The verifier of a masked sumcheck (draft, "Masked Sumcheck").
 
+use crate::transcript::IPVerifierChannel;
 use anyhow::{Result, anyhow};
-use binius_field::Field;
-use binius_ip::channel::IPVerifierChannel;
 
 use crate::B128;
 
 /// Runs the rounds from `claim`: `G`, `rho`, then per variable `c_0, c_2 .. c_d` and a challenge.
 /// Returns the bound point (low variable first), `rho`, and the final value, which must equal
 /// `summand(point) + rho g(point)`.
-pub fn verify<C: IPVerifierChannel<B128, Elem = B128>>(
+pub fn verify<C: IPVerifierChannel>(
     channel: &mut C,
     n_vars: usize,
     degree: usize,
     claim: B128,
 ) -> Result<(Vec<B128>, B128, B128)> {
-    let err = |e: binius_ip::channel::Error| anyhow!("sumcheck: {e}");
+    let err = |e: anyhow::Error| anyhow!("sumcheck: {e}");
     let g_sum = channel.recv_one().map_err(err)?;
     let rho = channel.sample();
     let mut current = claim + rho * g_sum;

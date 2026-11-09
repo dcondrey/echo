@@ -1,13 +1,11 @@
 //! The verifier of one domain's masked AND-check and its wiring claim (draft, "Masked
 //! AND-check").
 
+use crate::field::SkipDomain;
+use crate::transcript::IPVerifierChannel;
 use std::rc::Rc;
 
 use anyhow::{Result, anyhow, ensure};
-use binius_field::{Field, Rijndael8b};
-use binius_ip::channel::IPVerifierChannel;
-use binius_math::{BinarySubspace, univariate::EvaluationDomain};
-use binius_verifier::config::PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES;
 
 use crate::claims::{Claim, Columns};
 use crate::public::RowPoint;
@@ -15,8 +13,8 @@ use crate::sumcheck;
 use crate::{B128, DEGREE_5, eq, eq_index, mask_weights};
 
 /// The 128-point domain `D || E`: the image of the 7-dimensional `Rijndael8b` subspace.
-fn skip_domain() -> BinarySubspace<B128> {
-    BinarySubspace::<Rijndael8b>::with_dim(7).isomorphic::<B128>()
+fn skip_domain() -> SkipDomain {
+    SkipDomain::new()
 }
 
 pub struct AndEnd {
@@ -31,20 +29,12 @@ pub struct AndEnd {
 }
 
 /// Verifies the AND-check of `2^log_n` constraint words whose mask cells start at `base`.
-pub fn verify<C: IPVerifierChannel<B128, Elem = B128>>(
-    channel: &mut C,
-    base: usize,
-    log_n: usize,
-) -> Result<AndEnd> {
-    let err =
-        |what: &'static str| move |e: binius_ip::channel::Error| anyhow!("AND-check {what}: {e}");
-    let n_fixed = log_n.min(PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES.len());
+pub fn verify<C: IPVerifierChannel>(channel: &mut C, base: usize, log_n: usize) -> Result<AndEnd> {
+    let err = |what: &'static str| move |e: anyhow::Error| anyhow!("AND-check {what}: {e}");
+    let fixed = crate::field::fixed_challenges();
+    let n_fixed = log_n.min(fixed.len());
     let sampled = channel.sample_many(log_n - n_fixed);
-    let r: Vec<B128> = PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES[..n_fixed]
-        .iter()
-        .map(|&b| B128::from(b))
-        .chain(sampled)
-        .collect();
+    let r: Vec<B128> = fixed[..n_fixed].iter().copied().chain(sampled).collect();
     let mut values = vec![B128::ZERO; 64];
     values.extend(channel.recv_many(64).map_err(err("univariate"))?);
     let z = channel.sample();
@@ -144,10 +134,10 @@ mod tests {
 
     #[test]
     fn the_fixed_challenges_are_the_three_rfc_constants() {
-        let fixed: Vec<u8> = PROVER_SMALL_FIELD_ZEROCHECK_CHALLENGES
-            .iter()
-            .map(|&b| u8::from(b))
-            .collect();
-        assert_eq!(fixed, [0x02, 0x04, 0x10]);
+        let domain = skip_domain().points();
+        assert_eq!(
+            crate::field::fixed_challenges(),
+            [domain[2], domain[4], domain[16]]
+        );
     }
 }

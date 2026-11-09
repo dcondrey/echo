@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use anyhow::{Result, ensure};
-use binius_field::{Field, arithmetic_traits::Square};
 
 use crate::claims::{Claim, Columns};
 use crate::export::{Block, Lookup, PublicRun, Relation};

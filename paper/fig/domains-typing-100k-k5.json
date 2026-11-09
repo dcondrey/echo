@@ -1,9 +1,9 @@
 {
- "source": "experiments/echo-wave62-export-bits.py --binary --pow2 on typing-100000.json at step budget 5; columns counted from the export's domains[*].columns (transparent = public), relations from domains[*].relations, log_n = ceil(log2(rows * relations / 64))",
+ "source": "r8: experiments/echo-wave62-export-bits.py --binary --pow2 on typing-100000.json at step budget 5; columns counted from the export's domains[*].columns (transparent = public), relations from domains[*].relations, log_n = ceil(log2(rows * relations / 64))",
  "fixture": "typing-100000.json",
  "step_budget": 5,
  "n_domains": 12,
- "n_lookups": 12,
+ "n_lookups": 24,
  "lookups": [
   "EVENT",
   "CONTENT",
@@ -16,7 +16,19 @@
   "GCHK",
   "ENDCK",
   "CBYTE",
-  "MEMORY"
+  "MEMORY",
+  "EVENT.repeat",
+  "CONTENT.repeat",
+  "VIEW.repeat",
+  "FB.repeat",
+  "DFA.repeat",
+  "REC.repeat",
+  "FLUSH.repeat",
+  "HCHK.repeat",
+  "GCHK.repeat",
+  "ENDCK.repeat",
+  "CBYTE.repeat",
+  "MEMORY.repeat"
  ],
  "domains": [
   {
@@ -32,7 +44,7 @@
    "rows": 131072,
    "committed": 1118,
    "public": 176,
-   "relations": 1090,
+   "relations": 1177,
    "log_n": 22
   },
   {
@@ -64,7 +76,7 @@
    "rows": 16384,
    "committed": 3016,
    "public": 15,
-   "relations": 1398,
+   "relations": 1446,
    "log_n": 19
   },
   {

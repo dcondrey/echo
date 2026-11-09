@@ -150,10 +150,11 @@ This document specifies ECHO, an experimental protocol in which a prover
 convinces a verifier that a public final plain-text document, with its final
 selection, results from a private editing history of a public number of
 events. The history is bound to checkpoint values that a capture device
-signed while the history was recorded. The intended proof reveals no
+signed. The intended proof reveals no
 history content beyond the public statement; the soundness and hiding
-arguments remain conditional, and this version reports a known
-implementation mismatch. The document defines the editing semantics, a
+arguments remain conditional. Revision r8 fixes the known record-trailer
+mismatch, repeats lookup fingerprints, enforces joint pad rank and salts
+the first commitment tree; extraction and adaptive compilation remain open. The document defines the editing semantics, a
 canonical piece-table encoding of a history, the checkpoint binding, the
 relation being proven, and a proof system built from masked sumcheck
 arguments over GF(2^128) with a zero-knowledge BaseFold polynomial
@@ -169,7 +170,7 @@ Writing tools increasingly record how a document came to be: a capture
 device observes every edit, and later a reader asks whether the final text
 was produced by that recorded process. Revealing the history answers the
 question but discloses drafts, deletions and timing that authors usually
-consider private. ECHO lets the holder of a history prove a narrow statement
+consider private. ECHO is intended to let the holder of a history prove a narrow statement
 about it without revealing it:
 
 * a history of exactly E events, each valid under the plain-text editing
@@ -1670,7 +1671,7 @@ relation: its twelve domains and twenty-four lookups, the two Keccak chains of
 the checkpoint binding gadget ({{gadget}}) by the chain protocol of
 {{chainproto}}, the row-0 claim, and the checkpoint signatures of
 {{signatures}}. Its 77 tests include tamper, truncation, statement-binding
-and signature controls, and its end-to-end binary rejects nineteen altered
+and signature controls, and the archived control suite rejects nineteen altered
 witnesses, transcripts and signature lists, eight of them against the
 chains and six against the signatures (a prefix, a reordering, a flipped
 signature byte, another session, another key, and a flipped checkpoint
@@ -1691,13 +1692,14 @@ inputs by the rules of {{description}}, written from that section and its
 companion program by a worker that did not read the exporter or the
 prover, and accepts a proof only if the derived description and the
 derived public columns equal the export's; it holds no list of digests. It
-was written with the Keccak wiring derived from {{FIPS202}} rather than
+was initially written with the Keccak wiring derived from {{FIPS202}} rather than
 copied, and its tests check that wiring against a reference round and the
-Keccak-f zero vector. It derives the descriptions of the five fixture
+Keccak-f zero vector. The earlier r7 verifier derived the descriptions of the five fixture
 statements below and of seven statements withheld from its author (worst-case
 histories of 5, 64 and 300 events, prefixes of 37 and 400 events of the
 mixed fixture, and two histories at checkpoint-schedule boundaries), and
-accepts the prover's proofs for all twelve; it rejects a flipped byte
+accepted the prover's proofs for all twelve. Current r8 has five whole-proof
+vectors and seven description vectors. Its verifier rejects a flipped byte
 early in the proof, a flipped byte in the opening, an altered checkpoint
 value (at the signature step), a flipped signature byte, and an export
 whose declared inputs differ in one value from those its relation was
@@ -1743,6 +1745,35 @@ took 2.54 ms for the 101 typing checkpoints:
 | 100,000 | 9 | 24 | 4.52 | 5.7 | 964,544 | 395 |
 | 100,000 | 5 | 23 | 2.47 | 5.6 | 910,528 | 242 |
 {: title="Archived r7 prover and verifier (final7)"}
+
+Current r8 measurements use the separate `r8final1` window, with the same
+sample counts and calibration thresholds. Opening calibration was
+1.98/2.01 seconds; closing calibration was 1.95/1.94 seconds. Every measured
+prover run uses fresh randomness, ChaCha20 for the algebraic mask and
+independently keyed AES salts. No run retried the rank guard. The
+independent verifier accepts all 25 honest runs and rejects all seven
+corruption controls. Deriving verification below includes description
+derivation and comparison, signatures, the rank guard and every proof
+check; it excludes JSON parsing and process startup. These are measured
+sums within each verifier run, not sums of separate experiments.
+
+| E | k | l | Prove (s) | Deriving verify (ms) | Proof (bytes) | Peak RSS (MiB) |
+|---|---|---|---|---|---|---|
+| 2 | 9 | 17 | 0.139 | 118.6 | 594,336 | 61 |
+| 1,709 | 9 | 19 | 0.281 | 126.8 | 757,456 | 91 |
+| 1,709 | 5 | 19 | 0.282 | 126.8 | 757,456 | 87 |
+| 100,000 | 9 | 24 | 10.19 | 287.6 | 1,216,144 | 402 |
+| 100,000 | 5 | 23 | 4.85 | 272.9 | 1,160,240 | 255 |
+{: title="Current r8 prover and independent verifier (r8final1)"}
+
+The r8 typing profile at k = 5 meets the 256 MiB memory target, but misses
+the 3-second prove, 10-millisecond verify and 1-MiB proof targets. At k = 9
+it misses all four. The security repairs are protocol changes and their
+cost must not be hidden by quoting r7 measurements. Raw samples, binary
+hashes and the copied harness are under
+`research/checkpoints/echo-progress-20261030/wave62-bits/bind-measure/r8final1-*`.
+The table is generated by `research/paper/make-figures.py`, which also
+writes the paper's number macros.
 
 # Security Considerations {#security}
 
@@ -2187,7 +2218,7 @@ advantage. This argument concerns salt guessing only; it does not prove
 the adaptive Fiat-Shamir simulator or the O2 algebraic condition.
 
 Bad events include rho = 0, a vanishing operand/layer factor, a zero
-lookup product, a zero required high coordinate, psi = 0, a vanishing Q,
+lookup product or delta mask, a zero required high coordinate, psi = 0, a vanishing Q,
 and failure of the joint pad condition or a successful salt guess. Each local
 polynomial event can be bounded by its degree/q; the isolated pad-span
 estimate below 2^-95 is separate from the exact rank guard. No total

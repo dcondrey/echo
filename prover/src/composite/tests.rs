@@ -72,7 +72,7 @@ fn a_different_statement_rejects_the_proof() {
 fn committed_vectors_keep_their_verdicts() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../spec/ietf/vectors/echo-composite-toy.json"
+        "/../spec/vectors/echo-composite-toy.json"
     );
     let doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

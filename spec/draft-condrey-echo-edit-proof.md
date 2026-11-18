@@ -817,7 +817,7 @@ The profile `echo-relation-native` proves the packed relation whose
 statement {{wire}} encodes. It uses the masked sumcheck and the claim
 batching above with two sub-protocols of its own, the masked AND-check and
 the masked lookup tree, in place of the zerocheck and the standalone
-multiset instance. The reference is `experiments/wave61-native-prover`
+multiset instance. The reference is `prover`
 ({{ECHO-REPO}}): `relation.rs` drives the protocol, `andcheck.rs`,
 `lookup.rs`, `gkr.rs` and `batch.rs` hold the sub-protocols.
 
@@ -1516,7 +1516,7 @@ The transcript, the ring switch and the opening data are defined in
 
 Before any message, the transcript observes the statement bytes. For the
 packed relation of `echo-relation-native` (the arithmetization of
-{{arith}} as bit columns, {{ECHO-REPO}} `experiments/wave61-native-prover`)
+{{arith}} as bit columns, {{ECHO-REPO}} `prover`)
 they are, with `u64le` a little-endian 64-bit integer and `u8` one byte:
 
 ~~~
@@ -1680,9 +1680,9 @@ publication as an RFC.
 
 * the reference machine;
 * the constraint-inventory checker (`echo-wave61-air.py`);
-* a Rust implementation of the proof system (`experiments/wave61-native-prover`),
+* a Rust implementation of the proof system (`prover`),
   which uses the unmodified {{BINIUS64}} crates at commit ca91c46c24d8;
-* a verifier (`experiments/wave62-verifier`) written from this document,
+* a verifier (`verifier`) written from this document,
   with separate transcript, ring-switch, Merkle and FRI implementations.
   Its portable field kernel adapts the pinned upstream GHASH arithmetic,
   crediting RustCrypto and BearSSL; a separate bit-serial oracle checks it.
@@ -2368,7 +2368,7 @@ reduction below supplies those interfaces in one shared ideal-compression
 model, conditional on the full-vector argument. {{BCS16}} does not by itself
 justify a tight numerical Fiat-Shamir claim for this construction. The full
 written reduction, chronological counters and reviewer obligations are in
-`research/echo-r8-completion/soundness.md`; finite controls supplement its
+`docs/arguments/soundness.md`; finite controls supplement its
 argument and do not machine-check it.
 
 ### Buffered Challenger and Compiler Interface {#compiler-map}
@@ -2568,7 +2568,7 @@ new setup keys require an explicit increment.
 This is a conditional knowledge-component work/failure bound for a hard query
 budget, not total-system certification, an expected-running-time theorem, or
 a zero-knowledge distinguishing bound. The complete path/cap proof and the
-all-budget inequalities are in `research/echo-r8-completion/soundness-96.md`.
+all-budget inequalities are in `docs/arguments/soundness-96.md`.
 
 Independent review must assess the vector theorem, root agreement and the
 chronological coupling, especially hidden-anchor conditioning and shadow
@@ -2578,7 +2578,7 @@ fixed SHA-256 satisfies that model.
 ### Implementation-Mapped Adaptive Composition {#adaptive-soundness}
 
 The internal argument in
-`research/echo-r8-completion/soundness-composition.md` derives the vector
+`docs/arguments/soundness-composition.md` derives the vector
 premise through the actual verifier reductions. It supplies the AND
 extrapolation identity and fixed-coordinate injection, the twelve virtual
 chain rounds with all correction cells, integer lookup fingerprints and
@@ -3097,7 +3097,7 @@ any actually evaluated private continuation too; replacing b by floor(C/168)
 preserves this maximum. At Q=2^80 the bound is approximately 2^-96;
 this is a fixed-budget failure bound, not a total-system security level.
 The dedicated theorem, source map and finite controls are in
-`research/echo-r8-completion/checkpoint-security.md` and
+`docs/arguments/checkpoint-security.md` and
 `spec/ietf/check-checkpoint-security.py`.
 
 This is not a black-box reduction from the public, fixed
@@ -3173,7 +3173,7 @@ final evaluation is not another independent random value.
    Fiat-Shamir transcript using the separate shared-oracle argument below.
 
 The implementation-mapped derivation and full observable census are in
-`research/echo-r8-completion/joint-algebraic.md`; its finite companion is
+`docs/arguments/joint-algebraic.md`; its finite companion is
 `spec/ietf/check-joint-algebraic.py`. The proof is equality of the whole
 joint law on regular schedules and statistical simulation overall. Zero
 rho, vanished operand/layer factors, zero unmasked lookup products and psi=0
@@ -3354,7 +3354,7 @@ probability law or instantiate the complete ECHO simulator.
 
 ### Conditional Adaptive Complete View {#adaptive-view}
 
-The written argument in `research/echo-r8-completion/privacy.md` fixes one
+The written argument in `docs/arguments/privacy.md` fixes one
 valid public statement and includes proof bytes, retry count, terminal outcome
 and all adversarial primitive queries before and after atomic proof requests.
 Private honest query logs, timing, witness exports, diagnostic traces and
@@ -3661,7 +3661,7 @@ collision/contact, including inverse responses. This proves the envelope
 without assuming separate permutations or keys for the two domains.
 
 The complete coupling and source map are in
-`research/echo-r8-completion/checkpoint-security.md`; its companion
+`docs/arguments/checkpoint-security.md`; its companion
 `spec/ietf/check-checkpoint-security.py` checks exact-byte boundaries and
 rational budgets. The reference evaluator computes the entire available
 content chain before selecting g, so `L<=199866s` suffices across admitted

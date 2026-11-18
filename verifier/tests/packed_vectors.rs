@@ -12,7 +12,7 @@ fn digest(bytes: &[u8]) -> String {
 
 #[test]
 fn constant_only_false_relation_is_rejected_before_the_proof() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed-r8");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spec/vectors/packed-r8");
     let mut doc: Value =
         serde_json::from_slice(&std::fs::read(dir.join("w1.public.json")).unwrap()).unwrap();
     doc["row0"] = serde_json::json!({"terms": [], "konst": [0]});
@@ -30,7 +30,7 @@ fn constant_only_false_relation_is_rejected_before_the_proof() {
 
 #[test]
 fn committed_packed_vectors_verify_against_the_derived_relation() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spec/vectors/packed");
     let manifest: Value =
         serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
     let mut checked = 0;
@@ -77,7 +77,7 @@ fn committed_packed_vectors_verify_against_the_derived_relation() {
 
 #[test]
 fn independent_opening_rejects_corruption_and_length_changes() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spec/vectors/packed");
     let public = dir.join("w1.public.json");
     let proof = dir.join("w1.proof");
     for offset in [0, 1000, 200_000, 447_775] {
@@ -107,7 +107,7 @@ fn independent_opening_rejects_corruption_and_length_changes() {
 
 #[test]
 fn salted_r8_vector_verifies_and_binds_every_salt_byte() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed-r8");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spec/vectors/packed-r8");
     let manifest: Value =
         serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
     for vector in manifest["vectors"]
@@ -186,7 +186,7 @@ fn hex_bytes(s: &str) -> Vec<u8> {
 #[test]
 fn r8_api_rejects_untrusted_keys_descriptions_and_legacy_proofs() {
     use echo_wave62_verifier::{api::verify_r8, device};
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spec/vectors");
     let current = root.join("packed-r8");
     let public = std::fs::read(current.join("w1.public.json")).unwrap();
     let proof = std::fs::read(current.join("w1.proof")).unwrap();

@@ -17,7 +17,7 @@ fn decode(value: &str) -> Vec<u8> {
 #[test]
 fn shared_compression_model_matches_the_actual_buffered_challenger() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../spec/ietf/vectors/shared-compression-r8.json");
+        .join("../spec/vectors/shared-compression-r8.json");
     let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     for case in fixture["boundaries"].as_array().unwrap() {
         let mut challenger = Challenger::default();

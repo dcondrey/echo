@@ -82,7 +82,7 @@ C(a,b) = T(F(K,a||b)).
 This is the uniform-F experiment **U**. The cached IV in the independent
 verifier must be interpreted as the cached evaluation of `T(H_F(tag))` when
 replacing the primitive. The upstream hasher derives this value at runtime;
-`experiments/wave62-verifier/src/opening.rs` instead contains the literal words
+`verifier/src/opening.rs` instead contains the literal words
 
 ```
 16684ff5 53a717d2 1d4154c8 574f1b56 a37e524e f12dfd41 6303f932 3754018c.

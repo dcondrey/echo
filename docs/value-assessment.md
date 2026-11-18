@@ -4,7 +4,7 @@
 
 Echo has a precise candidate purpose: independently check that authenticated private editing records and content replay to the exact published text and final selection. The plausible beneficiary is a relying party that accepts a recorder's capture commitments, requires drafts to remain private, and rejects trusting a later semantic evaluator's conclusion. That beneficiary is hypothetical until validated.
 
-The full comparison is [prior-art-and-utility.md](prior-art-and-utility.md). [comparison-contract.json](comparison-contract.json) fixes the exact current-r8 predicate, trust models, selected maintained-backend interface, workloads, cost boundaries and success rules. [value-decision.json](value-decision.json) records the decision without converting missing evidence into a pass. The [claim card](comparison/claim-card.md) and [validation packet](comparison/relying-party-validation-packet.md) are prepared and **unsent**.
+The full comparison is [prior-art-and-utility.md](arguments/prior-art-and-utility.md). comparison-contract.json fixes the exact current-r8 predicate, trust models, selected maintained-backend interface, workloads, cost boundaries and success rules. value-decision.json records the decision without converting missing evidence into a pass. The claim card and validation packet are prepared and **unsent**.
 
 ## What the proof adds
 
@@ -18,11 +18,11 @@ Signed/blinded commitments authenticate values but do not prove that a claimed f
 
 The candidate predicate is valid UTF-8 canonical piece-table replay, both keyed Keccak chains, exact final bytes/selection, declared bounds and final closure, with Ed25519 checkpoint verification outside the proof. The strict verifier requires a caller-selected key and derives the supported relation. The public statement leaks E, C, step budget, checkpoint-list size, live-piece count, record-chain row count, session/key, checkpoint values, final text and selection. Private checkpoint event counts are distinct from the signed checkpoint ordinals.
 
-This differs from [the older SDK contract](../../sdk/editing-proof-contract.md) and [application design](../../spec/editing-history.md): r8 does not prove their SHA-256 context/history/document commitments or nondecreasing timestamp predicate. R8 normalization can turn N application events into up to 2N+1 records, while its cap is 100000 records. Those application requirements stay open; this comparison does not silently substitute r8 for them.
+This differs from the older SDK contract and application design: r8 does not prove their SHA-256 context/history/document commitments or nondecreasing timestamp predicate. R8 normalization can turn N application events into up to 2N+1 records, while its cap is 100000 records. Those application requirements stay open; this comparison does not silently substitute r8 for them.
 
 Redaction-only transformation, protected-clause preservation, paste/import restrictions, deadlines and behavioral features are proposed extensions requiring new relations and qualification. A previously retained external receipt can supply a temporal anchor under its own policy; no such service is implemented by the base r8 relation. A freely constructed valid history is not evidence that it happened physically.
 
-**Human authorship is contradicted as an implication of proof validity.** The relation allows imported text, paste and synthetic/transcribed histories. The [native example record](comparison/semantic-validation.json) accepts automated paste and imported zero-event text without a human-origin label. Behavioral predicates, if later proved, would establish those predicates rather than the external fact of human authorship. The author's earlier [ZK-PoP publication](https://arxiv.org/abs/2603.00179v3) is related work, not independent validation or demand.
+**Human authorship is contradicted as an implication of proof validity.** The relation allows imported text, paste and synthetic/transcribed histories. The native example record accepts automated paste and imported zero-event text without a human-origin label. Behavioral predicates, if later proved, would establish those predicates rather than the external fact of human authorship. The author's earlier [ZK-PoP publication](https://arxiv.org/abs/2603.00179v3) is related work, not independent validation or demand.
 
 ## Alternatives and the research question
 

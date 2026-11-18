@@ -75,14 +75,14 @@ The relevant implementations/callers were read in the supplied worktree:
 
 | Source | Contract used here |
 | --- | --- |
-| `experiments/wave62-verifier/src/transcript.rs`, `Challenger`, `Reader` | Full buffer, consumption count, sampling mode and pending SHA input; roots/fields are messages, `read` is advice; statement is absorbed before any genuine challenge. |
+| `verifier/src/transcript.rs`, `Challenger`, `Reader` | Full buffer, consumption count, sampling mode and pending SHA input; roots/fields are messages, `read` is advice; statement is absorbed before any genuine challenge. |
 | `build/upstream-binius64-ca91c46/crates/transcript/src/fiat_shamir/hasher_challenger.rs` | Sampler-to-observer appends little-endian consumed count; observer-to-sampler flushes pending bytes; refresh feeds the complete digest forward. |
 | `build/upstream-binius64-ca91c46/crates/transcript/src/fiat_shamir/buffer.rs` | Message reads/writes absorb exactly their bytes. |
-| `experiments/wave62-verifier/src/opening.rs`, `compress`, `open_tree`, `verify_profile` | Custom IV and little-endian output; one shared layer per tree; all repeated positions checked; terminal advice split into two leaves and checked in full. |
+| `verifier/src/opening.rs`, `compress`, `open_tree`, `verify_profile` | Custom IV and little-endian output; one shared layer per tree; all repeated positions checked; terminal advice split into two leaves and checked in full. |
 | `build/upstream-binius64-ca91c46/crates/hash/src/sha256.rs` | Custom IV is derived by hashing the tag and interpreting its bytes as little-endian words. |
 | `build/upstream-binius64-ca91c46/crates/iop/src/merkle_tree/scheme.rs` | `min(ceil(log2(q)), depth)` layer; exact leaf-size/depth interpretation; ordered children; full-vector terminal verification. |
-| `experiments/wave61-native-prover/src/lowmem/tree.rs` | First salted leaf is `(pi, omega, salt0, salt1)`; later leaves are consecutive field runs; retained layers only change storage. |
-| `experiments/wave61-native-prover/src/lowmem/prove.rs`, `finish` | All query indices are sampled before the guard; guard failure returns before constructing openings; layer/path advice and terminal vector are emitted after it. |
+| `prover/src/lowmem/tree.rs` | First salted leaf is `(pi, omega, salt0, salt1)`; later leaves are consecutive field runs; retained layers only change storage. |
+| `prover/src/lowmem/prove.rs`, `finish` | All query indices are sampled before the guard; guard failure returns before constructing openings; layer/path advice and terminal vector are emitted after it. |
 
 Represent a compression state as eight big-endian words, serialized in 32
 bytes. Let `T` reverse the four bytes in each word; `T(T(x)) = x`. With standard

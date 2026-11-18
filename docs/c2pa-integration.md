@@ -15,7 +15,7 @@ that set:
 
 | Stage | Echo contribution |
 |---|---|
-| Sign | The capture layer signs the manifest. A label such as `org.echo.edit-proof` assertion holds the final chain commitments (checkpoint values, content binding). Its hash is in `created_assertions`. |
+| Sign | The capture layer signs the manifest. An assertion with a label such as `org.echo.edit-proof` (name not registered) holds the final chain commitments (checkpoint values, content binding). Its hash is in `created_assertions`. |
 | Anonymize | The creator may disclose it, with the Echo proof attached, only to verifiers whose policy requires it. Otherwise it stays one of the undisclosed assertions. The proof is checked against the signed commitments and needs no signature of its own, so it can be produced after signing. |
 | Verify | Policy names the predicate: a private authenticated history replays to the hard-bound final text and selection. |
 

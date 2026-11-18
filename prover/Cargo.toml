@@ -15,21 +15,21 @@ transcript-vectors = []
 
 [dependencies]
 anyhow = "=1.0.102"
-echo-wave62-verifier = { path = "../wave62-verifier" }
-binius-core = { path = "../../build/upstream-binius64-ca91c46/crates/core" }
-binius-compute = { path = "../../build/upstream-binius64-ca91c46/crates/compute" }
-binius-field = { path = "../../build/upstream-binius64-ca91c46/crates/field" }
-binius-hash = { path = "../../build/upstream-binius64-ca91c46/crates/hash" }
-binius-hash-prover = { path = "../../build/upstream-binius64-ca91c46/crates/hash-prover" }
-binius-iop = { path = "../../build/upstream-binius64-ca91c46/crates/iop" }
-binius-iop-prover = { path = "../../build/upstream-binius64-ca91c46/crates/iop-prover" }
-binius-ip = { path = "../../build/upstream-binius64-ca91c46/crates/ip" }
-binius-ip-prover = { path = "../../build/upstream-binius64-ca91c46/crates/ip-prover" }
-binius-math = { path = "../../build/upstream-binius64-ca91c46/crates/math" }
-binius-prover = { path = "../../build/upstream-binius64-ca91c46/crates/prover" }
-binius-utils = { path = "../../build/upstream-binius64-ca91c46/crates/utils" }
-binius-transcript = { path = "../../build/upstream-binius64-ca91c46/crates/transcript" }
-binius-verifier = { path = "../../build/upstream-binius64-ca91c46/crates/verifier" }
+echo-wave62-verifier = { path = "../verifier" }
+binius-core = { path = "../build/upstream-binius64-ca91c46/crates/core" }
+binius-compute = { path = "../build/upstream-binius64-ca91c46/crates/compute" }
+binius-field = { path = "../build/upstream-binius64-ca91c46/crates/field" }
+binius-hash = { path = "../build/upstream-binius64-ca91c46/crates/hash" }
+binius-hash-prover = { path = "../build/upstream-binius64-ca91c46/crates/hash-prover" }
+binius-iop = { path = "../build/upstream-binius64-ca91c46/crates/iop" }
+binius-iop-prover = { path = "../build/upstream-binius64-ca91c46/crates/iop-prover" }
+binius-ip = { path = "../build/upstream-binius64-ca91c46/crates/ip" }
+binius-ip-prover = { path = "../build/upstream-binius64-ca91c46/crates/ip-prover" }
+binius-math = { path = "../build/upstream-binius64-ca91c46/crates/math" }
+binius-prover = { path = "../build/upstream-binius64-ca91c46/crates/prover" }
+binius-utils = { path = "../build/upstream-binius64-ca91c46/crates/utils" }
+binius-transcript = { path = "../build/upstream-binius64-ca91c46/crates/transcript" }
+binius-verifier = { path = "../build/upstream-binius64-ca91c46/crates/verifier" }
 aes = "=0.8.4"
 chacha20 = { version = "=0.10.2", default-features = false, features = ["rng"] }
 libc = "=0.2.191"
@@ -39,7 +39,7 @@ serde_json = "=1.0.151"
 sha2 = "=0.11.1"
 
 [dev-dependencies]
-binius-math = { path = "../../build/upstream-binius64-ca91c46/crates/math", features = ["test-utils"] }
+binius-math = { path = "../build/upstream-binius64-ca91c46/crates/math", features = ["test-utils"] }
 
 [profile.release]
 opt-level = 3

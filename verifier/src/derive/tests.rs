@@ -10,7 +10,7 @@ fn hex(b: &[u8]) -> String {
 fn the_vectors_reproduce_their_digests() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../spec/ietf/vectors/echo-description-shapes.json"
+        "/../spec/vectors/echo-description-shapes.json"
     );
     let doc: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let vectors = doc["vectors"].as_array().unwrap();
@@ -38,7 +38,7 @@ fn the_vectors_reproduce_their_digests() {
 fn current_vectors_reproduce_their_digests() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../spec/ietf/vectors/echo-description-shapes-r8.json"
+        "/../spec/vectors/echo-description-shapes-r8.json"
     );
     let doc: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     for v in doc["vectors"].as_array().unwrap() {

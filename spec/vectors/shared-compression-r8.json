@@ -4188,7 +4188,7 @@
     "spec/ietf/check-composition-lemmas.py": "86eb0cec6e62aae08ac23aab8bc6d4d0b8d993d854c969a3c90831809d24780e",
     "spec/ietf/vectors/packed-r8/manifest.json": "a9144e3e26b1dff2d5069af4400b608e917cd9f26f19dbdb47f1b228ba5d8fe3",
     "experiments/wave62-verifier/src/transcript.rs": "d9dc1dd7132eb0331d99813481a3965fae741292edec610829c0edf773a18ce1",
-    "experiments/wave62-verifier/tests/shared_compression_challenger.rs": "52fbe5efbe2e6ddde97b79143fd1cdda0a36fc4aa7a9a20444a55658ea05b8d0",
+    "experiments/wave62-verifier/tests/shared_compression_challenger.rs": "a4aff75209357cbaf4a1e9e23596b3fb00b0ef093c868057e7c4ba676c10ac2f",
     "experiments/wave61-native-prover/src/lowmem/prove.rs": "68e499c9c94c30d444b928eb7b185577dd518d1ff41d39919eb3db1ad22948db",
     "build/upstream-binius64-ca91c46/crates/transcript/src/fiat_shamir/hasher_challenger.rs": "1eacc6c2565d40c7f8dedddf103967e4793d22fb60248f3ec483e50c8013cc34"
   }

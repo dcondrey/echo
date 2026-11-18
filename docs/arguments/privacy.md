@@ -36,7 +36,7 @@ and operating-system failures are outside this cryptographic experiment.
 
 The production source points are:
 
-- `experiments/wave61-native-prover/src/bin/echo-relation-native.rs`:
+- `prover/src/bin/echo-relation-native.rs`:
   `with_rank_retries` continues only on typed `pad_guard::Failure`, at most
   1024 attempts; deterministic seed mode does not retry.
 - `src/lowmem/prove.rs`: `commit`, `ring_switch`, and `finish`; the rank guard
@@ -634,7 +634,7 @@ For checkpoint values use:
 
 The 11 November algebraic derivation and its validation are recorded in
 [joint-algebraic.md](joint-algebraic.md) and
-[joint-algebraic-validation.json](joint-algebraic-validation.json).
+joint-algebraic-validation.json.
 The exact joint map now includes bottom-mask reuse, self-reading batch cells,
 ring/opening correlations and all algebraic output fields. It is an internal
 written proof under the explicit ideal-mask and independent-coin experiment,

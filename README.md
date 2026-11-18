@@ -44,6 +44,40 @@ It remains a separate repository. The SDK, editing-history proof profile,
 `.echo` format, reader extension and native badge are currently design
 contracts. A proof of a declared history would not establish human authorship.
 
+## Private editing-history proof (r8)
+
+The most developed result is a zero-knowledge proof that a signed, private
+editing history replays to an exact published text and final selection,
+without revealing the drafts. It is a conditional research candidate, not a
+product. [`experiments/wave61-native-prover`](experiments/wave61-native-prover)
+proves, and [`experiments/wave62-verifier`](experiments/wave62-verifier) is an
+independent verifier (native, and WASM for browsers). The relation and proof
+format are in the [Internet-Draft](spec/ietf/draft-condrey-echo-edit-proof.md),
+with committed [test vectors](spec/ietf/vectors/packed-r8/README.md).
+
+- **Status:** soundness and privacy are conditional written arguments with no
+  independent cryptographic review. A 96-bit soundness certificate holds only
+  under the stated ideal-primitive and shared-compression assumptions
+  ([soundness-96](research/echo-r8-completion/soundness-96.md)).
+- **Cost, 100k events, uncalibrated diagnostic:** about 4.9 s to prove, 260 ms
+  to verify and 251 MiB peak memory for the smaller layout; about 9 s and 400 MiB
+  for the larger. The original stretch targets (3 s, 10 ms, 1 MiB proof, 256 MiB)
+  are not all met.
+- **Not claimed:** human authorship, truthful capture, key authorization,
+  revocation, or any C2PA/TSP/VC conformance. Product value and demand are
+  unknown ([value assessment](research/echo-r8-completion/value-assessment.md)).
+- **C2PA:** a proposed way to carry the proof as a disclosable assertion next to
+  Christian Paquin's [signer-privacy work](https://github.com/christianpaquin/c2pa-signer-privacy)
+  is in [c2pa-assertion-mapping.md](research/echo-r8-completion/c2pa-assertion-mapping.md).
+  It is a proposal; the public statement still needs blinding.
+
+Check the committed vectors (Rust 1.99 required by the crate manifests):
+
+```sh
+cargo +1.99.0 test --release --locked \
+  --manifest-path experiments/wave62-verifier/Cargo.toml
+```
+
 ## Current results
 
 The [complete M256 diagnostic](experiments/echo-m256-profile-control-corrected.json)

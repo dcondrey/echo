@@ -18,6 +18,7 @@ use binius_ip::channel::IPVerifierChannel;
 use binius_ip_prover::channel::IPProverChannel;
 use binius_math::FieldBuffer;
 use binius_transcript::{ProverTranscript, VerifierTranscript};
+use echo_wave62_verifier::export as input_limits;
 use rand::CryptoRng;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -62,38 +63,38 @@ pub struct Row0 {
 /// ([`Placed::oracle`]). A mutable access turns a view into an owned copy, so a view never writes.
 pub enum Col {
     Owned(Vec<Word>),
-    /// `len` words at `ptr`, inside the `Arc`'d `T` that the relation holding this column owns.
-    View {
-        ptr: *const Word,
-        len: usize,
-    },
+    View(ColumnView),
 }
 
-// SAFETY: a view points into an `Arc<FieldBuffer<P>>` that the owning relation keeps alive and
-// never mutates while the relation exists (random cells are filled before any view is read and
-// lie outside every column), so shared reads from several threads are sound.
-unsafe impl Send for Col {}
-unsafe impl Sync for Col {}
+/// A view whose backing allocation remains alive independently of its relation.
+pub struct ColumnView {
+    oracle: std::sync::Arc<FieldBuffer<P>>,
+    offset: usize,
+    len: usize,
+}
 
 impl std::ops::Deref for Col {
     type Target = [Word];
     fn deref(&self) -> &[Word] {
         match self {
             Self::Owned(v) => v,
-            // SAFETY: see the `Send`/`Sync` impls: the target outlives the relation.
-            Self::View { ptr, len } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
+            Self::View(view) => {
+                let base = view.oracle.as_ref().as_ref().as_ptr().cast::<Word>();
+                // SAFETY: views are constructed only for ranges inside the retained oracle.
+                unsafe { std::slice::from_raw_parts(base.add(view.offset), view.len) }
+            }
         }
     }
 }
 
 impl std::ops::DerefMut for Col {
     fn deref_mut(&mut self) -> &mut [Word] {
-        if let Self::View { .. } = self {
+        if let Self::View(_) = self {
             *self = Self::Owned(self.to_vec());
         }
         match self {
             Self::Owned(v) => v,
-            Self::View { .. } => unreachable!("converted above"),
+            Self::View(_) => unreachable!("converted above"),
         }
     }
 }
@@ -168,8 +169,7 @@ pub struct Relation {
     /// The capture device's public key, carried by the statement, and its checkpoint signatures,
     /// checked natively ([`crate::device`]).
     pub device: Device,
-    /// `T` built at load time; the committed columns are views into it. Declared after the
-    /// domains so the views are dropped first.
+    /// `T` built at load time; the committed columns retain their backing allocation.
     pub placed: Option<Placed>,
 }
 
@@ -206,13 +206,15 @@ fn parse_form(f: &Value, n_cols: usize) -> Result<Form> {
         .iter()
         .map(|t| {
             Ok((
-                t[0].as_u64().context("col")? as usize,
-                t[1].as_u64().context("shift")? as u8,
+                usize::try_from(t[0].as_u64().context("col")?).context("column overflow")?,
+                u8::try_from(t[1].as_u64().context("shift")?).context("shift overflow")?,
             ))
         })
         .collect::<Result<Vec<_>>>()?;
     ensure!(t.iter().all(|&(c, s)| c < n_cols && s <= 1), "bad term");
-    Ok((t, f["k"].as_u64() == Some(1)))
+    let k = f["k"].as_u64().context("form constant")?;
+    ensure!(k <= 1, "form constant is not a bit");
+    Ok((t, k == 1))
 }
 
 /// Loads an export with `T` built in place: committed columns are read into their offsets and
@@ -228,14 +230,19 @@ pub fn load_for_proof(path: &Path, rng: &mut impl CryptoRng) -> Result<Relation>
 }
 
 fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation> {
-    let bytes = std::fs::read(path)?;
+    let bytes = echo_wave62_verifier::export::read_bounded(path, input_limits::MAX_EXPORT_BYTES)?;
     // the parsed tree lives in an arena unmapped with it, so its small blocks do not stay resident
     // for the proof; the reserve is address space (the tree takes ~20x its text)
     // SAFETY: `from_slice` keeps nothing it allocates beyond the result it returns.
     let parsed = unsafe {
-        crate::heap::Frozen::new(64 * bytes.len().max(1 << 16), || {
-            serde_json::from_slice::<Value>(&bytes)
-        })
+        crate::heap::Frozen::new(
+            bytes
+                .len()
+                .max(1 << 16)
+                .checked_mul(64)
+                .context("export arena size overflow")?,
+            || serde_json::from_slice::<Value>(&bytes),
+        )
     };
     drop(bytes);
     let doc: &Value = match &*parsed {
@@ -248,7 +255,17 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
     );
     // the words file is read column by column (positioned reads), never held whole
     let bin = match doc["words_file"].as_str() {
-        Some(f) => Some(std::fs::File::open(path.with_file_name(f))?),
+        Some(f) => {
+            let name = Path::new(f);
+            ensure!(
+                matches!(
+                    (name.components().next(), name.components().nth(1)),
+                    (Some(std::path::Component::Normal(_)), None)
+                ),
+                "invalid words_file name"
+            );
+            Some(std::fs::File::open(path.with_file_name(name))?)
+        }
         None => None,
     };
     let bin_len = bin
@@ -281,14 +298,31 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
         }
         Ok(())
     };
+    let domains = doc["domains"].as_object().context("domains")?;
+    ensure!(
+        domains.len() <= input_limits::MAX_DOMAINS,
+        "too many domains"
+    );
+    let mut cells = 0u128;
     let mut out = Vec::new();
-    for (name, d) in doc["domains"].as_object().context("domains")? {
-        let n_blocks = d["rows"].as_u64().context("rows")? as usize / 64;
+    for (name, d) in domains {
+        let rows = d["rows"].as_u64().context("rows")?;
+        ensure!(rows % 64 == 0, "{name}: rows must be divisible by 64");
+        let n_blocks = usize::try_from(rows / 64).context("rows overflow")?;
         ensure!(
-            n_blocks >= 2 && n_blocks.is_power_of_two() && n_blocks <= 1 << 30,
+            n_blocks >= 2 && n_blocks.is_power_of_two() && n_blocks <= 1 << input_limits::MAX_LB,
             "{name}: export with --pow2"
         );
         let columns = d["columns"].as_array().context("columns")?;
+        ensure!(
+            columns.len() <= input_limits::MAX_COLS,
+            "{name}: too many columns"
+        );
+        cells += u128::from(rows) * columns.len() as u128;
+        ensure!(
+            cells <= input_limits::MAX_CELLS,
+            "{name}: too many column cells"
+        );
         let rows = 64 * n_blocks as u64;
         let named = parse_fields(&d["fields"], rows).with_context(|| name.clone())?;
         let transparent = columns
@@ -333,9 +367,12 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
             });
         }
         let form = |f: &Value| parse_form(f, columns.len()).with_context(|| name.clone());
-        let rels = d["relations"]
-            .as_array()
-            .context("relations")?
+        let relations = d["relations"].as_array().context("relations")?;
+        ensure!(
+            relations.len() <= input_limits::MAX_RELS,
+            "{name}: too many relations"
+        );
+        let rels = relations
             .iter()
             .map(|r| Ok([form(&r["a"])?, form(&r["b"])?, form(&r["c"])?]))
             .collect::<Result<Vec<_>>>()?;
@@ -364,10 +401,15 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
         let di = index(&ch["domain"])?;
         let fin = index(&ch["fin"])?;
         let d = &out[di];
-        let col = |k: &str| ch[k].as_u64().context("chain column").map(|c| c as usize);
+        let col = |k: &str| -> Result<usize> {
+            usize::try_from(ch[k].as_u64().context("chain column")?)
+                .context("chain column overflow")
+        };
         let (inp, block) = (col("in")?, col("block")?);
         let committed = |from: usize, n: usize| {
-            from + n <= d.cols.len() && d.transparent[from..from + n].iter().all(Option::is_none)
+            from.checked_add(n).is_some_and(|end| {
+                end <= d.cols.len() && d.transparent[from..end].iter().all(Option::is_none)
+            })
         };
         ensure!(
             committed(inp, STATE_BITS) && committed(block, RATE_BITS),
@@ -394,13 +436,29 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
     let mut row0 = Row0::default();
     for t in doc["row0"]["terms"].as_array().unwrap_or(&empty) {
         let di = index(&t[0])?;
-        let c = t[1].as_u64().context("row0 column")? as usize;
+        let c = usize::try_from(t[1].as_u64().context("row0 column")?)
+            .context("row0 column overflow")?;
         ensure!(c < out[di].cols.len(), "row0 column {c}");
-        row0.terms
-            .push((di, c, t[2].as_u64().context("row0 equation")? as u32));
+        let e = t[2].as_u64().context("row0 equation")?;
+        ensure!(
+            e < input_limits::MAX_RELS as u64,
+            "row0 equation exceeds limit"
+        );
+        row0.terms.push((di, c, e as u32));
     }
     for e in doc["row0"]["konst"].as_array().unwrap_or(&empty) {
-        row0.konst.push(e.as_u64().context("row0 constant")? as u32);
+        let e = e.as_u64().context("row0 constant")?;
+        ensure!(
+            e < input_limits::MAX_RELS as u64,
+            "row0 constant exceeds limit"
+        );
+        row0.konst.push(e as u32);
+    }
+    if let Some(lookups) = doc["lookups"].as_array() {
+        ensure!(
+            lookups.len() <= input_limits::MAX_LOOKUPS,
+            "too many lookups"
+        );
     }
     let lookups = lookup::parse(doc, &out, |di, f| parse_form(f, out[di].cols.len()))?;
     let device = Device::parse(&doc["device"])?;
@@ -450,7 +508,6 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
         }
     }
     let oracle = std::sync::Arc::new(oracle);
-    let base = oracle.as_ref().as_ref().as_ptr().cast::<Word>();
     const { assert!(std::mem::size_of::<P>() == 2 * std::mem::size_of::<Word>()) };
     for (d, offs) in rel.domains.iter_mut().zip(&offsets) {
         let nb = d.n_blocks();
@@ -458,10 +515,11 @@ fn load_inner<R: CryptoRng>(path: &Path, rng: Option<&mut R>) -> Result<Relation
             let Some(o) = *off else { continue };
             // SAFETY: the column's 2^(lb-1) elements lie inside T (placement), and an element's
             // memory is its two words low first (checked on the first element below).
-            d.cols[c] = Col::View {
-                ptr: unsafe { base.add(2 * o) },
+            d.cols[c] = Col::View(ColumnView {
+                oracle: oracle.clone(),
+                offset: 2 * o,
                 len: nb,
-            };
+            });
             let v: u128 = oracle.get(o).val().into();
             ensure!(
                 d.cols[c][0].0 == v as u64 && d.cols[c][1].0 == (v >> 64) as u64,
@@ -538,6 +596,7 @@ pub(crate) fn column_eval(col: &[Word], s: u8, tables: &[[B128; 256]; 8], eq_lo:
 /// Element offsets of the committed columns and the layout, from the shapes alone. Largest domains
 /// come first, so every column is aligned; a domain's committed columns are back to back.
 fn placement(rel: &Relation) -> Result<(Layout, Vec<Vec<Option<usize>>>)> {
+    input_limits::check_constant_row0(&rel.row0.terms, &rel.row0.konst)?;
     let domains = &rel.domains;
     let mut order: Vec<usize> = (0..domains.len()).collect();
     order.sort_by_key(|&i| std::cmp::Reverse(domains[i].lb));
@@ -1191,6 +1250,7 @@ fn prove_subprotocols<C: IPProverChannel<B128>>(
     timing: (&mut Vec<(String, f64, f64)>, &mut std::time::Instant),
     joint: bool,
 ) -> Result<SubProofs> {
+    input_limits::check_constant_row0(&rel.row0.terms, &rel.row0.konst)?;
     let (phases, clock) = timing;
     let domains = &rel.domains;
     let mut claims = Vec::new();
@@ -1445,4 +1505,106 @@ pub fn verify_salted_timed(public: &Relation, proof: Vec<u8>) -> Result<Vec<(Str
     )?;
     phases.push(("opening".into(), start.elapsed().as_secs_f64()));
     Ok(phases)
+}
+
+#[cfg(test)]
+mod column_view_tests {
+    use super::*;
+
+    #[test]
+    fn constant_only_false_relation_is_rejected_before_placement() {
+        for konst in [vec![0], vec![0, 1], vec![0, 0, 0]] {
+            let rel = Relation::new(
+                vec![],
+                vec![],
+                Row0 {
+                    terms: vec![],
+                    konst,
+                },
+                Device {
+                    public_key: [0; 32],
+                    signatures: vec![],
+                },
+            );
+            assert!(
+                placement(&rel)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("inconsistent constant-only equation")
+            );
+        }
+        for konst in [vec![], vec![0, 0], vec![0, 1, 0, 1]] {
+            let rel = Relation::new(
+                vec![],
+                vec![],
+                Row0 {
+                    terms: vec![],
+                    konst,
+                },
+                Device {
+                    public_key: [0; 32],
+                    signatures: vec![],
+                },
+            );
+            assert!(placement(&rel).is_ok());
+        }
+    }
+
+    #[test]
+    fn extracted_view_retains_the_backing_allocation_and_copies_on_write() {
+        let mut buffer = FieldBuffer::<P>::zeros(1);
+        buffer.set(0, B128::new(0x1234));
+        let oracle = std::sync::Arc::new(buffer);
+        let mut column = Col::View(ColumnView {
+            oracle: oracle.clone(),
+            offset: 0,
+            len: 2,
+        });
+        drop(oracle);
+        assert_eq!(column[0].0, 0x1234);
+        let copy = column.clone();
+        column[0].0 = 9;
+        assert_eq!(column[0].0, 9);
+        assert_eq!(copy[0].0, 0x1234);
+    }
+    #[test]
+    fn rejects_non_bit_forms_and_shift_overflow() {
+        for k in [serde_json::json!(0), serde_json::json!(1)] {
+            assert!(parse_form(&serde_json::json!({"t": [], "k": k}), 1).is_ok());
+        }
+        for k in [
+            serde_json::json!(2),
+            serde_json::json!(null),
+            serde_json::json!(true),
+        ] {
+            assert!(parse_form(&serde_json::json!({"t": [], "k": k}), 1).is_err());
+        }
+        assert!(parse_form(&serde_json::json!({"t": [[0, 256]], "k": 0}), 1).is_err());
+    }
+
+    #[test]
+    fn rejects_words_file_paths() {
+        let dir = std::env::temp_dir().join(format!("echo-words-file-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("export.json");
+        for name in ["../escape", "/absolute", ".", "a/b"] {
+            std::fs::write(
+                &path,
+                serde_json::to_vec(&serde_json::json!({
+                    "shift": "zero-fill", "word_bits": 64, "words_file": name
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            assert!(
+                load(&path)
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("invalid words_file")
+            );
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 }

@@ -18,13 +18,25 @@ pub struct Device {
     pub signatures: Vec<[u8; 64]>,
 }
 
-fn unhex(v: &Value, what: &str) -> Result<Vec<u8>> {
-    let s = v.as_str().with_context(|| format!("device: {what}"))?;
-    ensure!(s.len() % 2 == 0, "device: {what}: odd hex length");
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).with_context(|| format!("device: {what}")))
-        .collect()
+fn hex_array<const N: usize>(v: &Value, what: &str) -> Result<[u8; N]> {
+    let bytes = v
+        .as_str()
+        .with_context(|| format!("device: {what}"))?
+        .as_bytes();
+    ensure!(bytes.len() == N * 2, "device: {what}: incorrect length");
+    let nibble = |c: u8| -> Result<u8> {
+        match c {
+            b'0'..=b'9' => Ok(c - b'0'),
+            b'a'..=b'f' => Ok(c - b'a' + 10),
+            b'A'..=b'F' => Ok(c - b'A' + 10),
+            _ => Err(anyhow!("device: {what}: invalid hex")),
+        }
+    };
+    let mut out = [0; N];
+    for (dst, pair) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        *dst = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Ok(out)
 }
 
 pub fn parse(v: &Value) -> Result<Device> {
@@ -33,18 +45,12 @@ pub fn parse(v: &Value) -> Result<Device> {
         "device: algorithm {}",
         v["algorithm"]
     );
-    let public_key = unhex(&v["public_key"], "public key")?
-        .try_into()
-        .map_err(|_| anyhow!("device: public key length"))?;
+    let public_key = hex_array::<32>(&v["public_key"], "public key")?;
     let signatures = v["signatures"]
         .as_array()
         .context("device: signatures")?
         .iter()
-        .map(|s| {
-            unhex(s, "signature")?
-                .try_into()
-                .map_err(|_| anyhow!("device: signature length"))
-        })
+        .map(|s| hex_array::<64>(s, "signature"))
         .collect::<Result<Vec<_>>>()?;
     Ok(Device {
         public_key,
@@ -172,6 +178,16 @@ pub fn verify(rel: &Relation) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_hex_rejects_bad_length_and_non_ascii() {
+        for size in [63, 65] {
+            assert!(hex_array::<32>(&Value::String("0".repeat(size)), "key").is_err());
+        }
+        assert!(hex_array::<32>(&Value::String("Aa".repeat(32)), "key").is_ok());
+        assert!(hex_array::<32>(&Value::String(format!("aéa{}", "0".repeat(60))), "key").is_err());
+        assert!(hex_array::<64>(&Value::String("g0".repeat(64)), "signature").is_err());
+    }
 
     #[test]
     fn the_message_layout_is_fixed() {

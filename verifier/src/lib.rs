@@ -1,9 +1,10 @@
-//! Clean-room verifier of the packed relation protocol (draft, "Packed Relation Protocol").
+//! Separate verifier of the packed relation protocol (draft, "Packed Relation Protocol").
 //!
 //! The field, transcript, ring switch and BaseFold opening implement the draft directly.
-//! No Binius crate or prover code is used.
+//! No Binius crate is used. The portable field kernel credits its shared upstream sources.
 
 pub mod andcheck;
+pub mod api;
 pub mod chain;
 pub mod claims;
 pub mod derive;
@@ -17,6 +18,8 @@ pub mod statement;
 pub mod sumcheck;
 pub mod tree;
 pub mod verify;
+#[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+mod wasm;
 
 /// GF(2^128) with the GHASH polynomial, as upstream encodes it.
 pub use field::B128;

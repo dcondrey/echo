@@ -17,3 +17,4 @@ experiments/.p3-main/
 research/checkpoints/**/*.bin
 research/checkpoints/**/*.proof
 research/checkpoints/**/cache-negative/*.config
+.refcache/

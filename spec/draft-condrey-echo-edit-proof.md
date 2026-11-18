@@ -66,6 +66,15 @@ informative:
     seriesinfo:
       "IACR ePrint": "2025/1015"
     target: https://eprint.iacr.org/2025/1015
+  DG25:
+    title: "Proximity Gaps in Interleaved Codes"
+    author:
+      - name: Benjamin E. Diamond
+      - name: Angus Gruen
+    date: 2025
+    seriesinfo:
+      DOI: 10.62056/a0ljbkrz
+    target: https://eprint.iacr.org/2024/1351
   LIBRA:
     title: "Libra: Succinct Zero-Knowledge Proofs with Optimal Prover Computation"
     author:
@@ -154,7 +163,9 @@ signed. The intended proof reveals no
 history content beyond the public statement; the soundness and hiding
 arguments remain conditional. Revision r8 fixes the known record-trailer
 mismatch, repeats lookup fingerprints, enforces joint pad rank and salts
-the first commitment tree; extraction and adaptive compilation remain open. The document defines the editing semantics, a
+the first commitment tree. Conditional extraction and simulation arguments
+use a shared ideal compression function; their concrete instantiation and
+independent review remain prerequisites. The document defines the editing semantics, a
 canonical piece-table encoding of a history, the checkpoint binding, the
 relation being proven, and a proof system built from masked sumcheck
 arguments over GF(2^128) with a zero-knowledge BaseFold polynomial
@@ -217,9 +228,9 @@ and opening equations without Binius code. A separate complete verifier
 also constructs ECHO's linear weights, derives the relation, checks the
 rank guard and verifies signatures; it has no Binius dependency.
 Revision r8 repairs the record-trailer mismatch and local lookup bound,
-enforces joint pad rank and salts the first tree. Complete refinement,
-knowledge extraction, adaptive zero knowledge, the guard's retry analysis
-and external cryptographic review remain adoption work ({{security}}).
+enforces joint pad rank and salts the first tree. Independent review of
+the conditional semantic refinement, knowledge extraction, adaptive zero
+knowledge and adaptive retry analysis remain adoption work ({{security}}).
 Deterministic vectors establish interoperability, not those theorems.
 
 
@@ -1074,8 +1085,8 @@ checked against.
 The relation is encoded as a step machine over five row domains, to which
 the checkpoint binding gadget ({{gadget}}) adds five more:
 
-* STEP: kE + 3 steps and at least one PAD step, padded to a power of two,
-  where k is the statement's step budget;
+* STEP: `size(kE + 4)` rows, with the last row required to be PAD,
+  where k is the statement's resource-class parameter;
 * EVENT: E + 2 rows;
 * CONTENT: C rows and the sentinel row C ({{description-rows}});
 * FINAL: 2E + 4 memory cells;
@@ -1088,8 +1099,11 @@ row, an observation costs two steps and the initial selection two, so the
 trace has at most 2 + 6E + (1 + 2E) + E steps. This bound counts every
 transition of every event class, including the kills and shrinks that
 later events cause, and does not depend on payload sizes, which the
-content array absorbs; it is an upper bound, and a history is accepted
-under a budget exactly when its own trace fits. The steps beyond the
+content array absorbs; it is an upper bound. The packed relation permits
+at most `size(kE + 4) - 1` non-PAD steps: it does not enforce a separate
+cutoff at kE + 3 before the power-of-two padding. The reference capture
+machine uses the stricter kE + 3 allocation. These bounds must not be
+confused when describing which histories fit a resource class. The steps beyond the
 history's own are PAD steps, idle steps of the machine and not events. An
 application MAY fix a smaller budget for its statements. An exhausted
 budget fails closed: the relation requires the last step to be a PAD step
@@ -1279,11 +1293,11 @@ of x. The twelve domains, in the byte order of their names, are:
 | lkpub | 128 | CONTENT sentinel and TAIL view row (public) |
 | rblk | RB | record chain |
 | rfin | 2048 | fin block of the record chain |
-| step | `size(kE + 4)` | at least one PAD step after the kE + 3 steps |
+| step | `size(kE + 4)` | execution followed by PAD; last row must be PAD |
 {: title="Domains and row counts"}
 
-(The STEP bullet of {{arith}} counts steps; the domain adds the PAD step the
-relation requires after them. The CONTENT bullet counts the array; the domain
+(The STEP domain's rounded capacity is the enforced execution bound;
+kE + 3 is the reference machine's unrounded allocation. The CONTENT bullet counts the array; the domain
 holds C rows, the sentinel row and padding.)
 
 Widths, in bits: positions, lengths and addresses into the content array
@@ -1669,11 +1683,14 @@ publication as an RFC.
 * a Rust implementation of the proof system (`experiments/wave61-native-prover`),
   which uses the unmodified {{BINIUS64}} crates at commit ca91c46c24d8;
 * a verifier (`experiments/wave62-verifier`) written from this document,
-  with independent polynomial-basis field arithmetic, transcript, ring
-  switch, Merkle and FRI implementations. It depends on no Binius crate;
-  its external libraries are anyhow, Ed25519, SHA-256 and JSON. The prover
+  with separate transcript, ring-switch, Merkle and FRI implementations.
+  Its portable field kernel adapts the pinned upstream GHASH arithmetic,
+  crediting RustCrypto and BearSSL; a separate bit-serial oracle checks it.
+  It depends on no Binius crate;
+  its external libraries are anyhow, Ed25519, SHA-256 and JSON, with optional
+  wasm-bindgen for the browser binding. The prover
   also calls this verifier's opening code for its salted-format self-check;
-  its proof-generation arithmetic remains separately implemented;
+  its protocol-level proof generation remains separately implemented;
 * a signer for the fixtures (`echo-wave62-device-sign.py`), which stands
   in for the capture device with a test key derived from the session.
 
@@ -1811,9 +1828,13 @@ fail the relation, even when every signature is valid.
 
 This version does not establish that intended claim at a 96-bit security
 level. Revision r8 repairs the reproduced record-trailer mismatch and the
-local lookup multiplicity bound. Knowledge-soundness composition, complete
-semantic refinement, chosen-blind binding and joint hiding remain under
-analysis. The arguments below separate
+local lookup multiplicity bound. Deterministic semantic refinement and
+chosen-blind binding are conditional arguments requiring independent review.
+The shared-compression arguments below are conditional on their explicit ideal
+model and the full-vector premises; fixed SHA-256 and Keccak are not proved
+ideal. A fixed-budget failure probability and a work-per-success security level
+are different quantities; the component bounds below do not certify total
+96-bit security. The arguments separate
 proved elementary steps, conditional reductions and unproved obligations.
 The experimental status is substantive; these are blockers to a security
 claim, not editorial qualifications.
@@ -1907,36 +1928,717 @@ is insufficient: X and X^16 agree at sixteen points of GF(256).
 The repeated fingerprints repair that local bound; they do not establish
 knowledge extraction or the Fiat-Shamir theorem below.
 
-### Opening and Compilation Obligations
+### Conditional Interactive Opening {#opening-security}
 
-The nominal query term is `(3/4)^232 = 2^-96.2887` at rate 1/2 and the
-unique decoding radius 1/4. It concerns a word known to be that far from
-the code. Algebraic folding and the affine combination of the message and
-mask rows require separate proximity-gap terms; the candidate estimates
-are each `2^(l+1)/q`, respectively about 2^-104 at l = 23 and 2^-103 at
-l = 24, with additional batching and sumcheck terms. Applying the relevant
-proximity results of {{DP24}} to the exact two-row, adaptive opening of
-{{opening}} remains a proof obligation. These candidate terms and the
-query count alone do not establish total knowledge soundness.
+The argument below concerns {{opening}} with immutable vector oracles
+and fresh independent uniform interactive challenges. It permits adaptive
+prover messages and uses the actual variable arities, terminal opening
+and 232 queries with replacement. It does not replace those oracles by
+Merkle roots, establish round-by-round knowledge for the surrounding
+relation, or compile the transcript with Fiat-Shamir.
 
-For extraction one must define a knowledge state after every message and
-show that every transition from an invalid state to a valid one has the
-claimed error, including rows outside the unique decoding radius, the
-mask-line combination, virtual chain states, all deferred linear claims
-and repeated FRI query positions. A sum of honest-verifier rejection
-probabilities is not such an argument. In particular, it is false that
-every later round from an invalid state has small acceptance probability:
-some later messages do not test the offending constraint at all.
+Put N = 2^(l+1), append the terminal arity lt to the configured fold
+arities, and call the resulting list `a_0,...,a_(J-1)`.
+Put `n_0=N`, `n_(j+1)=n_j/2^a_j`, so `n_J=2`, and
+`B_l=sum_j a_j n_(j+1)`. The conditional opening error is at most
 
-{{BCS16}} compiles an IOP with the appropriate state-restoration properties;
-it does not turn an arbitrary interactive error sum into a tight
-Fiat-Shamir knowledge bound. A bound of the form
-`Q * epsilon_rbr + epsilon_Merkle(Q)` is conditional on proving the
-round-by-round knowledge property and matching the compiler's assumptions
-to this transcript, including the shared SHA-256 roles and the custom
-inner-node compression. Neither mapping is completed here. The extractor,
-its running time and the resulting function of adversarial query budget Q
-must be supplied before that expression is a security theorem.
+~~~
+epsilon_open <= (N + B_l + 3l + 2)/q + (3/4)^232.
+~~~
+
+Here error means accepting when the first pair has no joint decoding
+within N/4 errors, or when either of the two queued linear relations
+is false on its decoded message. This is an interactive vector-oracle
+statement, not a total 96-bit claim. Since `a <= 2^a-1` for positive
+integer a, telescoping gives `B_l <= N-2`. The exact numerators B_l are
+4,484,114 at l=23 and 8,948,754 at l=24; the terminal contributions are
+18 in both cases. The executable ledger covers every admitted l.
+
+**The mask-line term in the vector-oracle model.** Let N = 2^(l+1),
+and let C be the length-N Reed-Solomon code of dimension N/2. Its
+minimum distance is N/2 + 1, so t = N/4 is within its unique decoding
+radius. For the two fixed committed rows U and V, define joint distance
+as the minimum number of positions where either row differs from a
+pair of codewords. The Reed-Solomon affine-line proximity gap of
+{{DG25}}, Theorem 2.2, implies:
+if this joint distance exceeds t, then for uniform psi the probability
+that `(1+psi)U+psi V` is within distance t of C is at most N/q.
+This applies conditional on any pre-psi interactive prefix: U and V
+were fixed at the first commitment, and sigma precedes psi.
+
+When joint distance is at most t, both decodings are unique and the
+decoding of every affine combination is their corresponding combination.
+Individual decoding alone is insufficient: the union of the rows'
+error locations can exceed t. The finite control in
+`check-composition-lemmas.py` uses the four-point, dimension-two code
+over GF(16). Rows `(1,0,0,0)` and `(0,1,0,0)` each decode to zero at
+radius one, but have joint distance two. Exactly four of the sixteen
+mask challenges give a word within radius one, attaining N/q. This is
+a local illustration, not an attack on r8 or an extraction theorem.
+
+For a jointly close pair, also exclude cancellation at any position
+where either row differs from its decoding. The difference after
+mixing is a nonzero degree-one polynomial in psi at each such position;
+the union bound is at most `(N/4)/q`. Define the mask bad event by cases:
+nearby output for a jointly far pair, or any such cancellation for a
+jointly close pair. Its probability is at most N/q, rather than the sum
+of the two case bounds. Outside this event, a jointly close pair's
+error support survives the mix exactly.
+
+**One variable-arity boundary.** Let f have length n, let a be the next
+arity, and put `n'=n/2^a`, `t'=floor(n'/4)`. Count an erroneous coset
+once if any of its 2^a entries differs from a codeword. Say f is close
+at this boundary if some codeword differs in at most t' cosets.
+Such a codeword is its unique ordinary decoding: the number of erroneous
+entries is at most `2^a t' <= floor(n/4)`. Ordinary proximity alone does
+not imply this stronger property.
+
+The coset fold is a multilinear polynomial in a challenges. Evaluating
+it at all Boolean challenge vectors is an invertible linear transform
+of the coset entries. For one step its two values are `u'=x+t(x+y)`
+and `v=x+y`, and the determinant is one; iteration preserves
+invertibility. Applying these transforms across cosets takes the
+length-n code onto 2^a interleaved copies of the length-n' code, by
+the codeword folding identities in {{opening-rs}}. Every list of child
+codewords lifts: interleave their message coefficients in the inverse
+order. Therefore coset distance is exactly the interleaved distance
+after this transform. The tensor proximity gap of {{DG25}} at radius
+t' bounds a far f's fold becoming ordinarily close by `a n'/q`.
+
+For a close f, every erroneous coset has a nonzero difference
+polynomial of total degree at most a. A union bound over its at most
+t' erroneous cosets bounds any cancellation by `a t'/q <= a n'/q`.
+Define this boundary's bad event by these two cases. Outside it, a
+far word folds to a word farther than t' from every child codeword;
+a close word's folded error set is exactly its erroneous-coset set.
+The source oracle is fixed before the first challenge in its group.
+Intervening scalar messages do not change that oracle. Thus the bound
+holds conditional on the preceding interactive prefix, even though the
+next oracle may be chosen adaptively after the whole group.
+
+Summing these case bounds over the actual arities, including lt, gives
+B_l/q. For the terminal boundary, n'=2 and t'=0. Closeness then means
+the terminal vector is itself a codeword. If it is not, outside the bad
+event its two folds are unequal and the full terminal check rejects.
+If it is, that check forces its decoded final scalar to equal the
+Phase-B running claim. The terminal vector is fixed before the first
+of its lt challenges; reading it in full later does not change that
+order in the vector-oracle model.
+
+**State inside a fold group.** The preceding group bound also has a
+local per-challenge interpretation. After h of a fold group's challenges,
+retain the `2^(a-h)` remaining coefficient rows on the fixed length-n'
+domain. Their interleaved distance is measured at the same radius t'.
+If they are far, the next challenge combines two halves of that matrix;
+the affine-line gap for interleaved codes {{DG25}} bounds transition to
+close by n'/q. If they are close, track their unique decoded rows and
+their erroneous columns. At each such column, cancellation of all
+remaining coefficients is possible for at most one next challenge,
+giving at most t'/q. This explains the sum a n'/q without assuming
+that a whole-group error bound holds after arbitrary partial challenges.
+For example the nonzero terminal discrepancy `c_0 c_1` vanishes for
+every c_1 after c_0=0; the exceptional transition occurred at the first
+challenge. The finite control records this case. This state handles one
+fold group; it is not a knowledge state for all deferred ECHO claims.
+
+**Consistency and queries.** For each nonterminal source, call a link
+consistent if it is close at its boundary, its successor has an ordinary
+decoding, and that decoding is the fold of the source decoding.
+For the initial pair use joint closeness and the affine mix instead.
+An accepting terminal check supplies the final consistent endpoint
+outside the bad events. If there is an inconsistent link, choose the
+last one. Its successor has a decoding because all later links are
+consistent. At that successor domain, the raw fold differs from the
+successor decoding in more than n'/4 positions: for a far source this
+is the proximity gap; for a close source with the wrong decoded
+successor it follows from code distance `n'/2+1` minus at most
+floor(n'/4) errors. The same argument at the initial pair uses n'=N.
+
+A query whose projected index hits one of these discrepancies must
+reject. To see this, carry the discrepancy against the decoded
+successor forward. The verifier either rejects its comparison with the
+next raw oracle entry, or that entry itself differs from its decoding.
+Its coset is then erroneous; absence of cancellation makes its folded
+value differ from the fold of that decoding, which is the next
+decoding by consistency. This induction ends at the fully checked
+terminal vector. It also covers the initial comparison between the
+mixed first-tree entry and the first fold oracle.
+
+Every projected index is uniform on its domain. Conditional on the
+whole pre-query transcript, independent queries with replacement miss
+this fixed set with probability at most `(3/4)^232`. Duplicate indices
+are allowed in this calculation; replacing 232 by a realized distinct
+count would describe a different conditioning. If every link is
+consistent instead, the final scalar is exactly the multilinear
+evaluation at the Phase-B challenges of the decoded mixed message.
+
+**Scalar reductions.** The two queued relations are fixed before eta.
+If either is false on the decoded message, their combined claim is
+false except with probability at most 1/q. The adversarial sigma is
+fixed before psi; a false combined claim mixes with it to a true claim
+with probability at most 1/q. Phase A has l degree-two rounds, so a
+false mixed inner product reaches a true final evaluation with
+probability at most 2l/q. Otherwise passing `sum=v Q(r)` forces v to
+be a false evaluation of the decoded mixed message, including when
+Q(r)=0: in that case a false final product simply rejects. Phase B has
+l degree-one rounds, contributing at most l/q before its final claim
+must agree with the decoded message's folded scalar. These events can
+be defined against the fixed decoded message without conditioning on
+eventual oracle consistency. Their union supplies `(3l+2)/q` and
+completes the displayed conditional opening bound.
+
+An emulator with full access to both initially submitted vectors can
+uniquely decode them, check that their joint error support is at most
+N/4, and recover the message coefficients in the specified order, or
+output failure. Unique Reed-Solomon decoding is polynomial time in N.
+The argument bounds acceptance with emulator failure or a false queued
+relation. It does not provide that access from a Merkle root, nor a
+round-by-round state-restoration extractor for the full ECHO relation on
+its own; the conditional vector-interface state is given in
+{{vector-knowledge}}.
+
+The finite companion checks the fold against direct novel-basis
+encoding, far-coset and terminal cases over GF(16), and every nonzero
+two-entry error in one coset. A positive cancellation control vanishes
+at one challenge; ignoring the no-cancellation event would therefore
+invalidate the propagation argument. Exact schedule numerators and
+source hashes are in `vectors/composition-lemmas-r8.json`. These checks
+support the written argument, which still requires independent review.
+
+### Knowledge State for the Relation Reductions {#relation-knowledge}
+
+This subsection supplies a conditional state invariant for the relation
+prefix, through the two queued opening relations. Its reference object
+is the unique joint decoding of the two initial immutable vectors,
+when that decoding exists within N/4 positions. Undo the commitment-order
+permutation to obtain T; every packed coordinate of T has a unique bit
+decomposition. All virtual chain states and lookup layers below are
+computed from this T, including its adversarial mask cells. They are not
+new witnesses chosen after a challenge. If joint decoding fails, retain
+that failure until the opening argument addresses it.
+
+At a prefix keep three lists: unprocessed exact relation obligations,
+the active reduction's residual equations, and the ordered deferred
+claims `<T_bits,w_i> = v_i`. A state is valid if every retained equation
+is true on T. This residual validity is distinct from the absorbing
+knowledge labels in {{vector-knowledge}}. In particular, validity is a conjunction, not the sum of
+residuals. A deferred false claim remains false through unrelated
+rounds. Processing an obligation replaces it atomically by its active
+and deferred equations; it does not delete it on receipt of a prover
+message. A verifier rejection is an absorbing invalid state. Before the
+initial vectors, no decoded witness is available. A knowledge extractor
+can leave that initial state without error when the newly decoded T
+already satisfies the whole exact relation.
+
+The following rules specify the relation-prefix transitions. Bounds
+condition on any preceding interactive prefix and use fresh uniform
+coins. A block of verifier samples without an intervening prover message
+may be treated as one transition. No statement here gives independent
+coins to the implemented hash challenger.
+
+* **Masked sumcheck.** For a true summand f and committed staircase g,
+  retain the difference between the running claim and the actual remaining
+  sum of `f+rho*g`. Before rho, also retain the claimed G. The input-sum
+  and G residuals form the pair (a,b); if either is false this pair is
+  nonzero, and at most one rho makes `a+rho*b` zero.
+  Each round replaces the residual by evaluation of a nonzero degree-d
+  discrepancy, losing at most d/q. At the last round, operand values are
+  provisional: retain their individual differences from the canonical
+  operands until their wiring challenge, and append the final equation
+  on the mask cells. If the old residual was false and the appended
+  equation is true, at least one operand difference is nonzero. This
+  implication needs no division by a weight or by rho.
+* **AND-check.** Initially retain all Boolean row residuals of the domain.
+  The three fixed coordinates combine each eight residual bits
+  injectively as above; the other coordinates can annihilate all remaining
+  residuals with probability at most `max(v-3,0)/q`, where v is log_n.
+  On the 64-point D domain a surviving residual makes the degree-127
+  extrapolation differ from the canonical `R+mu`, regardless of the
+  prover's E-side messages. Sampling z costs at most 127/q. Apply the
+  masked-sumcheck rule with d=5 and v variables. After the three operands
+  arrive, keep both the final mask equation and their wiring residual.
+  The latter has degree two in lambda; its cost is at most 2/q. Both
+  resulting claims stay in the deferred list.
+* **Chains.** Define the twelve virtual states by actually applying the
+  specified Boolean Keccak rounds to the committed inputs, with zero
+  extension in the stacked lane index. The top target is the committed
+  shifted input plus block, with the fin block on the last row. A false
+  top identity has a nonzero projection polynomial: degree at most 1663
+  in lambda (including fin bits 1600 through 1663), 63 in z, and one in
+  each of lb block coordinates. Its block cost is `(1726+lb)/q`.
+  The sent top value splits that identity into a deferred claim on T and
+  an active claim on the canonical round-12 output plus the top mask.
+  In each downward round, append the D-side consistency equation with
+  its correction cells. If it is true while the incoming claim is false,
+  the sent 128-point polynomial differs from the canonical R+M; z' costs
+  at most 127/q. The masked sumcheck costs `(1+5(11+lb))/q`.
+  Append its final equation and reduce the three operand differences
+  with nu, costing at most 2/q. Carry the three correction terms into the
+  next round's active claim. At round 1 the bottom claim reads T
+  directly. The top, 24 intermediate and bottom claims are all retained;
+  dropping a correction because a virtual state is not committed would
+  break this invariant.
+* **Row zero.** If there are no column terms, check the parity of the
+  constants separately for each equation and reject any nonzero parity
+  deterministically; an empty term list does not make `1 = 0` vacuous.
+  Otherwise retain each row-0 Boolean equation until lambda is sampled.
+  Replace them by the single deferred power-weighted equation. If e is
+  the largest equation index, the nonzero residual polynomial costs e/q.
+* **Repeated lookups.** Initially keep each of the twelve integer multiset
+  equalities once. At the joint 48-field block, replace it by the two
+  fingerprint obligations on the same tuples and integer multiplicities.
+  Both would have to become true to erase a false equality, costing at
+  most `D_L^2/q^2`. Do not charge this squared bound again at a partial
+  prefix: after the first fingerprint happens to vanish, the other
+  still has its single-run error. An expected zero product root is an
+  additional invalid obligation, since the verifier requires a nonzero
+  root. In particular delta=0 cannot erase a false equality: it makes
+  both expected roots zero, so any accepted root messages disagree with
+  them. The root selector costs 1/q. Define canonical masked layers from
+  T and these fingerprints. Layer j costs `(1+5v_j)/q` for its masked
+  sumcheck and 1/q to reduce the two child differences, while retaining
+  its final mask equation. The last h_1 message splits the bottom claim
+  into two affine coefficients; c_w costs 1/q and leaves the deferred
+  leaf equation on T. Each depth-d execution thus costs
+  `(2+2d+5 sum_j v_j)/q`, in addition to the joint fingerprints.
+* **Deferred batching.** For K claims, keep all K residuals until mu.
+  A false vector gives a nonzero power polynomial of degree at most K-1.
+  After this transition use the actual summand `T_bits*W` and the actual
+  batch staircase, even though both read T. No independence of these
+  polynomials is needed for soundness: they are fixed at commitment.
+  The masked sumcheck costs `(1+2(l+7))/q`. Reject W(P)=0. The beta
+  message replaces its final equation by the conjunction
+  `T_bits(P)=t` and `g_batch(P)=beta`; it cannot make both true from a
+  false final equation. Keep the latter relation throughout ring switch.
+* **Ring switch.** Compare the sent 128-vector V to the vector evaluated
+  on T at the fixed element point. If t is false and the deterministic
+  bit-point check accepts, their difference is nonzero. Bit-matrix
+  transposition is an invertible GF(2)-linear map, so its difference
+  remains nonzero. Its multilinear extension has total degree at most
+  seven; the seven sampled coordinates lose at most 7/q. The resulting
+  relation on the decoded message and the separately retained beta
+  relation are exactly the two inputs to {{opening-security}}.
+
+These rules preserve at least one false obligation at every deterministic
+message transition. At a challenge transition, only the specified nonzero
+residual polynomial can remove the last false obligation. Other unprocessed
+or deferred false equations persist. This proves the prefix invariant by
+induction, rather than assuming that every later round tests the original
+invalidity. It also permits arbitrary adaptive prover messages.
+
+Let A be the sum of the displayed degree numerators, excluding the joint
+fingerprints and the opening. The normative-description ledger is:
+
+| Layout | Deferred claims K | A |
+|---|---|---|
+| w1 | 387 | 27656 |
+| mixed, either budget | 451 | 32805 |
+| typing-100k, k = 5 | 579 | 46368 |
+| typing-100k, k = 9 | 581 | 46612 |
+{: title="Conditional relation-prefix reduction ledger"}
+
+Consequently, in the immutable-vector model, acceptance with no decoded
+valid relation witness is bounded by
+`A/q + sum_L D_L^2/q^2 + epsilon_open`. This is a conditional interactive
+argument, not a compiled numerical security claim. A full-vector emulator
+decodes the two rows, checks their joint support, undoes the index
+permutation, and validates the exact relation before returning its witness.
+One deliberately loose polynomial implementation solves two length-N
+Reed-Solomon decoding systems by Gaussian elimination in O(N^3) field
+operations and O(N^2) space, checks re-encoding, evaluates the Boolean
+and chain equations, and sorts lookup tuples with integer count totals.
+For each length-N row, set k=N/2 and t=N/4. Solve the monic
+Berlekamp-Welch equations `Q(x_i)=y_i E(x_i)` with `deg Q<k+t`
+and monic `deg E=t`. Reject an inconsistent system, nonexact division,
+a quotient of degree at least k, or re-encoding distance greater than t.
+If a nearby polynomial p exists, every solution satisfies Q=Ep:
+the polynomial Q-Ep has degree less than k+t and at least N-t=k+t
+distinct roots. A solution exists by extending the true error locator
+to a monic degree-t polynomial. Thus arbitrary free-variable choices
+in the linear solve are safe only with the division and distance checks.
+After decoding both rows, check their union of error positions against t;
+two individually decodable rows need not pass this joint test. Convert
+the accepted polynomial to the specified novel basis and invert the
+message-coordinate permutation before projecting its committed columns.
+The tiny decoder control compares all 65,536 four-symbol GF(16) inputs
+against an independently enumerated codebook; it does not implement a
+useful-size extractor.
+
+Integer multiplicities need not be expanded into repeated rows. This
+cost is polynomial in the full oracle size, not a practical extraction
+benchmark and not a way to obtain those vectors from Merkle roots.
+
+`check-knowledge-state.py` generates all five ledgers from the normative
+description and checks finite masked residuals, operand transfers,
+transposition, deferred cancellation and joint-versus-partial repetition.
+The controls support the written implications; they do not mechanically
+prove this induction. Independent review is required.
+
+### Full-Vector Round-by-Round State {#vector-knowledge}
+
+The preceding invariants give a conditional round-by-round knowledge
+state in the immutable-vector model as follows. This construction also
+specifies how to join the relation prefix to the opening; it does not
+replace a root by a vector.
+
+Start in a doomed state. On receipt of the initial vectors, run the
+full-vector emulator. If it obtains a valid exact relation witness,
+enter an absorbing extracted state and retain that witness. Otherwise
+keep the doomed state and the initial joint-decoding result, if any.
+Maintain the relation residual lists above, the scalar opening claims,
+the submitted immutable oracles, and the remaining coefficient rows
+and error supports inside the current fold group. Additionally keep an
+initially unset escape flag. Once it is set the state is permanently
+not doomed, even if the verifier later rejects. This convention is
+allowed: only complete transcripts that remain doomed must reject.
+
+Set escape on any of these transitions:
+
+* a relation-prefix residual exceptional event counted above;
+* either scalar-combination exceptional event at eta or psi, or a
+  degree-two/degree-one scalar sumcheck discrepancy vanishing at its
+  challenge, defined against the fixed decoded mixed message;
+* the mask-line bad event of {{opening-security}}: a jointly far pair
+  becoming close, or cancellation in a jointly close pair;
+* at a partial fold challenge, far remaining coefficient rows becoming
+  close at radius floor(n'/4), or cancellation of an erroneous column
+  when those rows were close;
+* the final query block missing the discrepancy set of the last
+  inconsistent link, when the fixed terminal vector passes its full
+  algebraic check and such a link exists.
+
+The scalar events are unnecessary when the initial pair has no joint
+decoding; the mask-line and folding argument then suffices. New oracle
+submissions add immutable vectors to the state without setting escape.
+They may change which link will eventually be last inconsistent, but
+cannot change any already fixed source or already tested coefficient
+row. The terminal vector is likewise fixed at its submission, before
+its remaining challenges, and is later checked in full. At the query
+block the state can already evaluate that full terminal check, since it
+has vector access. If it fails, leave escape unset: eventual verification
+rejects irrespective of the queries. Otherwise choose the last
+inconsistent link from the entire pre-query transcript. Outside prior
+escape events its discrepancy set occupies
+more than a quarter of the successor domain, and the propagation proof
+in {{opening-security}} makes a hit reject.
+
+Each escape probability is bounded conditional on every doomed prefix.
+For a fold group, each step costs at most n'/q, not the whole-group
+bound reapplied after each prefix. Once a discrepancy such as `c_0*c_1`
+has collapsed at c_0=0, escape is already set; the second challenge is
+not charged as a new unlikely repair. The query block costs at most
+`(3/4)^232`, conditional on its preceding challenges. If it shares a
+maximal verifier-message block with the last fold challenge, first
+charge that challenge's exceptional event and then the conditional
+query cost. The same grouping rule applies to adjacent relation,
+ring-switch and opening challenges with no intervening prover message.
+
+Let `epsilon_vec=A/q+sum_L D_L^2/q^2+epsilon_open`. A conservative
+bound for the escape probability of any maximal verifier-message block
+is epsilon_vec, by summing its elementary transition bounds and then
+upper bounding by the full ledger. This is deliberately looser than
+the maximum of an exact block ledger. At initial submission a transition
+to the extracted state is accompanied by the polynomial-time emulator's
+valid witness. At every later transition out of doom without extraction,
+the escape bound applies. Finally, a complete doomed transcript rejects:
+if all links are consistent, the false scalar claim cannot pass the
+terminal check; otherwise a query hit rejects, and a miss would have
+set escape. Deterministic verifier failures also reject. These are the
+initial, transition/extraction and terminal properties of round-by-round
+knowledge used by the compiler literature, for this ideal vector
+interface. The state is allowed to inspect complete submitted vectors.
+
+Under state restoration at that interface, retain the state with each
+saved prefix and use independent coins for every new continuation.
+Over at most t verifier-message continuations, the chance of an accepting
+transcript without an extracted witness is at most `t*epsilon_vec`.
+Apply the emulator to every initial-vector submission and validate its
+output; a loose extractor cost is t times its polynomial cost above.
+The first transition escaping doom on any accepting branch supplies
+the union-bound argument, even for adaptively selected restored prefixes.
+This conditional written argument requires independent review. The
+finite controls check its local algebra and the partial-collapse case,
+not the global state-restoration theorem.
+
+### Extraction and Compilation Scope
+
+The vector-interface state alone gives neither committed vectors from roots
+nor fresh verifier continuations from primitive queries. The protocol-specific
+reduction below supplies those interfaces in one shared ideal-compression
+model, conditional on the full-vector argument. {{BCS16}} does not by itself
+justify a tight numerical Fiat-Shamir claim for this construction. The full
+written reduction, chronological counters and reviewer obligations are in
+`research/echo-r8-completion/soundness.md`; finite controls supplement its
+argument and do not machine-check it.
+
+### Buffered Challenger and Compiler Interface {#compiler-map}
+
+The implemented challenger is not an oracle call on the complete transcript
+for each field challenge. Its exact logical snapshot is `(B,u,mode,A)`:
+the 32-byte buffer B, consumption count u, sampling/observing mode, and
+the pending SHA-256 input A. Initially `B=H(empty)`, `u=0`, and `A=B`.
+On the first absorption after sampling, append `u64le(u)` to A; append
+all subsequent message bytes without a separator. The next squeeze
+replaces B by H(A), resets A to B, and starts at byte zero. Exhausting
+the buffer with no absorption refreshes it by H(B). Thus two field
+challenges may share a hash output; eight indices may share one. Restoring
+only the root, or only B, does not restore this machine. An implementation
+snapshot of an incremental hash must also contain its pending bytes and
+length, not just its compression state.
+
+Use a maximal run of squeezes between absorptions as a verifier-message
+block in a proposed compiler mapping. The fixed statement and grammar
+determine how those bytes are parsed; index truncation is exactly uniform
+on a power-of-two domain. In the three committed r8 traces, the 48 lookup
+fields are one uninterrupted run segment consuming 24 refresh outputs,
+starting and ending at u=32. Their epoch also contains preceding verifier
+samples. The 232 indices form another uninterrupted segment. Neither
+the two fingerprints nor the individual query positions are independently
+grindable prover-message rounds in this schedule. A reduction exposing a
+whole digest must account for all its bytes, even when the verifier has
+consumed only the first half. It cannot restore a state and treat already
+revealed leftover bytes as new randomness.
+
+In a proposed ideal-H analysis, fresh, distinct hash inputs have independent
+uniform outputs. Repeated inputs reproduce their entire previous output.
+The reduction would maintain one persistent query table and a graph of
+refresh/absorption dependencies rooted at H(empty), validate reachability
+and the public grammar, and associate new verifier-message blocks with
+that graph. Reaching a previously queried input is a replay, not a fresh
+interactive continuation. Coincident buffers, adversarial prequeries,
+cross-role output collisions and unreachable claimed prefixes need their
+own bad-event accounting. The byte replay does not prove that reduction
+or its query-budget loss.
+
+The hash interfaces required by this mapping are distinct:
+
+| Interface | Actual input/output | Required treatment |
+|---|---|---|
+| bootstrap | H(empty), 32 bytes | public fixed starting node |
+| refresh | H(B), 32-byte input | same H table as absorption |
+| absorption | H(B, count, messages), length 8 mod 16 | buffered transcript graph |
+| leaf | H(field encodings), positive multiple of 16, at least 64 bytes | programmable salted leaves; binding of every tree |
+| inner node | custom C on two digests | specified IV and little-endian output; separate extraction analysis |
+{: title="Compiler interfaces for the r8 byte construction"}
+
+Transcript and leaf H inputs have disjoint lengths, but their outputs
+are not tagged. The full SHA-256 digest and C are also built from the
+same concrete compression primitive. Treating H and C as independent
+random oracles would therefore be an additional idealization, not a
+consequence of the input-length observation or a claim about SHA-256.
+Collision resistance of C gives a binding reduction for conflicting
+authenticated paths; it does not provide the compiler access to all
+leaves of an adversarial root. For every first, later and terminal tree,
+the compiler must specify how oracle vectors are recovered or completed
+from the adversary's query history, and how unqueried preimages are charged.
+Shared decommitted layers, repeated positions and the fully opened
+terminal vector must follow the same rule. Substituting a generic Merkle
+collision term for this extraction step is not justified here.
+
+`check-compiler-map.py` independently records these H inputs while replaying
+every challenge in the three committed r8 traces against the existing
+challenger. It checks nine restoration boundaries and controls where
+omitting u or the pending input changes the next output. There are 3558
+hash calls for w1 and 4690 for each mixed trace, excluding H(empty);
+the ledger hashes the length-framed call sequence and records leaf sizes.
+These replay checks support the interface; the conditional reduction is
+separate from their finite evidence.
+
+### Conditional Shared-Compression Reduction {#shared-compression}
+
+Replace the SHA-256 compression operation by one persistent ideal function
+`F: {0,1}^256 x {0,1}^512 -> {0,1}^256`, accessible at arbitrary chaining
+states. Let I be the standard IV and T reverse bytes within every 32-bit
+word. H is strengthened SHA iteration from I, with inputs below 2^61 bytes;
+`K=T(H("BINIUS SHA-256 COMPRESS"))` and `C(a,b)=T(F(K,a||b))`.
+This models the actual shared structure. It is neither independent H/C
+oracles nor a consequence of collision resistance of fixed SHA-256.
+
+This ideal experiment also replaces derived cached constants: the separate
+verifier's literal Merkle IV represents K recomputed using F, matching the
+upstream hasher's runtime derivation. Keeping the literal unchanged while
+randomizing only F would be a different experiment. Fix semantic public inputs
+and the canonical description before F, then recompute their F-derived digest
+bytes inside the experiment. Do not condition F on actual fixture hashes.
+The single-output experiment charges all adversarial preprocessing and retries
+to Q; it supplies no free precomputed Merkle trees or honest-proof oracle.
+The supplementary argument names a one-point-pinned alternative for the literal
+IV, but does not transfer either security theorem to that alternative.
+
+Index the chronological primitive-query graph by raw outputs. Outside output
+collisions, earlier-target hits and late ancestry grafts, each reachable
+digest has a unique producer. Follow state edges backwards to I and check
+the complete strengthening, including endpoints computed only as intermediate
+states of a longer hash. At a registered Merkle root, expand its custom-C
+producers down to the prescribed leaf depth and size. Decode known H leaves
+and zero-complete unknown frontiers, freezing the vector before its first
+dependent challenge. The completion need not rehash to the root. What is
+required, and follows by induction down every accepted path, is agreement
+with every accepted opened coordinate. A newly opened unknown frontier would
+hit an earlier fixed target or graft a missing ancestor. Shared layers,
+repeated positions and both fully opened terminal leaves obey the same rule.
+
+Restore the full challenger snapshot and protocol cursor at a first reachable
+absorption endpoint, before drawing its output. Reserve every complete digest
+in its uninterrupted squeeze run, exposing refresh outputs only in order.
+Replays reuse the whole run, including unused bytes. Maintain a syntactic
+shadow cursor regardless of private rejection, escape or extractor success;
+none may change observable oracle replies or reveal future reserved coins.
+The absorbing partial-fold escape flag remains part of the vector argument.
+For a fixed final proof, sum the remaining fresh suffix's stage errors once.
+
+Let Q bound distinct adversarial primitive queries, V all final verification
+compression calls, E first reachable adversarial absorption endpoints, r
+committed trees, and D the maximum run length in digests. Set
+`M=Q+V`, `R=r*(E+1)`, `G=Q`, `Z=(D-1)*E`, with E<=Q. A conservative candidate
+bound, capped at one, is
+
+~~~
+Pr[accept without extraction] <= E*epsilon_max + epsilon_vec + beta_F
+beta_F = 2^-128 + (4*M^2 + 5*M + 2*M*R + G*Z)/(2^256-G).
+~~~
+
+Here epsilon_max is the largest run's vector error and epsilon_vec the full
+vector sum. The special 2^-128 term is the same-call event H(tag)=T(H(tag));
+it must not be counted as an independent 256-bit collision. Other terms count
+distinct-output/byte-order collisions, earlier states and Merkle children,
+registered roots and guesses of hidden refresh anchors. Require G<2^256.
+The coupling stops at the first such event for analysis, without exposing its
+private stopping flag. All primitive work counts, including setup and
+description hashing. The canonical grammar gives D=30 and r<=7. The API
+and normal deriving CLI add respectively two and four description-hash
+passes to the protocol core; repeated passes are conservatively counted.
+
+A direct extractor stores immutable completions and runs the vector decoder
+and exact relation validator, returning only a valid witness. A conservative
+cost is `O(M^2+R*N+(E+1)*(N^3+RelationValidate)+E*D)` time and
+`O(M^2+R*N+N^2+E*D)` space, for N=2^(l+1). This is a polynomial reduction,
+not a practical witness-recovery algorithm.
+
+The exact rational ledger evaluates the coarser `(Q+1)*epsilon_vec+beta_F`
+at Q=2^20, 2^32 and 2^64 for all five layouts. Its upper-bound exponents
+are about 76.3, 64.3 and 32.3, respectively. These are sufficiency calculations,
+not attacks or measured security. Even eliminating all other vector errors
+improves the retained `(3/4)^232` term by less than 0.02 bits. This supplied
+bound does not give failure probability at most 2^-96 at those query budgets.
+Increasing the 232 query samples alone cannot make
+the unchanged supplied ledger meet that fixed-error threshold: even deleting its query-miss
+term leaves the multiplied algebraic/proximity remainder above 2^-96 for
+every layout at those budgets. This is a limitation of the bound, not an
+attack or a lower bound on actual security. In particular, a factor Q in a
+success bound is not by itself a loss of log2(Q) bits of work per successful
+attack. A fixed-error target must specify its query budget separately from
+a work-per-success target. No migration is implied by this calculation.
+
+The initial Merkle path gives a useful refinement. Put d=l+1. Outside the
+charged bad events, one accepted first-tree opening requires d distinct custom
+compression keys already present at the initial root freeze. Along that path,
+producer times strictly decrease: a later child producer or a cycle would hit
+an earlier child target. Shared subtrees and repeated query positions do not
+remove the d levels. Trusted preprocessing is standard-IV H work and cannot
+produce a custom-IV key outside the IV-ancestry bad event. These d adversarial
+keys are therefore disjoint from the reachable absorption endpoint keys.
+
+For Q<d, acceptance requires a bad event. Otherwise compare the adversary with
+one that stops before starting epoch Q-d+1. No good accepted trajectory is lost,
+because it has at most Q-d endpoint keys. The unconditional first-escape bound
+for this capped execution, including its final verifier suffix, gives
+
+~~~
+p_A(Q) <= min(1, max(0,Q-d+1)*epsilon_vec + beta(Q)),
+~~~
+
+where beta(Q) is the conservative beta_F above with E=Q. The d-query charge
+is incurred once across the experiment, not per attempt. This argument does
+not condition escape probability on eventually paying for a Merkle path;
+such conditioning would be unsound for selective payment after a good challenge.
+
+Use the explicit work normalization W=max(1,Q); the unit at Q=0 charges output.
+For Q>=1 the refined bound gives `p_A(Q)/Q <= epsilon_vec+beta(Q)/Q`.
+The exact rational certificate in `check-knowledge-state.py` covers Q=0,
+1<=Q<=2^97, and Q>2^97 separately. Its global upper bounds on p_A/W have
+negative logarithms 96.288551, 96.288137, 96.288137, 96.279983 and 96.271346
+for w1, mixed, mixed-k5, typing-k5 and typing-k9, respectively. The large-Q
+case uses probability at most one, including budgets where the collision
+denominator is inapplicable. V remains a fresh-key upper bound for setup and
+verification; it is never credited as a lower bound on adversarial work.
+Preliminary setup hashes revisit keys already covered by that budget; additional
+new setup keys require an explicit increment.
+
+This is a conditional knowledge-component work/failure bound for a hard query
+budget, not total-system certification, an expected-running-time theorem, or
+a zero-knowledge distinguishing bound. The complete path/cap proof and the
+all-budget inequalities are in `research/echo-r8-completion/soundness-96.md`.
+
+Independent review must assess the vector theorem, root agreement and the
+chronological coupling, especially hidden-anchor conditioning and shadow
+cursor causality. The conditional ideal-F argument supplies no theorem that
+fixed SHA-256 satisfies that model.
+
+### Implementation-Mapped Adaptive Composition {#adaptive-soundness}
+
+The internal argument in
+`research/echo-r8-completion/soundness-composition.md` derives the vector
+premise through the actual verifier reductions. It supplies the AND
+extrapolation identity and fixed-coordinate injection, the twelve virtual
+chain rounds with all correction cells, integer lookup fingerprints and
+masked-layer identities, public runs, shifted coefficient reads, self-reading
+batch masks, ring transposition and the partial-fold/terminal induction.
+The exact validator checks the decoded columns, rather than an honest
+generator trace. The non-elementary algebraic import is the RS/interleaved
+affine-line proximity theorem of {{DG25}}, instantiated at unique-decoding
+radius. No ECHO-specific full-vector lemma remains an unnamed assumption
+of this supplied argument; its implementation map and induction still
+require independent review.
+
+The same argument extends the shared-F model to adaptive statement
+selection. Before answering a candidate initial absorption endpoint, recover
+its strengthened input from the compression graph. The description digest
+has a fixed position after the layout header; register it as a target before
+revealing the endpoint output. If its description preimage is already
+known, parse the length-delimited description and instance, check canonical
+admission and freeze roots before reserving the next squeeze run. If it is
+unknown, a later accepted verification must produce that digest or complete
+its previously unknown ancestry, both charged target hits. This registration
+is internal to the reduction and does not change the wire or API. It prevents
+late statement selection from treating already observed coins as fresh.
+
+For this larger experiment count all materialized compression keys, including
+setup, preprocessing and every verification request, by M. Let E count started
+reachable runs, J candidate initial-statement endpoints, R root registrations,
+G standard-IV candidate prefixes and Z reserved hidden coordinates. Safe
+bounds are `E<=M`, `J<=M`, `R<=7E`, `G<=M` and `Z<=29E`. For M<2^256,
+
+~~~
+beta_adapt <= 2^-128
+  + (4M^2 + 5M + 2MR + MJ + GZ)/(2^256-G).
+~~~
+
+The additional MJ term accounts for description targets. For a deterministic
+cap E_bar and a per-run vector-error envelope epsilon_bar covering every
+admitted profile in the experiment, the probability that any accepted request
+lacks an extracted exact witness is at most
+`min(1,E_bar*epsilon_bar+beta_adapt)`. More precisely the vector contribution
+is the expectation of the sum of predictable per-run charges; an adaptively
+observed charge sum is not itself an unconditional probability bound.
+For M>=2^256 use the trivial probability cap. This statement allows arbitrary
+classical branching and prefix restoration with one persistent primitive
+table, but supplies no uncharged proof oracle or F-dependent advice.
+
+Every profile's vector error uses its actual constraint dimensions, claim
+count, lookup degree capacities and fold schedule from
+{{relation-knowledge}} and {{opening-security}}. The five-layout
+fixed-statement work-factor certificates above remain unchanged; they do not
+give a 96-bit claim for arbitrary adaptive profiles or a service. The broader
+bound counts verifier work as an upper bound on fresh primitive exposure,
+not as a lower bound on adversarial cost. Operational request/query caps,
+adaptive privacy and a total-system numerical ledger remain separate work.
+
+`check-soundness-composition.py` checks finite algebraic identities, actual
+trace statement boundaries, late-description targets and a positive
+counterexample to choosing predicates after observing their challenges.
+These are supporting controls for the written argument, not an automated
+proof of its adaptive coupling.
 
 No quantum-random-oracle proof is supplied. The absence of discrete
 logarithms in the proof system does not establish post-quantum soundness
@@ -1944,16 +2646,232 @@ or zero knowledge; Ed25519 additionally fails against a quantum adversary.
 
 ## Checkpoint Binding under an Adversarial Device {#binding-security}
 
-Semantic refinement has two separate parts. The editing part must show
-that the exact memory multiset, ordered timestamps and transition
-constraints force one execution of the specified machine, starting at
-its fixed initial selection and ending after exactly E records. It must
-establish the live-list invariant, scalar boundaries, length limits,
-no-op checks, final text and selection, including the correspondence
-between the replayed selection and the flag in each record. That complete
-argument remains open. The deterministic binding implication below starts
-from decoded EVENT and CONTENT columns, without assuming an honest
-witness generator or an honest capture device.
+Semantic refinement has two separate parts. The deterministic arguments
+below start from exact Boolean equations and exact integer lookup
+identities. The editing implication establishes the replay semantics;
+the binding implication additionally assumes exact permutation-chain
+identities and identifies its authenticated inputs. Neither assumes an
+honest witness generator or an honest capture device. Both arguments
+require independent review, and neither obtains these premises from
+cryptographic proof acceptance.
+
+### Deterministic Editing Refinement {#editing-refinement}
+
+**Premises and conclusion.** Fix an admitted shape and Boolean columns
+satisfying the pointwise equations of the normative description, with
+every lookup holding as an exact integer multiset equality. Decode the
+C content bytes, L0 from EVENT row 0, and records 1 through E from EVENT.
+Then those records execute the piece-table operations of {{piece}} from
+the focused initial caret (HEAD, 0). They satisfy the semantic rules of
+{{relation}}, apart from its separately proved checkpoint-value condition,
+and finish at the public text and selection. The execution fits the
+rounded STEP domain. This is a deterministic implication about an
+unreduced relation, not a knowledge-soundness theorem.
+
+**Integer and lookup interpretation.** Every field is an unsigned integer
+of its declared width. The ripple equations uniquely determine each
+carry and sum bit; subtraction's final carry tests unsigned order, and
+`nonzero` is the Boolean OR of its inputs. An enabled lookup query has
+leading coordinate 1. Exact multiset equality and nonnegative integer
+multiplicities force it to match a valid table tuple. EVENT has exactly
+one valid tuple for each index 0 through E + 1, so every STEP row at
+index e reads the same event fields. CONTENT has one tuple at each
+address below C and the distinct public sentinel `(C, 511, 1)`; 511 is
+neither an ordinary byte nor the differing-byte unset value 256.
+VIEW identifies each active memory cell by its public address; its
+additional eligible TAIL tuple has rank |F|. FB identifies each active
+FBYTE row by its public byte index. These are membership consequences,
+not assumptions about the generator's multiplicity choices.
+
+**Memory chronology.** Put R = 2E + 1. MEMORY supplies exactly one
+initial write to each address 0 through R + 2, timestamp address + 1,
+and exactly one final read at each such address. The initial ordinary
+cells are FREE, except row 0 is `(0,L0,TAIL,1)` when L0 > 0. HEAD has
+`(0,0,0,1)` in that case and `(0,0,TAIL,1)` otherwise. TAIL and DUMMY
+have `(0,0,NONE,1)`. The two private initial writes occur only at STEP
+row 0; EVENT membership determines their L0 and nonzero bit.
+
+STEP row z reads and writes the same address, with write timestamp
+`R + 4 + z` and read timestamp strictly below it. All timestamps are
+distinct on the write side: initial times are at most R + 3, and
+`R + 4 + rows(STEP) - 1 <= 1,248,580 < 2^21`. Thus no clock wraps.
+View each write tuple as a vertex, and each STEP read as an edge from
+its matching earlier write to the write of that STEP. Exact MEMORY
+equality consumes each write once, either by such an edge or a final
+read. A STEP vertex has one predecessor, edges preserve the address,
+and timestamps strictly increase. There are no cycles or branches;
+every component must begin at an initial write and end at a final read.
+There is one of each per permitted address, so all operations at that
+address form a single chronological path. Consequently every STEP read
+is the latest value and timestamp at its address, every FINAL read is
+the final value, and no access can invent an uninitialized address.
+No separate upper bound on a FINAL timestamp is needed.
+
+**Execution order.** The phase bits are exclusive and exhaustive.
+The first row is SA at e = 0, with `fresh=0`, `left=cmp=0`, `db=256`,
+and allocation counter 1 iff L0 is nonzero. EVENT row 0 fixes both
+positions to (HEAD, 0) and the focused flag to 1. SA preserves the
+addressed cell and advances to SF, which also preserves its cell.
+SF and LINK are the only phases that increment e. If the resulting
+index is at most E, the next row is fresh: an observation starts SA,
+a replacement starts CUT, and `left=removed`, `cmp=0`, `db=256`.
+Otherwise the next phase is PAD. Other phases preserve e; PAD accesses
+only DUMMY, preserves its value and remains PAD. EVENT membership bounds
+e by E + 1, and E + 2 < 2^17, so event arithmetic cannot wrap. The last
+row is PAD with e = E + 1. Induction therefore visits the initial
+selection and exactly the E records in order, completing each before
+starting the next. There is no early PAD, skipped record or partial
+last replacement in a satisfying trace.
+
+**Stable live-list invariant.** At each completed event, HEAD reaches
+TAIL through distinct live ordinary cells. These, and only these, are
+the live ordinary cells. Each has positive length, an in-pool slice,
+and scalar boundaries at both ends. Their concatenation is the current
+document. Allocation has used exactly the ordinary addresses below the
+counter; all addresses at or above it are FREE. Allocated dead cells
+are never reused. The recorded selection is canonical in this document.
+Initially the invariant holds by the initial memory values and the
+checks on L0. The counter begins at 0 or 1 and increases only in SAL
+and IAL, each at most once per replacement. It is at most 1 + 2E = R,
+below 2^18; allocations additionally require `addr=counter<R` and a
+FREE read. Thus allocation order is canonical and cannot wrap or
+overwrite a previously allocated cell.
+
+The invariant is asserted at completed events, not at every intermediate
+row. A split temporarily points to its pending SAL allocation, and
+deletion temporarily leaves dead cells on the old links until LINK.
+During replacement, maintain instead a retained prefix ending at the
+cut cell, the remaining suffix starting at q, the pending removal
+length `left`, and any pending suffix or insertion allocation. Their
+memory effects are forced as follows:
+
+* SA, SF and CUT require a live addressed cell. At HEAD they require
+  offset 0. At an ordinary cell they require `1 <= k <= len`, a natural
+  base and length, and a scalar-start bit at base + k unless k = len.
+  TAIL and DUMMY have length 0 and cannot meet the non-HEAD position
+  test. Dead or FREE cells fail the live test. By the stable invariant,
+  a successful position is therefore the unique canonical encoding of
+  a scalar boundary in the current document.
+* CUT at an interior position writes the retained prefix, points it at
+  the allocation counter, and forces SAL next. SAL writes exactly the
+  saved suffix `(base+k,len-k,old_next,1)` to that fresh cell. Otherwise
+  CUT preserves the cell and sets q to its successor. Both cases split
+  the concatenation at the authenticated start position.
+* If `left>0`, DEL must read q, a live ordinary cell distinct from
+  TAIL, and take `min(left,len)`. A full deletion preserves its other
+  fields, clears alive, and advances q to its successor. A partial
+  deletion increases base by take, decreases len by take, preserves q,
+  and checks the new base's scalar boundary. In either case left
+  decreases by take. Positive live lengths give progress. Deleting
+  past the suffix would require reading TAIL and is impossible. Thus
+  completion consumes exactly the requested range, whose end is a
+  scalar boundary; intermediate wholly removed pieces already have
+  boundary endpoints.
+* Once nothing remains to delete, a nonempty insertion forces IAL,
+  which allocates `(B,L,q,1)`; an empty insertion goes directly to LINK.
+  EVENT checks B + L <= C and both slice boundaries for L > 0. LINK
+  preserves the cut cell's base, length and alive flag and replaces
+  only its successor, with the inserted cell or q as appropriate.
+  It forces both selection ends to `(inserted_cell,L)` when L > 0,
+  and to the canonical cut position otherwise, and equates their
+  focused flag with the replacement flag. These are exactly the
+  collapsed post-replacement selection and the flag encoded in REC.
+
+These transitions restore the stable invariant and give precisely
+`D[0:start] || content[B:B+L] || D[start+removed:]`. All slice arithmetic
+is ordinary integer arithmetic: inherited endpoints are at most
+C <= 2^24, document lengths and removal progress at most 2^20, and
+the gated carry checks exclude overflow. An observation traverses only
+SA and SF, so it preserves the document and validates its two positions.
+
+**UTF-8, limits and no-ops.** CONTENT starts and ends its DFA in state 0.
+Exact DFA membership fixes every transition. The public table implements
+the scalar-byte ranges of {{RFC3629}}: state 1 needs one unrestricted
+continuation, state 3 two, state 6 three; states 2, 4, 5 and 7 enforce
+the exceptional second-byte ranges after E0, ED, F0 and F4. Reject state
+8 is absorbing and no accepting run reaches states 9 through 15.
+Thus the complete content array is valid UTF-8. Its start bit is exactly
+the non-continuation-byte predicate, with the public sentinel supplying
+the endpoint at C. The initial boundary, insertion boundaries, cuts
+and shrinks above preserve valid UTF-8 under concatenation.
+
+EVENT initializes `doc=L0`, `ins=0`, and checks L0 <= min(C, 2^20).
+For every replacement it checks removal <= preceding doc and updates
+`doc'=doc-removed+L`, `ins'=ins+L`, without overflow, with limits 2^20
+and 2^24 respectively. Observations preserve both. The live-list
+induction identifies doc with the actual document length at each
+event, so these are semantic bounds, not free bookkeeping fields.
+The final text is identified by FINAL and FBYTE below, independently
+of the done row's `doc=|F|` equation.
+
+EVENT excludes empty replacements. Unequal removed and inserted lengths
+already change the document length. When they are equal and positive,
+EVENT sets fd and requires `0 <= j < L`. DEL's cmp starts at 0 and
+increases by take; its consecutive intervals partition `[0,removed)`.
+Exactly one interval contains j. In that interval the CONTENT lookup
+reads the deleted byte at `base+j-cmp` and stores it in db; other
+intervals preserve db. The address is strictly inside that live slice,
+so it cannot use the sentinel. IAL and LINK require db to be set and
+different from `content[B+j]`. This proves a differing byte at j, without
+requiring the first difference. For observations, EVENT requires a
+change in the canonical endpoints or focused flag from the preceding
+record. The document is unchanged and canonical positions are unique,
+so this is exactly a semantic selection change. No no-op is admitted.
+
+**Final text and selection.** Chronological memory fixes every active
+FINAL cell. Eligible means a live ordinary cell. HEAD's VIEW query
+gives its successor rank 0. Each eligible cell has positive len,
+`rank+len <= |F|` without overflow, and a VIEW query requiring its
+successor at rank + len. The eligible TAIL tuple has rank |F|.
+Following the stable live list therefore fixes each rank to its byte
+offset and makes its total length |F|, including the empty-list case.
+The nonoverflowing length accumulator and live-cell counter also fix
+the sum to |F| and the live count to nb.
+
+Each live cell queries FB for a flagged byte at its rank and base.
+These ranks are distinct. FBYTE requires its total number of flags
+to be nb, so these nb required boundaries exhaust all flags; none can
+reset an address inside a piece. Between flags, addresses increase by
+one, remain below C, and CONTENT membership equates the corresponding
+public byte of F with the addressed content byte. Thus every piece
+spells exactly its in-pool slice and their concatenation is F.
+For |F| = 0, positive eligible lengths and the zero total exclude any
+live ordinary piece and there are no active FBYTE rows.
+
+The last event's selection is canonical by the execution invariant,
+including the initial selection when E = 0. At a non-HEAD endpoint
+(r,k), the scalar constraints require nonnegative `P-k` and VIEW
+membership at cell r with that rank; hence public P = rank(r) + k.
+At HEAD the canonical offset is 0, and the `not HEAD` constraint
+excludes HEAD for any nonzero public P. Conversely, a non-HEAD endpoint
+has k >= 1 and cannot resolve to P = 0. The last focused flag equals
+the public flag. This proves both public positions, their direction,
+and the Boolean, completing the editing implication.
+
+**Executable evidence and limits.** `check-editing-refinement.py` applies
+the existing Boolean-to-SMT translator to the normative description.
+Its local implications check chronology, event arithmetic, phase and
+memory updates, lookup coordinates, differing-byte progress and the
+final constraints at full field widths. Endpoint tests include C-1,
+C and C+1 for all 19 content classes, and limit-1, limit and limit+1
+for document length and inserted total. A finite exact-multiset memory
+model has a positive counterexample when strict chronology is removed:
+two writes can consume each other while the final read consumes the
+initial value. The checks require satisfiable premises, and the DFA
+table is compared with a separate strict UTF-8 codec. Results and
+source hashes are in `vectors/editing-refinement-r8.json`. These are
+local and finite checks supporting the induction above; the whole
+induction is not machine-checked. Extraction and external review remain
+separate obligations.
+
+The resource-class distinction is reproducible without changing any
+witness word: `check-step-budget.py` changes the synthetic w1 export's
+k from 9 to 1. Its nine non-PAD steps exceed kE + 3 = 5, but fit the
+128-row STEP domain, and both r8 implementations accept. Its description
+and deterministic proof bytes equal the original w1 vector. This is
+valid editing under the rounded capacity, not a dropped suffix or an
+invalid edit. Evidence is `vectors/step-budget-control-r8.json`; no
+protocol, fixture, signature or calibrated performance result changes.
 
 ### Deterministic Binding Refinement {#binding-refinement}
 
@@ -1971,8 +2889,8 @@ by {{binding}} on these decoded inputs and the decoded checkpoint counts.
 The records use the specified tags and integer encodings, the record
 blocks have canonical flush padding and zero trailers, and the content
 prefix ends at `168 ceil(end/168)`. This conclusion authenticates the
-decoded inputs; it does not yet prove that they form a valid editing
-execution. The content-array allocation convention of {{piece}} is outside
+decoded inputs; {{editing-refinement}} separately establishes their editing
+semantics under the exact-relation premises. The content-array allocation convention of {{piece}} is outside
 the proved relation.
 
 **Lookup interface.** Each query carries a leading 1; a table tuple's
@@ -2086,8 +3004,8 @@ control now fails the native constraint check before proving; see
 accordingly. The original histories, checkpoint roots and r7 proofs remain
 archived and require an explicit local legacy-profile selection; the
 verifier MUST NOT select that profile from untrusted input.
-The editing refinement and extraction premises still need complete
-arguments. The binding implication above also requires independent review.
+The deterministic editing and binding implications require independent
+review. Extracting their premises from a proof still needs a complete argument.
 In particular, the capture allocator's zero-padding policy is not an
 enforced witness constraint: `check-content-allocation.py` changes byte 3
 after a three-byte initial document in an empty history from zero to ASCII
@@ -2103,19 +3021,21 @@ capture output. The control is not a checkpoint collision or a claim that
 the public statement is false.
 The result is recorded in `vectors/content-allocation-control-r8.json`.
 
-### Chosen-Blind Binding in the Ideal-Permutation Model
+### Chosen-Blind Binding in the Ideal-Permutation Model {#checkpoint-binding-theorem}
 
 Define the authenticated object to contain the session, blind, L0,
 canonical records, ordered checkpoint counts and the absorbed content
-prefix of length 168b. Unused capacity bytes and machine continuation
-rows are outside its identity. An adversary chooses both objects,
+prefix of length 168b, including unread gaps and the rounded tail after end.
+Unused capacity bytes, machine continuation rows, timestamps, allocator
+policy and differing-byte advice are outside its identity. An adversary chooses both objects,
 including both blinds, and wins if they are distinct admissible objects
 with identical ordered h values and final g. No secret-key assumption or
 device honesty is used in this game.
 
 Replace f by a uniformly random permutation on 1600 bits, accessible in
-both directions. Count Q distinct permutation-table entries revealed by
-the adversary and by evaluation of its two submitted objects. Write
+both directions through classical queries. Both chains and all sessions
+share one persistent table. Count Q distinct permutation-table entries revealed by
+the adversary, including preprocessing, and by evaluation of both submitted objects. Write
 `cap(S)` for the last 256 bits and `out(S)` for the first 256 bits. A
 fresh forward call samples its output uniformly from unused states; a
 fresh inverse call samples its input uniformly from unused states.
@@ -2137,8 +3057,8 @@ at most `j + 1`. Each forbidden value covers at most 2^1344 states.
 Consequently, for `Q < 2^1600`,
 
 ~~~
-Pr[bad] <= Q^2 2^1344 / (2^1600 - Q)
-        = Q^2 / (2^256 (1 - Q/2^1600)).
+Pr[bad] <= min(1, Q^2 2^1344 / (2^1600 - Q))
+        = min(1, Q^2 / (2^256 (1 - Q/2^1600))).
 ~~~
 
 Outside bad, every state reachable from a zero-state genesis uses only
@@ -2168,8 +3088,20 @@ Distinct admissible authenticated objects therefore cannot win outside
 bad. This proves the displayed bound in the ideal-permutation game even
 when the device chooses both blinds and every signature.
 
+For q other entries, the two submitted objects add at most
+`4+a+a'+b+b'` entries, including their four tagged roots. Here a and a'
+count record blocks, and b and b' count absorbed content blocks. Since
+`a<=E<=100000` and `b<=floor(2^24/168)=99864`, `Q<=q+399732`
+suffices for admitted objects. Repeated checkpoints add no calls. Charge
+any actually evaluated private continuation too; replacing b by floor(C/168)
+preserves this maximum. At Q=2^80 the bound is approximately 2^-96;
+this is a fixed-budget failure bound, not a total-system security level.
+The dedicated theorem, source map and finite controls are in
+`research/echo-r8-completion/checkpoint-security.md` and
+`spec/ietf/check-checkpoint-security.py`.
+
 This is not a black-box reduction from the public, fixed
-Keccak-p[1600,12] algorithm to a secret-key PRP assumption. Its
+Keccak-p\[1600,12\] algorithm to a secret-key PRP assumption. Its
 instantiation relies on the ideal-permutation heuristic for that
 permutation and needs cryptanalytic review. TurboSHAKE's analysis does
 not automatically establish this unpadded mode. The binding result also
@@ -2181,7 +3113,7 @@ of the individual indexed checkpoint messages by that key. They do not
 establish a unique captured session. An optional honest-capture theorem
 would additionally assume a trusted key holder signs one canonical stream
 per fresh session and exactly one final checkpoint. Conditional on that
-policy, the missing extraction/refinement proofs and binding game, a
+policy, the missing extraction proof, the conditional refinements and binding game, a
 union bound adds extraction failure, signature forgery against the honest
 key and binding failure. That optional theorem does not apply when the
 device itself is adversarial.
@@ -2195,42 +3127,66 @@ malicious device deliberately places in public inputs. A malicious device
 may choose a known blind or encode history in its key or checkpoint values;
 no proof-level zero-knowledge property prevents that disclosure.
 
-For fixed challenges, the local algebraic simulator has the following
-structure. A v-variable degree-d staircase has 1+v(d+1) cells, but only
-1+vd effective coefficients; the linear coefficients are redundant.
-Sending G and then d coefficients per round gives a triangular affine map
-onto those 1+vd coordinates when rho is nonzero. The final mask value is
-determined by them, not an additional independent random value. The 64
-AND-check univariate masks cover its 64 sent values, and its three operand
-cells cover the three reveals when the vanishing factor is nonzero.
-Distinct lookup deltas cover nonzero roots, and each layer's disjoint
-four-cell block covers its two reveals outside the vanishing set.
+For prescribed independent interactive coins, the complete joint algebraic
+law has the following factorization. This is not conditioning a Fiat-Shamir
+execution on its resulting challenges. A v-variable degree-d staircase has
+1+v(d+1) cells but only 1+vd effective coefficients. For a fixed unmasked
+summand and nonzero rho, each sent vector has exactly q^v preimages. The
+messages identify the mask polynomial only after fixing that summand; its
+final evaluation is not another independent random value.
 
-These local surjections alone do not prove joint zero knowledge. The
-batching sumcheck reads T, including some of its own mask cells, and the
-opening reveals both message and mask codeword values. The proposed
-composition is:
+1. Sample the direct prefix blocks, then their staircase messages. Ordinary
+   AND-checks have 64 additive univariate masks and three operand masks;
+   each chain has a separate top mask and twelve layers with 128 univariate
+   masks, three operand masks and independent staircases. Fixing the direct
+   mask fibers makes each summand fixed even when it depends nonlinearly
+   on those masks. Deferred chain corrections are not extra reveals.
+   Sample each lookup root pair as `(F_public*r,r)` with r uniform on all L,
+   including zero. Nonbottom child pairs use the invertible map
+   `(A,B)+z*(c,c+d)`. The bottom pair and h1 reuse c,d: fixing b, their joint
+   matrix on `(c,d,a)` is `z*[[1,0,0],[1,1,0],[1,u,1]]`, determinant z^3.
+   Thus all three are jointly uniform when z is nonzero, even at u=0 or 1.
+2. Only after sampling the prefix, condition in the proof on every lower
+   cell D outside the top slice. The enforced joint pad rank below makes
+   `(transpose(V),Y)` uniform for every fixed D and every batch-cell vector
+   B. Hence B stays uniform after conditioning on V,Y. There is one Y per
+   distinct first-tree position; repeated positions reuse it.
+3. Given D,V, the slice is read only through
+   `tau=(MLE(V)(P_bits)-T_bits^D(P))/prod_(j>=13) P_elem[j]`.
+   The guard forces the denominator nonzero. All unmasked batch rounds are
+   then fixed while B varies, so their staircase coordinates are uniform
+   jointly with V,Y. Derive
+   `beta=(final-W(P)*MLE(V)(P_bits))/rho`. The prover sends beta before V;
+   the verifier reads beta and checks the equation, rather than deriving it
+   from the staircase alone. Integrate out D: the simulator never needs it.
+4. Derive Q and S from V, beta and the opening coins. Guard success implies
+   Q is nonzero: on the checked pad its ring component is a nonzero
+   combination of independent Omega rows, while its beta component vanishes.
+   Sample sigma uniformly and, for psi nonzero, one full vector U on
+   `<U,Q>=(1+psi)S+psi*sigma`. Generate both opening phases, the explicit
+   Phase-A evaluation, every later coset and the entire terminal vector
+   from this same U. The first-tree mask opening is
+   `(Enc(U)[p]+(1+psi)*Y[p])/psi`. Preserve repeated and overlapping positions.
+   Use the real Phase-B `invert_or_zero` operation at Boolean challenges;
+   a resulting verification failure is a function of simulated data.
+5. Extend this algebraic law to Merkle information and the buffered
+   Fiat-Shamir transcript using the separate shared-oracle argument below.
 
-1. Simulate the lookup roots, univariate values, operands, layer values
-   and their staircase messages using their disjoint cells.
-2. Fix the cells outside the top slice. Jointly sample the ring-switch
-   values and opened message-codeword values using the pad, independently
-   of every setting of the batch cells. This requires O2 below.
-3. Condition on those reveals. The batch summand reads the slice only
-   through a value determined by the ring-switch reveals ({{layout}}).
-   Its staircase map therefore covers the batch messages. Derive beta
-   from the final batch equation; do not sample beta independently.
-4. For the opening, let Q be its combined transparent, S its claim and
-   K its uniform mask row. If Q is nonzero, sigma = <K,Q> is uniform.
-   Conditional on sigma and psi != 0, `(1+psi) M + psi K` is uniform on
-   the hyperplane with inner product `(1+psi) S + psi sigma`, independent
-   of M except through S. Generate both opening phases and folded
-   oracles from that vector. At an opened position, solve the same affine
-   equation for the mask codeword value, using the message-codeword value
-   sampled in step 2.
-5. Simulate the unopened Merkle information and program the random oracle
-   consistently with the adaptive Fiat-Shamir transcript. This requires
-   O4 and a compiler/simulator argument for the actual hash construction.
+The implementation-mapped derivation and full observable census are in
+`research/echo-r8-completion/joint-algebraic.md`; its finite companion is
+`spec/ietf/check-joint-algebraic.py`. The proof is equality of the whole
+joint law on regular schedules and statistical simulation overall. Zero
+rho, vanished operand/layer factors, zero unmasked lookup products and psi=0
+are charged before conditioning, by at most
+`[s+2(A+12C)+2 sum_(i,j) v_(i,j)+sum_i L_i+1]/q`, where
+`s=A+12C+sum_i d_i+1`, C counts chains and L_i is query tuple capacity
+per lookup execution. The older larger ledger remains conservative.
+The private zero-product set can depend on the witness; perfect equality
+on that exceptional set is not asserted. Guard failure is an exact typed
+no-output branch, not a negligible event. Zero delta and zero W are exactly
+simulatable verifier rejections; psi=1 and Boolean opening challenges need
+no additional privacy loss. The CLI's guard occurs before self-verification,
+so guard failure takes precedence over a simultaneous zero-root failure.
 
 ### Enforced Joint Pad Rank {#pad-guard}
 
@@ -2321,8 +3277,275 @@ for every supported l are generated by `pad-guard-bound.py` and recorded
 in `vectors/pad-guard-bound-r8.json`. The reference CLI permits at most
 1024 attempts, includes discarded-attempt time in prove_s, and reports
 its retry count. Deterministic test mode returns the guard error without
-retrying. Neither these bounds nor the legacy rank screens establish
-the effect of guard conditioning in the adaptive Fiat-Shamir simulator.
+retrying. Neither these bounds nor the legacy rank screens construct an
+adaptive Fiat-Shamir simulator. The conditional loss bound below does
+not fill that gap.
+
+### Complete-View Simulation Interface {#simulation-interface}
+
+A complete simulator must take the public statement and the adversary's
+existing oracle-query state, not merely a list of field challenges. Its
+observable output includes the proof's roots, messages, decommitted layers,
+leaf salts, paths and terminal vector, the retry count or abort, and
+answers to subsequent oracle queries. Honest private random tapes are
+not part of that view. The simulator must nevertheless preserve a
+consistent internal oracle table across attempts; resetting the table
+after a discarded proof changes later answers.
+
+There is a concrete candidate for a successful attempt, conditional on
+the fixed-challenge algebraic law above, its nondegeneracy conditions,
+and fresh programmable hash inputs. It makes the remaining gap more
+specific than an instruction to "program the commitment":
+
+1. Sample a full coin schedule, including unused bytes of every 32-byte
+   challenger output. Reserve the exact buffered epochs of
+   {{compiler-map}}. Sampling a schedule privately in advance is allowed
+   for a noninteractive simulator; consistency with the existing oracle
+   table is a separate requirement, not implied by that sampling.
+2. Choose an independent placeholder digest for every first-tree leaf
+   and compute the whole tree with C. This fixes its root, every path and
+   its decommitted layer before any algebraic reveal. Do not choose
+   independent sibling paths for different queries. A path may overlap
+   another, and a repeated position must return the same leaf and salt.
+3. Sample the subprotocol message blocks using their conditional affine
+   laws, including each chain's top mask, 128-value univariate blocks,
+   operand masks and staircases. Compute the ordered deferred claims
+   from those messages and the public description. They determine W.
+   With the reserved batch point and distinct query positions, sample
+   the joint ring-switch vector V and message openings Y supplied by
+   the rank lemma. Sample the batch staircase messages and derive
+   `beta=(final-W(P)*MLE(V)(P_bits))/rho`. Do not sample beta separately.
+4. Derive the transposed ring-switch claim and Q from the reserved ring
+   and relation-batching coins. Sample sigma uniformly. For psi nonzero
+   and Q nonzero, sample a uniform vector H on
+   `<H,Q>=(1+psi)S+psi*sigma`: select one nonzero coordinate of Q, draw
+   the other coordinates uniformly, and solve for that coordinate.
+   Run both opening phases and construct every later tree honestly from
+   H and its folds. At first-tree position p, use the already sampled
+   Y_p and set the mask opening to
+   `(Enc(H)[p]+(1+psi)*Y_p)/psi`. This fixes both algebraic leaf fields.
+5. Keep a lazy injective table for salt-block counters. At the first
+   exposure of position p, assign unused uniform 128-bit outputs to
+   counters 2p and 2p+1; reuse them on repetition. Program the hash of
+   this four-field leaf to its reserved digest. If that input already
+   has a different answer, report a simulation conflict without
+   overwriting it. Unexposed salt assignments remain deferred. This is
+   the ideal-permutation distribution, not independent block sampling.
+6. Serialize the messages and the advice from the shared trees. Replay
+   the buffered challenger and install each reserved complete digest
+   at its actual hash input. Check existing entries, including refresh
+   inputs and unused output bytes; an incompatible entry is a conflict.
+   Preserve all entries if this attempt is discarded. Only the proof
+   of a successful attempt is returned.
+
+The successful-attempt schedule is only one part of the conditional
+complete-view argument below. The real implementation retries only a typed
+rank failure. Other exceptional schedules contribute discrepancy or a fatal
+outcome, never an invented retry. Salt guessing alone does not justify
+transcript programming or the hidden failed-attempt state.
+
+The local programmable-tree control in `check-compiler-map.py` fixes an
+eight-leaf tree with the actual C, then opens positions 3,1,3,6,1. All
+paths share that tree and repeated positions reuse both salt blocks.
+An incompatible prequery is rejected without changing the table, whose
+entry survives a simulated discard. This demonstrates the consistency
+mechanism with deterministic ideal-oracle fixtures; it does not test the
+probability law or instantiate the complete ECHO simulator.
+
+### Conditional Adaptive Complete View {#adaptive-view}
+
+The written argument in `research/echo-r8-completion/privacy.md` fixes one
+valid public statement and includes proof bytes, retry count, terminal outcome
+and all adversarial primitive queries before and after atomic proof requests.
+Private honest query logs, timing, witness exports, diagnostic traces and
+operating-system failures are outside this cryptographic view. Revealing the
+honest query log would disclose the algebraic leaves themselves.
+
+On a good fixed coin schedule, leave the active lower affine masks random
+while generating the prefix. Only then condition on a compatible lower-cell
+assignment. For every such assignment and batch-cell vector B, joint rank
+makes (V,Y) uniform and independent of B; Y contains distinct positions and
+repeats reuse it. Integrate the lower assignment out. Derive beta from the
+batch's last message, retaining its W(P)*MLE(V) summand, and sample the full
+masked vector on the hyperplane determined by the ring claim, beta and sigma.
+Both opening phases and all later trees are deterministic from these sampled
+values and coins. This factorization supplies a joint law, rather than a
+collection of marginal hiding assertions.
+
+In the shared F model of {{shared-compression}}, a salted 64-byte leaf x
+uses `s=F(I,x)` followed by `F(s,pad64)`. Reserve its leaf label d before
+building the first custom-C tree, then install the latter endpoint as d when
+its salt pair is exposed. The real and simulated sampling orders commute
+until a raw salt-block prequery or state-target hit. Deliberate assignment to
+the earlier placeholder is allowed; an incompatible existing endpoint is
+never overwritten. Repeated leaves and shared paths reuse every value.
+
+Materialize subsequent hashes chronologically, programming each fresh final
+challenger endpoint to its reserved complete digest while reusing public and
+partial SHA prefixes. A root can straddle blocks with only eight secret bytes
+in the first affected block: prequerying that partial block is allowed.
+Unique backward ancestry of a completed endpoint exposes the entire root or
+preceding buffer candidate; only that complete guess is charged. Late grafts
+hit an earlier input state. Reused later-tree roots follow their old producer
+DAG rather than being assumed fresh. Legal length extension and all raw F
+queries remain in the same table.
+
+Rank failure occurs before any opening advice is released. A failed attempt
+can retain a hidden dummy transcript with the sampled epoch outputs; a later
+distinguishing query must first hit its secret root/buffer, guess a salt or
+cause a state-target event. The failure bit need not preserve uniform
+conditional entropy. For each fixed reached history and pre-hit public view,
+use the unconditioned inequality
+`Pr[failure AND anchor=guess] <= Pr[anchor=guess]`, summing first-hit masses
+before conditioning. Future attempts use fresh tapes, and the oracle table
+persists. Private programming diagnostics cannot trigger an extra real retry.
+
+Let e_l be the exceptional affine mass derived from the description: zero
+rho/operand/layer factors, unmasked lookup products and delta, W(P), psi or Q.
+For an honest exact multiset, each query tuple is monic linear in gamma after
+alpha is fixed, so zero-product loss is bounded by query tuple capacity/q.
+Joint rank failure is accounted for separately by p_l, not included in e_l.
+With J<=1024, the proposed stopped statistical bound is
+
+~~~
+min(1, b_F + e_l*(1-p_l^J)/(1-p_l)).
+~~~
+
+For a conservative explicit shared-table envelope, let M count fresh raw
+outputs and independently reserved labels, Rg root registrations, G eligible
+anchor guesses, Z hidden anchors and U_F raw salt-block candidates across
+the entire stopped comparison. Set `X=20*M+4*Rg+G+8`, and require positive
+denominators. For N first-tree leaves,
+
+~~~
+b_F = min(1, 2^-128
+      + (20*M^2 + 4*M*Rg + 8*M + G*Z)/(2^256-X)
+      + J*N*U_F/((2^128-2*N)*(2^128-2*N-1)-U_F)).
+~~~
+
+Intentional assignments and replays are not independent collisions. These
+counters include private trees and all retries, not merely verifier field
+challenges. The composition ledger instantiates conservative bounds for all
+five layouts and explicit adversarial primitive budgets. It states its finite
+request scope; unlimited sessions require new total counters. Polynomial
+simulation stores the whole masked vector and first tree plus the persistent
+query graph; a naive graph index costs O(M^2) time and space.
+
+This is a conditional protocol-specific programming argument, requiring
+independent review of the affine factorization, chronological endpoint
+coupling and failure selection. It supplies neither a generic independent-H/C
+substitution nor a certificate for fixed SHA-256.
+
+### Conditioning and Randomness Hybrids
+
+There is an elementary bound available once a simulator exists. Let P
+and Q be real and simulated distributions of a complete single-attempt
+view, at statistical distance delta, and let G be the same measurable
+guard-success predicate on both views. Write a = P(G), b = Q(G), with
+a,b > 0. Then
+
+~~~
+distance(P conditioned on G, Q conditioned on G)
+    <= delta / max(a,b).
+~~~
+
+For example, take a <= b. The common probability mass of the two
+conditioned distributions is at least
+`sum_(v in G) min(P(v),Q(v)) / b`. Subtracting from 1 gives at most
+`sum_(v in G) max(Q(v)-P(v),0) / b <= delta/b`. The other ordering is
+symmetric. Thus, under the independent-coin guard model and an
+unconditioned complete-view simulator of error delta < 1-p_l, the
+conditioned error is at most `delta/(1-p_l)`, less than 11 delta for
+every supported l. The simulator's success probability is at least
+`1-p_l-delta`. These are conditional statements, not a construction of
+that simulator or a bound on its unconditioned delta.
+
+Conditioning cannot simply be omitted. Distributions `(1,0,7)/8` and
+`(0,1,7)/8` are distance 1/8 apart, but conditioning both on their first
+two outcomes gives distance 1. The executable companion exhausts
+three-atom distributions with denominator eight and all nonempty
+success sets, and records the exact guard loss factors for l = 14
+through 26 in `vectors/composition-lemmas-r8.json`.
+
+For the implemented 1024-attempt cap, a sequential hybrid over complete
+attempts has loss at most 1024 delta if each conditional attempt view
+has error at most delta for every previously reached history. It must
+include the retry count, abort outcome and random-oracle state left by
+discarded attempts. If the real attempt succeeds with conditional
+probability at least a at every such history, couple attempts until the
+first discrepancy and stop on common success. The probability of
+reaching attempt i without common success or discrepancy is at most
+`(1-a)^(i-1)`. Union over the first discrepancies therefore gives
+
+~~~
+distance(full stopped views) <= delta * [1-(1-a)^1024]/a.
+~~~
+
+The real abort probability is at most `(1-a)^1024`; the simulated one
+differs by at most the displayed distance. This proof does not assume
+independent attempts, but does require both conditional hypotheses on
+their complete states. The elementary example above attains the
+geometric bound when each failed attempt repeats: the two views have
+disjoint success labels and a common abort. The companion checks this
+including the success attempt number and abort, for caps 1, 2, 3 and 8.
+
+Fresh randomness
+alone does not make separate Fiat-Shamir attempts independent in a
+shared oracle. The independent-coin p_l bound therefore cannot be
+silently substituted for that missing conditional bound.
+
+The implementation also needs more than an opening-mask hybrid.
+`echo-relation-native` seeds a new StdRng for each production attempt;
+`load_for_proof` draws oracle mask and pad cells from it, and the opening
+channel seeds a second StdRng from that stream. The channel draws the
+ChaCha20 key and AES salt key consecutively. A complete computational
+hybrid must first replace both generators' joint outputs, including
+subkeys, by independent uniform randomness, then replace the complete
+ChaCha20 mask stream by uniform cells and the AES salt generator by an
+ideal permutation. Each replacement incurs its own distinguishing
+advantage at the actual output and attempt counts. Calling the derived
+keys independent is justified in that hybrid, not as an information-
+theoretic property of the real generator outputs.
+
+The locked rand 0.10.3 implementation uses ChaCha12 for StdRng and a
+32-byte seed; `from_rng` fills that seed from its parent. Thus the two
+StdRng replacements are separate from the ChaCha20 opening-stream
+replacement. Let R_T be the number of random cells in T: the extra
+subprotocol cells, `1+3(l+7)` batch cells and 4096 pad cells. One production
+attempt requests `16 R_T+32` bytes from the master stream, 64 bytes from
+the channel stream, `16*2^l` bytes from the opening stream and `2^(l+2)`
+distinct AES salt-block outputs. Regeneration of an already used stream
+range or AES counter must return its old value and adds no independent
+random sample. The per-layout counts accompany the reduction ledger.
+These are logical requested outputs; implementation buffering may produce
+additional unused block bytes internally.
+
+For a cap J=1024, let `Adv_master(J,b_T)`, `Adv_channel(J,64)`,
+`Adv_stream(J,16*2^l)` and `Adv_salt(J,2^(l+2))` denote multi-instance
+distinguishing advantages at those output limits, with fresh seeds per
+attempt in the preceding hybrid. The computational replacements cost
+their sum, plus any nonideal system-seed assumption. They are not
+multiplied by the statistical guard loss a second time: each
+distinguishing experiment already runs the entire stopped procedure,
+including selection and abort. Single-instance advantages may instead
+be summed over at most J instances. For the actual typed-retry policy,
+the independent-epoch conditional continuation probability is at most p_l.
+After the shared-table coupling above, the stopped exceptional term is
+`e_l*(1-p_l^J)/(1-p_l)`. Exhaustion by J rank failures is at most p_l^J
+plus the shared-table loss; other fatal outcomes must be accounted for
+separately. Termination probability is not valid-proof success probability.
+These named advantages and output budgets are
+a hybrid accounting interface, not numerical cryptanalytic estimates.
+
+In the ideal-permutation salt hybrid, outputs at different counters
+are sampled without replacement. A salt simulator must retain that
+joint law when salts are exposed adaptively and at repeated query
+positions. Replacing all AES blocks by independent uniform blocks
+instead incurs a birthday switching term for all 2N generated blocks;
+the small salt-guessing term below does not justify discarding that
+term. No such replacement is needed for the without-replacement
+guessing argument. Their application to fixed SHA-256 remains conditional
+on the shared-compression argument and its explicit assumptions.
 
 ### Salted Commitment Hiding
 
@@ -2351,8 +3574,10 @@ lookup product or delta mask, a zero required high coordinate, psi = 0, a vanish
 and failure of the joint pad condition or a successful salt guess. Each local
 polynomial event can be bounded by its degree/q; the isolated pad-span
 estimate below 2^-95 is separate from the exact rank guard. No total
-statistical-distance bound or compiled zero-knowledge theorem is claimed
-until the adaptive simulation and the guard's conditioning are proved. {{D25}} supplies
+statistical-distance claim for fixed primitives or certified compiled
+zero-knowledge theorem follows from these local terms. The conditional
+complete-view bound above must include all its shared-table and generator
+terms. {{D25}} supplies
 background, but its different masking construction does not prove this
 composition or hiding of ring-switch values.
 
@@ -2393,9 +3618,67 @@ No private timestamp, intermediate selection or text, blind, private
 checkpoint count, or event is an explicit proof field. The proposed
 simulator produces the third item from the first two subject to the
 obligations in {{zk}}. Checkpoint-value hiding additionally requires a
-fresh secret blind and an argument for this particular duplex; it is not
-provided by proof-level zero knowledge. Repeated checkpoint values and the
+fresh secret blind and the separate ideal-permutation argument below; it is
+not provided by proof-level zero knowledge. Repeated checkpoint values and the
 declared shape disclose information even under an honest capture policy.
+
+### Separate Checkpoint-Value Hiding {#checkpoint-hiding-theorem}
+
+**Theorem.** For at most s sessions, choose each history before sampling
+its fresh independent secret uniform 256-bit blind. Histories may depend on
+previous public observations. Both chains and all sessions share one ideal
+1600-bit permutation with classical forward/inverse access. Let q bound
+all public table entries, including preprocessing, and L all honest calls,
+including any privately computed continuation. An ideal sampler given the
+public metadata and the structural equality partition of repeated private
+counts emits independent uniform 256-bit labels for distinct selected states,
+copying a label at repeated counts. Accidental equal labels are allowed.
+The distance of the real checkpoint-values/public-oracle view from this
+sampler's view is at most
+
+~~~
+H(s,L,q) = min(1,
+  (L(L+1)/2 + 2Lq + 2sq + s(s-1)/2) / 2^256).
+~~~
+
+Two adaptively selected history families with the same public metadata
+(including nb and RB) and structural equality partitions have distinguishing
+distance at most the sum of their envelopes, at most `min(1,2H)` with common
+budgets. Metadata, private logs/states, witness exports, timing and arbitrary
+signer disclosures are outside value hiding. Proof simulation is separate.
+
+**Argument.** In an ideal experiment sample independent hidden 1600-bit
+outputs, expose only their 256-bit prefixes, and maintain an independent
+public permutation table. Capacities and blinds are independent of this
+public view even for adaptive queries. The four numerator terms charge:
+hidden capacity zero/pair collisions; hidden capacity matching either
+endpoint of a public entry; a public input matching either tagged blind
+input; and collisions between session blinds. Outside these events, hidden
+paths and the public table form one consistent partial bijection. Couple
+independent hidden outputs and public answers to the real permutation's
+unused-state samples; every resampling difference is already a listed
+collision/contact, including inverse responses. This proves the envelope
+without assuming separate permutations or keys for the two domains.
+
+The complete coupling and source map are in
+`research/echo-r8-completion/checkpoint-security.md`; its companion
+`spec/ietf/check-checkpoint-security.py` checks exact-byte boundaries and
+rational budgets. The reference evaluator computes the entire available
+content chain before selecting g, so `L<=199866s` suffices across admitted
+sessions. Repeated counts add no call. For s=1, L=199866 and q=2^64,
+H is approximately 2^-173.39. This conditional bound needs independent
+review and an exact-mode assumption about fixed Keccak-p[1600,12]; it is
+not a secret-key PRP reduction or a theorem inherited from TurboSHAKE.
+
+Repeated checkpoint counts can reveal different equality patterns. A known
+blind permits candidate-history dictionary tests. The content tag contains
+no session identifier, so reusing a blind and content repeats its value across
+sessions. The security controls reproduce all three limitations with synthetic
+histories. None is repaired by proof-level zero knowledge, which already
+takes the public values as input.
+The reference fixture builder derives its blind from the public session;
+it does not satisfy the hiding premise. The relation and verifier enforce
+the blind's common value and width, not its entropy or fresh sampling.
 
 ## Public Parameters
 
@@ -2413,13 +3696,16 @@ relation of this document does not do. C reveals the
 size of the content array to within a factor of two. k reveals nothing
 beyond the profile when the application fixes one budget for all its
 statements; an application that picks the smallest budget a history fits
-reveals that class, that is, whether the history needed more than kE + 3
-steps for the smaller k. The checkpoint values
-are outputs of a keyed duplex whose key, the blind, is in its first block;
-without the blind they reveal nothing about content {{FSKD}}. A prover who
-knows the blind is bound to one history by the collision resistance of the
-chain: a different stream with the same value needs an inner-state
-collision or a 256-bit output collision, each about 2^128 work.
+reveals that rounded capacity class. A capture implementation selecting
+k using its stricter kE + 3 allocation can reveal that finer convention
+as well; the verifier does not enforce it. The checkpoint values
+are outputs of a duplex with the blind in its first block. Hiding those
+values requires a fresh secret blind and the separate conditional argument
+above; the keyed-duplex background in {{FSKD}} does not by itself
+provide it. Chosen-blind binding is analyzed separately in
+{{binding-security}} under the ideal-permutation model. Neither property
+follows merely from proof-level zero knowledge or from the absence of an
+explicit blind in the public statement.
 Deployments that need to hide E or C must pad at capture. The PAD steps of
 the STEP domain are idle machine steps, not events: the device signs the
 events it observed and nothing else, so a hidden event count needs a
@@ -2486,7 +3772,7 @@ implementation's limits).
 
 The history, intermediate documents, deletions, timestamps and selections
 are witness data. Hiding them is the intended property; the complete
-compiled zero-knowledge argument remains open as described in {{zk}}. The statement is public by
+concrete compiled zero-knowledge claim remains conditional as described in {{zk}}. The statement is public by
 design. Because the final text is public, a proof concerns a document its
 author has chosen to publish. Session identifiers link proofs and checkpoint
 values from one session, and the device key in the statement links every
@@ -2724,7 +4010,7 @@ Values at `l = 23` (the 100,000-event layout with `k = 5`): `n = 24`,
 challenges including the masking one, commit rounds 1, 5, 9, 12, 15, so
 the four fold roots follow phase-B rounds 0, 4, 8 and 11, and the terminal
 root follows round 14; the nine final challenges are `c_14 .. c_22`. Tree
-depths are 24, 20, 16, 13, 10 with 2, 16, 16, 8, 8 elements per leaf, each
+depths are 24, 20, 16, 13, 10 with 4, 16, 16, 8, 8 elements per leaf, each
 with a decommitted layer of 256 digests, and the terminal tree has depth 1
 with two leaves of 512 elements.
 

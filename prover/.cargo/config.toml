@@ -1,3 +1,6 @@
 [build]
 # the `aes` crate uses the ARMv8 AES instructions (detected at run time) only with this cfg
 rustflags = ["--cfg", "aes_armv8"]
+
+[target.aarch64-apple-darwin]
+rustflags = ["--cfg", "aes_armv8", "-C", "target-feature=+sha2"]

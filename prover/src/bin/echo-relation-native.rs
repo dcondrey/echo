@@ -1,6 +1,8 @@
 //! End-to-end native proof of the exported packed-bit ECHO relation ([`relation`]).
 //!
-//! Usage: echo-relation-native EXPORT.json [--no-controls]
+//! Usage: echo-relation-native EXPORT.json [--no-controls] [--salted-opening | --legacy-unsalted-opening]
+//! Salted opening is the default. The legacy option selects only the archived opening format;
+//! it does not select or enforce an archived relation.
 //! (`--no-controls` proves and verifies once, so the process peak RSS is the honest proof's.)
 //! Prints one JSON line: sizes, prove and verify times, proof size, and two controls that must be
 //! rejected: one committed bit of `T` flipped in a column a relation reads (the AND-check still
@@ -12,7 +14,13 @@
 //! fresh proof of the honest witness against a final text with one byte altered
 //! (`control_final_text_fresh_proof`).
 
-use std::{path::Path, time::Instant};
+use std::{
+    io::Write,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
 
 use anyhow::{Context, Result, ensure};
 use echo_wave61_native_prover::{B128, build_oracle, device, relation};
@@ -25,9 +33,257 @@ fn hex(b: &[u8]) -> String {
 #[global_allocator]
 static HEAP: echo_wave61_native_prover::heap::Counting = echo_wave61_native_prover::heap::Counting;
 
+struct Args {
+    path: String,
+    seed: Option<u64>,
+    trace_out: Option<String>,
+    proof_out: Option<String>,
+    mask: Option<String>,
+    no_controls: bool,
+    salted: bool,
+}
+
+fn parse_args(argv: &[String]) -> Result<Args> {
+    let path = argv
+        .get(1)
+        .filter(|s| !s.starts_with("--"))
+        .context("usage: echo-relation-native EXPORT.json [options]")?
+        .clone();
+    let mut out = Args {
+        path,
+        seed: None,
+        trace_out: None,
+        proof_out: None,
+        mask: None,
+        no_controls: false,
+        salted: true,
+    };
+    let mut opening_flag: Option<&str> = None;
+    let mut i = 2;
+    while i < argv.len() {
+        let option = argv[i].as_str();
+        match option {
+            "--no-controls" => {
+                ensure!(!out.no_controls, "duplicate option {option}");
+                out.no_controls = true;
+            }
+            "--salted-opening" | "--legacy-unsalted-opening" => {
+                if let Some(previous) = opening_flag {
+                    ensure!(previous != option, "duplicate option {option}");
+                    anyhow::bail!("--salted-opening and --legacy-unsalted-opening conflict");
+                }
+                opening_flag = Some(option);
+                out.salted = option == "--salted-opening";
+            }
+            "--seed" | "--trace-out" | "--proof-out" | "--mask" => {
+                let value = argv
+                    .get(i + 1)
+                    .filter(|v| !v.starts_with("--"))
+                    .with_context(|| format!("{option} needs a value"))?;
+                match option {
+                    "--seed" => {
+                        ensure!(out.seed.is_none(), "duplicate option {option}");
+                        out.seed = Some(
+                            value
+                                .parse()
+                                .context("--seed must be an unsigned integer")?,
+                        );
+                    }
+                    "--trace-out" => {
+                        ensure!(out.trace_out.is_none(), "duplicate option {option}");
+                        out.trace_out = Some(value.clone());
+                    }
+                    "--proof-out" => {
+                        ensure!(out.proof_out.is_none(), "duplicate option {option}");
+                        out.proof_out = Some(value.clone());
+                    }
+                    "--mask" => {
+                        ensure!(out.mask.is_none(), "duplicate option {option}");
+                        ensure!(
+                            matches!(value.as_str(), "parrand" | "stream" | "chacha20"),
+                            "--mask parrand|stream|chacha20"
+                        );
+                        out.mask = Some(value.clone());
+                    }
+                    _ => unreachable!(),
+                }
+                i += 1;
+            }
+            _ => anyhow::bail!("unknown option or argument {option}"),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn resolved_path(path: &Path) -> Result<PathBuf> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = path.file_name().context("output must name a file")?;
+    Ok(parent.canonicalize()?.join(name))
+}
+
+fn paths_collide(a: &Path, b: &Path) -> Result<bool> {
+    if resolved_path(a)? == resolved_path(b)? {
+        return Ok(true);
+    }
+    let metadata = |p: &Path| -> Result<Option<std::fs::Metadata>> {
+        match std::fs::metadata(p) {
+            Ok(m) => Ok(Some(m)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    };
+    Ok(match (metadata(a)?, metadata(b)?) {
+        (Some(x), Some(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
+    })
+}
+
+fn validate_output_paths(args: &Args) -> Result<Vec<PathBuf>> {
+    let input = Path::new(&args.path);
+    let bytes = echo_wave62_verifier::export::read_bounded(
+        input,
+        echo_wave62_verifier::export::MAX_EXPORT_BYTES,
+    )?;
+    let reserve = bytes
+        .len()
+        .max(1 << 16)
+        .checked_mul(64)
+        .context("export arena size overflow")?;
+    // SAFETY: the parser retains allocations only in its result, which is read immutably.
+    let parsed = unsafe {
+        echo_wave61_native_prover::heap::Frozen::new(reserve, || {
+            serde_json::from_slice::<serde_json::Value>(&bytes)
+        })
+    };
+    drop(bytes);
+    let name = parsed
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("export: {e}"))?["words_file"]
+        .as_str()
+        .map(str::to_owned);
+    drop(parsed);
+    echo_wave61_native_prover::heap::release();
+    let mut protected = vec![input.to_path_buf()];
+    if let Some(name) = name {
+        let name = Path::new(&name);
+        ensure!(
+            matches!(
+                (name.components().next(), name.components().nth(1)),
+                (Some(std::path::Component::Normal(_)), None)
+            ),
+            "invalid words_file name"
+        );
+        protected.push(input.with_file_name(name));
+    }
+    let mut outputs = Vec::new();
+    for output in [&args.proof_out, &args.trace_out].into_iter().flatten() {
+        let output = PathBuf::from(output);
+        for other in protected.iter().chain(&outputs) {
+            ensure!(
+                !paths_collide(&output, other)?,
+                "output path collides with input or another output"
+            );
+        }
+        outputs.push(output);
+    }
+    Ok(protected)
+}
+
+fn publish_file(path: &Path, bytes: &[u8], protected: &[PathBuf]) -> Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut temp = None;
+    for _ in 0..128 {
+        let candidate = parent.join(format!(
+            ".echo-output-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                temp = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let (temp_path, mut file) = temp.context("could not create private output staging file")?;
+    let result = (|| -> Result<()> {
+        file.write_all(bytes)?;
+        file.flush()?;
+        drop(file);
+        for input in protected {
+            ensure!(
+                !paths_collide(path, input)?,
+                "output path collides with input"
+            );
+        }
+        std::fs::rename(&temp_path, path)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        if let Err(cleanup) = std::fs::remove_file(&temp_path)
+            && cleanup.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(error.context(format!("removing output staging file failed: {cleanup}")));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn publish_outputs(
+    args: &Args,
+    protected: &[PathBuf],
+    proof: &[u8],
+    trace: Option<&[u8]>,
+) -> Result<()> {
+    if let Some(path) = &args.proof_out {
+        publish_file(Path::new(path), proof, protected)?;
+    }
+    if let Some(path) = &args.trace_out {
+        let mut other = protected.to_vec();
+        if let Some(proof) = &args.proof_out {
+            other.push(PathBuf::from(proof));
+        }
+        publish_file(
+            Path::new(path),
+            trace.context("missing transcript trace")?,
+            &other,
+        )?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
-    let retry = !std::env::args().any(|a| a == "--seed");
-    with_rank_retries(retry, run)
+    let args = parse_args(&std::env::args().collect::<Vec<_>>())?;
+    if args.trace_out.is_some() {
+        ensure!(
+            args.seed.is_some(),
+            "--trace-out requires --seed for diagnostic runs"
+        );
+    }
+    let protected = if args.proof_out.is_some() || args.trace_out.is_some() {
+        validate_output_paths(&args)?
+    } else {
+        Vec::new()
+    };
+    with_rank_retries(args.seed.is_none(), |overhead, retries| {
+        run(&args, &protected, overhead, retries)
+    })
 }
 
 fn with_rank_retries(retry: bool, mut attempt: impl FnMut(f64, usize) -> Result<()>) -> Result<()> {
@@ -45,38 +301,19 @@ fn with_rank_retries(retry: bool, mut attempt: impl FnMut(f64, usize) -> Result<
     anyhow::bail!("joint pad-rank guard failed on 1024 fresh attempts")
 }
 
-fn run(retry_overhead: f64, retries: usize) -> Result<()> {
-    let path = std::env::args()
-        .nth(1)
-        .ok_or_else(|| anyhow::anyhow!("usage: echo-relation-native EXPORT.json"))?;
-    // `--seed N` fixes the prover's randomness (reproducible proofs for equivalence checks);
-    // without it the masks come from fresh system randomness, as a deployment must
-    let argv: Vec<String> = std::env::args().collect();
-    let trace_out = argv
-        .iter()
-        .position(|a| a == "--trace-out")
-        .map(|i| argv.get(i + 1).context("--trace-out needs a path"))
-        .transpose()?;
+fn run(args: &Args, protected: &[PathBuf], retry_overhead: f64, retries: usize) -> Result<()> {
+    let path = &args.path;
+    let trace_out = args.trace_out.as_ref();
     if trace_out.is_some() {
         ensure!(
             cfg!(feature = "transcript-vectors"),
             "--trace-out requires --features transcript-vectors"
         );
-        ensure!(
-            argv.iter().any(|a| a == "--no-controls"),
-            "--trace-out requires --no-controls"
-        );
+        ensure!(args.no_controls, "--trace-out requires --no-controls");
         #[cfg(feature = "transcript-vectors")]
         echo_wave61_native_prover::transcript_vectors::start();
     }
-    let seed = match argv.iter().position(|a| a == "--seed") {
-        Some(i) => Some(
-            argv.get(i + 1)
-                .context("--seed needs a value")?
-                .parse::<u64>()?,
-        ),
-        None => None,
-    };
+    let seed = args.seed;
     let mut rng: StdRng = match seed {
         Some(s) => StdRng::seed_from_u64(s),
         None => rand::make_rng(),
@@ -84,18 +321,18 @@ fn run(retry_overhead: f64, retries: usize) -> Result<()> {
     // `--mask parrand` regenerates the opening mask as upstream's `par_rand` does (byte-identical
     // to archived proofs for a fixed `--seed`); r8 defaults to ChaCha20.
     let mut cfg = echo_wave61_native_prover::lowmem::Config {
-        salted: argv.iter().any(|a| a == "--salted-opening"),
+        salted: args.salted,
         ..Default::default()
     };
     if cfg.salted {
         cfg.mask = echo_wave61_native_prover::lowmem::MaskKind::ChaCha20;
     }
-    if let Some(i) = argv.iter().position(|a| a == "--mask") {
-        cfg.mask = match argv.get(i + 1).map(String::as_str) {
-            Some("parrand") => echo_wave61_native_prover::lowmem::MaskKind::ParRand,
-            Some("stream") => echo_wave61_native_prover::lowmem::MaskKind::Stream,
-            Some("chacha20") => echo_wave61_native_prover::lowmem::MaskKind::ChaCha20,
-            _ => anyhow::bail!("--mask parrand|stream|chacha20"),
+    if let Some(mask) = args.mask.as_deref() {
+        cfg.mask = match mask {
+            "parrand" => echo_wave61_native_prover::lowmem::MaskKind::ParRand,
+            "stream" => echo_wave61_native_prover::lowmem::MaskKind::Stream,
+            "chacha20" => echo_wave61_native_prover::lowmem::MaskKind::ChaCha20,
+            _ => unreachable!("validated by parse_args"),
         };
     }
     let t0 = Instant::now();
@@ -112,19 +349,16 @@ fn run(retry_overhead: f64, retries: usize) -> Result<()> {
     let t1 = Instant::now();
     let proven = relation::prove_loaded(&rel, rng, cfg)?;
     #[cfg(feature = "transcript-vectors")]
-    if let Some(path) = trace_out {
-        use echo_wave61_native_prover::transcript_vectors::finish;
-        std::fs::write(path, serde_json::to_vec(&finish())?)?;
-    }
+    let trace = if trace_out.is_some() {
+        Some(serde_json::to_vec(
+            &echo_wave61_native_prover::transcript_vectors::finish(),
+        )?)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "transcript-vectors"))]
+    let trace: Option<Vec<u8>> = None;
     let prove_s = t1.elapsed().as_secs_f64() + build_s + retry_overhead;
-    // `--proof-out PATH` writes the honest proof for an external verifier
-    let args: Vec<String> = std::env::args().collect();
-    if let Some(i) = args.iter().position(|a| a == "--proof-out") {
-        let out = args
-            .get(i + 1)
-            .ok_or_else(|| anyhow::anyhow!("--proof-out needs a path"))?;
-        std::fs::write(out, &proven.proof)?;
-    }
     // live-heap peak per prover phase (MiB), a diagnostic beside the process RSS
     let heap_phases: Vec<_> = echo_wave61_native_prover::heap::take_marks()
         .into_iter()
@@ -144,7 +378,8 @@ fn run(retry_overhead: f64, retries: usize) -> Result<()> {
         relation::verify_timed(&public, proven.proof.clone())?
     };
     let verify_s = t2.elapsed().as_secs_f64();
-    if std::env::args().any(|a| a == "--no-controls") {
+    if args.no_controls {
+        publish_outputs(args, protected, &proven.proof, trace.as_deref())?;
         println!(
             "{}",
             serde_json::json!({"export": path, "log_elems": proven.log_elems, "description_sha256": hex(&rel.description),
@@ -355,7 +590,6 @@ fn run(retry_overhead: f64, retries: usize) -> Result<()> {
 		"witness_build_s": build_s, "seed": seed,
 		"verify_phases_ms": phases.iter().map(|(n, t)| serde_json::json!([n, (t * 1e5).round() / 100.0])).collect::<Vec<_>>(),
 		"lookups": proven.lookup_s.iter().map(|(n, d, t)| serde_json::json!({"name": n, "leaf_log": d, "prove_s": t})).collect::<Vec<_>>()});
-    println!("{out}");
     ensure!(
         out["control_signatures"]
             .as_object()
@@ -386,6 +620,8 @@ fn run(retry_overhead: f64, retries: usize) -> Result<()> {
         final_text_control != Some("accepted"),
         "a fresh proof against an altered final text was accepted"
     );
+    publish_outputs(args, protected, &proven.proof, trace.as_deref())?;
+    println!("{out}");
     Ok(())
 }
 
@@ -393,6 +629,109 @@ fn run(retry_overhead: f64, retries: usize) -> Result<()> {
 mod retry_tests {
     use super::*;
     use echo_wave61_native_prover::pad_guard::Failure;
+
+    #[test]
+    fn output_paths_protect_sources_and_publish_privately() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("echo-output-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("export.json");
+        let words = dir.join("words.bin");
+        let output = dir.join("proof.bin");
+        let alias = dir.join("words-alias.bin");
+        std::fs::write(&input, br#"{"words_file":"words.bin"}"#).unwrap();
+        std::fs::write(&words, b"witness").unwrap();
+        std::fs::hard_link(&words, &alias).unwrap();
+        let check = |proof: &Path, trace: Option<&Path>| {
+            let mut argv = vec![
+                "bin".to_string(),
+                input.to_string_lossy().into_owned(),
+                "--proof-out".to_string(),
+                proof.to_string_lossy().into_owned(),
+            ];
+            if let Some(trace) = trace {
+                argv.extend([
+                    "--trace-out".to_string(),
+                    trace.to_string_lossy().into_owned(),
+                ]);
+            }
+            validate_output_paths(&parse_args(&argv).unwrap())
+        };
+        assert!(check(&input, None).is_err());
+        assert!(check(&words, None).is_err());
+        assert!(check(&alias, None).is_err());
+        assert!(check(&output, Some(&output)).is_err());
+        let protected = check(&output, None).unwrap();
+        std::fs::write(&output, b"old").unwrap();
+        assert!(publish_file(&words, b"bad", &protected).is_err());
+        assert_eq!(std::fs::read(&words).unwrap(), b"witness");
+        assert_eq!(std::fs::read(&output).unwrap(), b"old");
+        publish_file(&output, b"proof", &protected).unwrap();
+        assert_eq!(std::fs::read(&output).unwrap(), b"proof");
+        assert_eq!(
+            std::fs::metadata(&output).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn parses_typed_options_and_rejects_duplicates_and_unknowns() {
+        let check = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(
+            check(&[
+                "bin",
+                "export",
+                "--seed",
+                "1",
+                "--mask",
+                "chacha20",
+                "--no-controls"
+            ])
+            .is_ok()
+        );
+        assert!(check(&["bin", "export"]).unwrap().salted);
+        assert!(
+            check(&["bin", "export", "--salted-opening"])
+                .unwrap()
+                .salted
+        );
+        assert!(
+            !check(&["bin", "export", "--legacy-unsalted-opening"])
+                .unwrap()
+                .salted
+        );
+        for args in [
+            vec!["bin", "export", "--seed", "1", "--seed", "2"],
+            vec!["bin", "export", "--proof-out", "--no-controls"],
+            vec!["bin", "export", "--mask", "other"],
+            vec!["bin", "export", "--no-controls", "--no-controls"],
+            vec!["bin", "export", "--salted-opening", "--salted-opening"],
+            vec![
+                "bin",
+                "export",
+                "--legacy-unsalted-opening",
+                "--legacy-unsalted-opening",
+            ],
+            vec![
+                "bin",
+                "export",
+                "--salted-opening",
+                "--legacy-unsalted-opening",
+            ],
+            vec![
+                "bin",
+                "export",
+                "--legacy-unsalted-opening",
+                "--salted-opening",
+            ],
+            vec!["bin", "export", "--unknown"],
+            vec!["bin", "--seed", "1"],
+        ] {
+            assert!(check(&args).is_err());
+        }
+    }
 
     #[test]
     fn retry_only_the_rank_guard_with_fresh_randomness() {

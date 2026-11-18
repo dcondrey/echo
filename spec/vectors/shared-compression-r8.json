@@ -1,0 +1,4195 @@
+{
+  "status": "PASS",
+  "scope": "Executable shared-oracle adapter and finite controls; the causal coupling proof is shared-compression-simulator.md, not a finite probability experiment",
+  "mechanisms": {
+    "shared_tree_openings": [
+      3,
+      1,
+      3,
+      6,
+      1
+    ],
+    "distinct_salt_blocks": 6,
+    "decommitted_layer": {
+      "leaves": 512,
+      "nodes": 256,
+      "branch_length": 1,
+      "ordered_openings": [
+        3,
+        1,
+        3,
+        260,
+        1
+      ]
+    },
+    "old_root_and_nodes_preserved": true,
+    "prequeries": [
+      "existing first block reused",
+      "conflict retained"
+    ],
+    "legal_extension_bytes": 256,
+    "root_offset_cases": 8,
+    "late_graft_detected": true,
+    "occupied_challenger_endpoint_preserved": true,
+    "occupied_salted_intermediate_preserved": true,
+    "compatible_endpoint_reused": true,
+    "occupied_refresh_preserved": true,
+    "arbitrary_state_answer_preserved": true,
+    "dimension_cases": 9,
+    "ordinary_collision_answer_retained": true,
+    "repeated_algebraic_value_checked": true
+  },
+  "boundaries": [
+    {
+      "absorbed": 0,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "5ed9e1f634ed42704652755a631bb35cc595349b30ca0ecd6ed909756612327c79cae4ee294fce351f702e4ce6b6c9fa30362132709c5db4debab641f32f55026f"
+        },
+        {
+          "squeeze": 4,
+          "output": "06427f62"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "0c8f9d5301c7062bb735ec7d8b127f528bc974e9b7075d6ab748db89819cc1e23d"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 1,
+          "output": "5c"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "740ace5cc7590aaa16672ada357f96b5dd5f212592696cc76373626017a5c10ba30c298e768385e7d41ccaa0d3e573f75686cae034e4cf882ff720a8f19d2fdfff"
+        },
+        {
+          "squeeze": 4,
+          "output": "a8cdf133"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "a4ba83b481053902a0077f0e2db6dd8b1f338f300a26ac1b4e028ad035dcdf0134"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 15,
+          "output": "5c5d42dcf39f71c0226ca720d8d518"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "0300d8750a0810b5d13979f6f52d3adb0bc57e99ddb47202a4c25e500d56623a237a8878497156ea9178e3f978beee9f8515499c43f5931a0c4cfd9944c21c1939"
+        },
+        {
+          "squeeze": 4,
+          "output": "23bf8998"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "68634024485031b6baf2ba9201424c18ccb8b26bc939276b59233925dad575b04b"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 16,
+          "output": "5c5d42dcf39f71c0226ca720d8d518db"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "800ded8aab95ebc31991626c8e9a75f76b96d75be614bf48a6804d1a35f2a6b47ad886f041dfa64260f07700614b547f7f7a4fb9b12cad2e819cb41b482abae3fc"
+        },
+        {
+          "squeeze": 4,
+          "output": "89aadf6e"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "17a1f0db6d706a55864444480a38848c39c7bd3651b02cd808c4801b09e023badf"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 17,
+          "output": "5c5d42dcf39f71c0226ca720d8d518db61"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "ac04f073ad80865d26fcbd6eedc18b2c6ae2418aabd2ffe5dba6b42620c7f06e90e5079df5052649d816105cc7dbc2d8ff2de510f5ad578740c68617af5700aa95"
+        },
+        {
+          "squeeze": 4,
+          "output": "16b4135b"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "809809e8bd2a4ed5bc9206ee1cf7959703ae6e6bb5107660678411b6fc7bfba5bf"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 31,
+          "output": "5c5d42dcf39f71c0226ca720d8d518db615b5773f038e5e491963f6f47621b"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a13333687bc0366e7cdc772ae11997c360b136ea86064ea2414487ddded03c2d1ad4917b7bc1250ca8d8b8e85cd5ec205f534c300eda997b05fea005f4247235e8"
+        },
+        {
+          "squeeze": 4,
+          "output": "99e7800f"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "336d50652cf807c374832f08700062123b398da8d4e46952c8c9b8c3b960b4406b"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 32,
+          "output": "5c5d42dcf39f71c0226ca720d8d518db615b5773f038e5e491963f6f47621bbd"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "67bf79aed7a2af600c0cdaeffbae9779fd40ab143cdc3d9f2013316446c837c56ee2585a0190f0341bc147f5c7671bf08d00bcdac2f433b2a32f31768a087c1bf9"
+        },
+        {
+          "squeeze": 4,
+          "output": "a978573f"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "6a07ddc2d0e975fd3d8631310575cd8ba3c58512e297b0028a6bfe5fe6cf06d7c7"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 33,
+          "output": "5c5d42dcf39f71c0226ca720d8d518db615b5773f038e5e491963f6f47621bbdfb"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "719d6b7cbb2d9d6cfafdc12d9509860b70c5fd2a22f002173914c65d03bebb259e3bc3f6862f034dd8f150fb2f10fd30fd6af2634bef97dd124594da514fc7ea00"
+        },
+        {
+          "squeeze": 4,
+          "output": "98ad2024"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "51d8976e3f42aa3103ddb806c644a0164c5342a85abb0cfde167c2f5a348ee5432"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 63,
+          "output": "5c5d42dcf39f71c0226ca720d8d518db615b5773f038e5e491963f6f47621bbdfb78661d2b177b8e5264eacfd62f397f51ee55470183bc1db12bc0b0707d70"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "f51b71a05f14b6187a584313b87154f5310ae559894e5b11532a87b31ed0e4cf2f0c2b9be78e4573dc83154f28a6f42c14a5d15c264a3d6b50208558e153a2dd90"
+        },
+        {
+          "squeeze": 4,
+          "output": "6b6564e6"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "75b0c4f8514f4bd3996982387a46888198537916cefbdb845f0346628c0d239069"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 64,
+          "output": "5c5d42dcf39f71c0226ca720d8d518db615b5773f038e5e491963f6f47621bbdfb78661d2b177b8e5264eacfd62f397f51ee55470183bc1db12bc0b0707d70a8"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "5143e54fc20650636f9dbbc41704e6b6d8939abd1204fb02999374df877d7b34f37f96774cbacbd45c437ac2e90ccdb1b24a512125a76352f23fbb558d3a9f5d84"
+        },
+        {
+          "squeeze": 4,
+          "output": "dc03a821"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "ada05ef9ab213de351e3ce20d09f190f5575c293852039f1e6c7f6e013f72c6b98"
+        }
+      ]
+    },
+    {
+      "absorbed": 0,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": ""
+        },
+        {
+          "squeeze": 65,
+          "output": "5c5d42dcf39f71c0226ca720d8d518db615b5773f038e5e491963f6f47621bbdfb78661d2b177b8e5264eacfd62f397f51ee55470183bc1db12bc0b0707d70a84c"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "97dca8d5361f374c5ecfbd1acc4697db19d78c5f0db3755cb118496cd8a24e98f542c6fe1826b19b3afb175de4af9cb5f3cd7704ca02a3275b02b79530cedd2ae4"
+        },
+        {
+          "squeeze": 4,
+          "output": "64f81052"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "a3d0a9f9f687a3df0144fece7172cfa36b706b8b5d5e788bc9df153fb3a5579ca7"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "25aee391e61eb10e643db0743961ccff81b1d9a07b52b0c47016a39876dc97db400a1d900b45532ffeb4f25987b2becd9feba75ded1d750a7d916b82e4fd10210c"
+        },
+        {
+          "squeeze": 4,
+          "output": "3f99b9ac"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "c3bf6cfb1c6b49bb725e9111a9dfd4378ee4914c36f48789576148c2e3fba6e3fe"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 1,
+          "output": "6d"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "f114cb66099857a2302916e606489688373be2119de976e91db4e3343eeb821df742b1a5e034c839e4e7d1bac2aa3b31cfddcfea94215f8d3169a601ca72720a3c"
+        },
+        {
+          "squeeze": 4,
+          "output": "4e0db82c"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "c6d285559f708be5ec18a2ca9b8b06d1bb6a6b966476e25db8c675b7f50c6c84a8"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 15,
+          "output": "6d122c3e6d12f14070766e0137792f"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "86ce806e38dcdb63c0a202e84cbaa64f1da29bf83b6319338bfde22488e93b6c9709438d60809fd91063df1f00c9041f4a5b91325d24f0d19f8ca6ae55c6adcb72"
+        },
+        {
+          "squeeze": 4,
+          "output": "78e50ea0"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "6c921dd8a25dd92bda4ff2586fcb99324e9f8fa5b5350b31ad86534886c11f4e06"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 16,
+          "output": "6d122c3e6d12f14070766e0137792fbf"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "8efbec62b0a5395c31fa1bbefd016711d50c418f35c5e51a72f7575867f93323b0ce741875649337b68f24a11ee39661cb0f0fe90c51e75ab00ac2b692bc7c576f"
+        },
+        {
+          "squeeze": 4,
+          "output": "070beed5"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "22e5bf0fc9e566815463fb1e03603bade08477e93364e1f4b20acd4a482071ee31"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 17,
+          "output": "6d122c3e6d12f14070766e0137792fbf1e"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "c55b7e8a8faaea3fd9f5de98c27cd4145addba81e2e18c70a600367ffa1b8c77a5840ef9df196d5bfee005d6a8fa633439ed9930ea7045a35ddbd4b0f3de2bd801"
+        },
+        {
+          "squeeze": 4,
+          "output": "bd9b0d28"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "49deafeac3c9fd89868dd32789f2c9df86783cbe9dc50cd56aee98abbe3d2cedea"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 31,
+          "output": "6d122c3e6d12f14070766e0137792fbf1e0b6919cdb85b711cfbf78f39db5b"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "2cf5619c159851ce9fe7817d784b8c9fd07aad8528bd96da6f6cf179527ce735f133aceea3636389b258e721ff1881d0e911bb4d427f53c724a7d61013ebf71154"
+        },
+        {
+          "squeeze": 4,
+          "output": "864f8d68"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "df90ab8a01b7c70cbff3be4253a5eb90bc743a3ef5c8ccd1677e94c1882306b8b3"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 32,
+          "output": "6d122c3e6d12f14070766e0137792fbf1e0b6919cdb85b711cfbf78f39db5bf8"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "fdf67dde65db5d5efdc70e975a3fd5fa33214592ab80670e5d396d0536121df5f97369ae43c6ec998309b0bdfe03a6e300b6992eb8f0733505b3649d393f67722e"
+        },
+        {
+          "squeeze": 4,
+          "output": "97f32e0c"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "ae3d827a8fc478c779e29685338ff443126a9ff72d6e306436bd1ab47367371cac"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 33,
+          "output": "6d122c3e6d12f14070766e0137792fbf1e0b6919cdb85b711cfbf78f39db5bf8d8"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "891af8d2899056d77d613520c6716a388dd0d470f8df7893f8956a01b5881f7bc4654f5e207e8f93fdb1a97e39370935a5cad166b3084f661e60536abdb3ee0cec"
+        },
+        {
+          "squeeze": 4,
+          "output": "9a69298f"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "a9c4ae6805f52fdfc81eaa806364d841a81deadd457c6b4af1ad3c62ec58ab8928"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 63,
+          "output": "6d122c3e6d12f14070766e0137792fbf1e0b6919cdb85b711cfbf78f39db5bf8d8e4fcde74638d138e933818bc8c645f1f1a9f7e83089c012ad7e3f7bf9870"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "322ee48279f81c66ac6413a6618c8a7598452abdd3fa1e5d33142d2a18b48c48e4f97d90be1d23f19123c0d03d14a9d0273dfa87160efde39272d6fc890bafb76a"
+        },
+        {
+          "squeeze": 4,
+          "output": "ccfe3b37"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "bd88c693f7309042ac6b8c71dd44637c15ac677f7e71f4b37375df69397bb715b9"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 64,
+          "output": "6d122c3e6d12f14070766e0137792fbf1e0b6919cdb85b711cfbf78f39db5bf8d8e4fcde74638d138e933818bc8c645f1f1a9f7e83089c012ad7e3f7bf98702e"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "b948d0e8d09125b55ddfb664ca0361acac755f77f1e4c8d8fc75b479f6fbb06646ef577dbae12ef7cca467a857f45f35ffdcc7c51e99675d4cf960b4d459335d8f"
+        },
+        {
+          "squeeze": 4,
+          "output": "d3e751f9"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "e4270ebe0e549a7b22d34f3b2024e99982b28d1d2a678d4211b0260e37dc745eb4"
+        }
+      ]
+    },
+    {
+      "absorbed": 15,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e"
+        },
+        {
+          "squeeze": 65,
+          "output": "6d122c3e6d12f14070766e0137792fbf1e0b6919cdb85b711cfbf78f39db5bf8d8e4fcde74638d138e933818bc8c645f1f1a9f7e83089c012ad7e3f7bf98702ef1"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "dc2ceba6269af3a09c2b293049faddca6a79d782ce0addeadf5b8ed32df74b28c8e02e3d9bdfdc84825d6917c859c74ebba462cc416b2da89b9cf4f93156f0ea1f"
+        },
+        {
+          "squeeze": 4,
+          "output": "eaa27e25"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "eadefafcc1be6065f9678ab0cdf5a3ed25e40b2683126ee60a96108afd7b9c867f"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "769097cf0527ececdcd7712cff2c46164b4f9cb2afdbb2519d230403f518060e24c8ce1b62c29272c5da8ac492005b07a0cf359326bb08236a78852999d2cbd83a"
+        },
+        {
+          "squeeze": 4,
+          "output": "8c46167e"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "f87054b2d103127b99e8203d144f8c2d924ed11d96cfc12f4b01de36872e301686"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 1,
+          "output": "32"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "9aac3c91978ad9cf7b5deeef6ca7b21ec6f90b3e07e9684733d3c4407ad8d9ac54a5c4ce007efadbbb49dc89a8c3094c0cb7b1324fbfbdf355c3a63e98c38de38a"
+        },
+        {
+          "squeeze": 4,
+          "output": "d1867ecd"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "49a2e6e35a82530a196d83bd7c86e003c7bab5a957e9417859d5cdbea7fa6834b7"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 15,
+          "output": "32bfd0a482f6d2c152c137ce559638"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "49f778da8ae2f129e6688d75348c721021cde7fd50afc161613efddcd40e4e893565a4cfc4aa2c431ae463f28c5dbae3436c8c2731ccf5f43943d832146ff4becd"
+        },
+        {
+          "squeeze": 4,
+          "output": "6e8b8cff"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "9f6b0b04d996beb6a1c3f63783131a6021a466d04bc01cede715168f04d10762d1"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 16,
+          "output": "32bfd0a482f6d2c152c137ce55963884"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "7ad2101f09a7e177f29ff90adac0652daacfd699113b947dcdcf2e3f6b2898ec547604d59d15e8903fcfeaac312478b1c82a2ed05fdb8f639d4181def35f4c1213"
+        },
+        {
+          "squeeze": 4,
+          "output": "1a6dc731"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "3cf975c403bdd4ea0faab200dd7c2fe6424f8938adf3fa0cb3484a529ce464906d"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 17,
+          "output": "32bfd0a482f6d2c152c137ce55963884dc"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a9101b9927ec827cee6764d007cc6e9ee25742a49feb9aa6e3ba141bcd790a0bf83ac8cf0591cf39c1ac732775b699cb9202c76ac234668177153f0b15c0fdf8a1"
+        },
+        {
+          "squeeze": 4,
+          "output": "c3dabfa3"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "689bc5301dcf40d5216f70b06190ad6979c5d2af6eca027d7a6d28d551791d7b3c"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 31,
+          "output": "32bfd0a482f6d2c152c137ce55963884dc8169f4feb7ec6daf14fb616a566f"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a840b9c509d9e2c1a4e766e26e63cf0b51330d1f1cd6e16ee2b4e9f40256dfc6723c26d600599c69ac3eea915cd04963627130546cabde4f66acb5cdbd8f8a44cf"
+        },
+        {
+          "squeeze": 4,
+          "output": "1c8fc4e0"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "6a92bf6f2560d45aad8386f9824bf17501a939156b50962cc92384e979e9dd7e63"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 32,
+          "output": "32bfd0a482f6d2c152c137ce55963884dc8169f4feb7ec6daf14fb616a566f2e"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "0bc9b0c21b5299dc06e656979d6ec75f20a3e4e87ba5a2048095395e7ae923a58a7c248ba5212cd8667f9487753865ddda59c535378a1a48792e13c80762c35768"
+        },
+        {
+          "squeeze": 4,
+          "output": "27fc926b"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "aaf84d9dba38755cecf6dc7d11201e84b05001d45d424f8897c26b6f3936624b01"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 33,
+          "output": "32bfd0a482f6d2c152c137ce55963884dc8169f4feb7ec6daf14fb616a566f2e16"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a9b093c0a905bf13379a52ca29281020d5d620c03f3a7388389c10b71bb7b8f446ce852efe9a8c0b4c9d985f7120c436fea203de32181548094eb3f34b229083e3"
+        },
+        {
+          "squeeze": 4,
+          "output": "a4096cc1"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "a1d5be7f5ddc7d4703c8226a1d86e086d95d55a978f81bccd8bb793f36a0c80726"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 63,
+          "output": "32bfd0a482f6d2c152c137ce55963884dc8169f4feb7ec6daf14fb616a566f2e16d742135ac9c9a3a762355094b75376bfc195558796f4f5f23a3b0bc1e2b8"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "f632138760c12822555ddd94fdf71a29af9d13d677e5e86a4ce66344454f3b15aa41ddd6c5e0c4f673c28f6a91a4bb41a4a8bf6e57c19f0fd69f86c99cbf8ba1b5"
+        },
+        {
+          "squeeze": 4,
+          "output": "6b246d5a"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "eb0a8af145fa06c19024e7e858f6ab5f85f5358db66265508bddf372a17505e264"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 64,
+          "output": "32bfd0a482f6d2c152c137ce55963884dc8169f4feb7ec6daf14fb616a566f2e16d742135ac9c9a3a762355094b75376bfc195558796f4f5f23a3b0bc1e2b887"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "7ab1aa4ca2562a4880910af1a69941cfbc35969814cb92abf38b213f7339cfca45fdaa51ff0007ef4f786a92dbe3113885745d9c55e2a8eb3f2d8282116134297e"
+        },
+        {
+          "squeeze": 4,
+          "output": "36cbf17e"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "81e294be3700e1944850a8195d453b41f03bfbbd2704e97de96b3e012e4e7d74c1"
+        }
+      ]
+    },
+    {
+      "absorbed": 16,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f"
+        },
+        {
+          "squeeze": 65,
+          "output": "32bfd0a482f6d2c152c137ce55963884dc8169f4feb7ec6daf14fb616a566f2e16d742135ac9c9a3a762355094b75376bfc195558796f4f5f23a3b0bc1e2b8877d"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "846b7b32def09afee5666c4b428b9f457f38bc019f5af032fb261b78b986cc6c2b9f7ced9ca463cba4aaa4c194c49aefd02c8da8cbd7c6412ae53e4f714332d22a"
+        },
+        {
+          "squeeze": 4,
+          "output": "685f2d03"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "70ef5cce7303674290507a781fdb6b26562e711a281363aaefc4c407932c7b8bea"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "4b61bae04d618dbbdeb81ac0f55434b85a86471274c6705f7302eecd08b54413f01ee5aeedc9adceb0b2e8cb1066ebf9afd48f73df41e496a5c239c67261f46ab3"
+        },
+        {
+          "squeeze": 4,
+          "output": "84371915"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "d29d2e6e31420c09e716a5225d6013070c5ca5807864cd841474f342c89a1775a4"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 1,
+          "output": "d3"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "dda8a7165a754862ff66bd199e1147459003edd12d66f13129e93febbe3cdc1c560065cb543410c094c433e0833aef27aa2d3a17891c46fc1a598cd2ff09379272"
+        },
+        {
+          "squeeze": 4,
+          "output": "c80d98eb"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "87c2aae8eb18327ed3337303790317c8e431c6214daf880d03773e37fe39680b91"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 15,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c4"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "1a167d2780c62adffb12e0ed94c1d4b0167075294cf7cf6f3d31188d7d66bfb0ddc72dd2cd7e2a9c4b206ffbe223f2e71889249d94393b608edbf83ab0ecfbc0f4"
+        },
+        {
+          "squeeze": 4,
+          "output": "d859fce2"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "e54aa757a472571e8cced2cc99a758f5b11d9e6f7d025097a683802b40b7e980e7"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 16,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c46b"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "78c41add0a087e5e59d510d45d43688e3e9fc2a9b123dc0b3b95d62d9691256a85bc964f26927b214586f0e049af90ab4b867bc50c3ac5e851076cdd90019cc19a"
+        },
+        {
+          "squeeze": 4,
+          "output": "e9b7fcbe"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "4e169ef2201f0335c1e4bd4837f88b75847670586c42b84fcd19f1c40a400fec38"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 17,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c46b6e"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "2f0c3f19ebf86a1e04187700ea3df05eb27275a88ef2430495a1ba56a1a40ed4768e200139dbedd5210779b87b4cb327eb845332811ce1b420ce215dc31e5f56a9"
+        },
+        {
+          "squeeze": 4,
+          "output": "21fac8ae"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "ce580e776513fe338653a9ab6d4fb2f5e5a63be95dc4e914b6f1a3ecb30de7e225"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 31,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c46b6ea8c16198ce574d748e7078934038"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "74daae1036ef682ad377b3b3d94696bab26ff6adbda498df80949534b26c9dae001aa0454365c8a34b450dccdec9c767472526f4c52ce64d7390e537b52a2f8487"
+        },
+        {
+          "squeeze": 4,
+          "output": "ea9714ff"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "a28c30059dfcf3d7020bd42f7f1270309db55275615e0d93a77364f7dd90ae71f9"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 32,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c46b6ea8c16198ce574d748e7078934038a1"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "809b098fefac4c1711402bb4269a76482c34f99499db6c49ad529a528c5549ae3ab6bb5a147fe71494948551a62abb23dcc7c0aa0f39bb0123015a08c3f392a064"
+        },
+        {
+          "squeeze": 4,
+          "output": "f055c83d"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "05181c6096fb50fb57bde83413695aa9da62a38bb57fb676dd2384544ed5d915d5"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 33,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c46b6ea8c16198ce574d748e7078934038a1fc"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "4be623e1a96337e6613650b33ae8e735830299452aac00bf352d8418396952e7304f20c785c05675520902e557d6119021b5afab3e5caac392532a1a4da145daed"
+        },
+        {
+          "squeeze": 4,
+          "output": "4f3573a5"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "894f18856634e5df4adbcec4c549db9a24292654104008558c6b535eaa0bdc9e3a"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 63,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c46b6ea8c16198ce574d748e7078934038a1fc7b5a5f8f570f0d333fce75d2a80c92cba0b8d3f4f4d2bbcdbee68b20670b"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "ac3b187e2db3fd95f51bfc3b6f30c44a4c9cc9e34a387719cb7c9ca36b4d9ddc4ceab802acf21c50f5b39f4e502b41caaedfc3d25367a5f577a6cb979af078fbfa"
+        },
+        {
+          "squeeze": 4,
+          "output": "af414364"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "96331e476077390f607b500302da5d26b8cece340301e546038bf1b48e5e988530"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 64,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c46b6ea8c16198ce574d748e7078934038a1fc7b5a5f8f570f0d333fce75d2a80c92cba0b8d3f4f4d2bbcdbee68b20670bb6"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "b8a132920371a59517a3df6799939a4a20136e79d9c3bde4a9fcb6afc9cb8c75cddcd43223aafc1e02f1f691d7ee5d59a674aacc4d961566dfb1b6cc5d66512e58"
+        },
+        {
+          "squeeze": 4,
+          "output": "017c2132"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "893b7ae447818d7235c4e2ff0b4b9dabad88d2704cc12591baf83004c2e20bb6ba"
+        }
+      ]
+    },
+    {
+      "absorbed": 17,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f10"
+        },
+        {
+          "squeeze": 65,
+          "output": "d3f3cb2c2f9b189fd9459e9d7933c46b6ea8c16198ce574d748e7078934038a1fc7b5a5f8f570f0d333fce75d2a80c92cba0b8d3f4f4d2bbcdbee68b20670bb659"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "40e3e2f639c13e624687199fa41a9734dc70b86bd85331259206ef539d8f4feb833507e4c6a1f6a7cd5942f5ef8aab8b207e7d4497885bfe125659bd06f265e0d0"
+        },
+        {
+          "squeeze": 4,
+          "output": "3a8a5f23"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "14d7533b1c6fa92fb99be1498dc18a2168d457773c1440a71c52c73faa1fdeb69f"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "f46a043a1a34629b12c8380c45ada77bb34de17d969d1afdd0c0117e88f818b762f370fb9fff3e71ba8957d8f741c413e3c8fe6bf9aa1bc5ae31a3fd77203b2b08"
+        },
+        {
+          "squeeze": 4,
+          "output": "b86408fa"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "3373b43f600f20c8214054bb66f5ba832e9612a611a26b2ab9eb31dd580e18f8fe"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 1,
+          "output": "74"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "fe46fea8c8923cab6eab4bd56a1e9ce1327b73d5b1829c35f8a24abf698757225df1c7c012456a7d7c5c7f29f980324698e799b1b8a6d33768a7203de04ea113f3"
+        },
+        {
+          "squeeze": 4,
+          "output": "881d8701"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "6efc782618669b53906858646f13e8016164d042ab8afded4b77a2bcd5617fb2ba"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 15,
+          "output": "74e02a6860cca5be43be241047d412"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "3244f625225eb6dda4766bba0ba3c88fedcdc5c2ec431c8b81e60736270623c5b660679dde47b1ea17649216f9102cc2764491eba3e6fcf1d5e9d624e389328d42"
+        },
+        {
+          "squeeze": 4,
+          "output": "eac241f2"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "00430f69dd368fc068778355f51379b36486c56be9e5b37337e91d9466b4d72dbe"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 16,
+          "output": "74e02a6860cca5be43be241047d412e6"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "09fd343ff13dfee62e50c73dfb82e2b3d31393059b889d436d61f5123c5dacfca34ad263da587cc27a2c12bb02adbe1a584ddc2caffe31d02a69379bc35bb89e9e"
+        },
+        {
+          "squeeze": 4,
+          "output": "3f7e5f0a"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "569a2eda549a8371a93756077512e6f9ee447038c28189a9f2e31769f2768c81b5"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 17,
+          "output": "74e02a6860cca5be43be241047d412e695"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "d9afc271ad6cd015ad2355d46c8f2dd9679d7fd821e5f5b60b2571fa6276f89e4060b5374afc30a41130ad6259988c033432cb3a08c5311e59244959216cb2ab59"
+        },
+        {
+          "squeeze": 4,
+          "output": "5164c68c"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "42192c270d247c1154f925e4c9127e5de4c71704b96b241c846dcbef1b21f66dc2"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 31,
+          "output": "74e02a6860cca5be43be241047d412e69558d4eb82a05fc28cff8f2d0fed13"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "093413b260b8a5d7a02ff37a894b033986b2497b385fd37bb49bb0ed8be3996ec6ca6eadcb0e80f8a6a916af8eb9bfedfe8cbd15317ca9e4287681b47745c1b487"
+        },
+        {
+          "squeeze": 4,
+          "output": "5fc64fbf"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "0fccfb20bfe6987f61af2a0623fafc42a4cce7fa049672e98b07d9f0f18aa30e96"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 32,
+          "output": "74e02a6860cca5be43be241047d412e69558d4eb82a05fc28cff8f2d0fed1377"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "c2842acfa2bd9d14bcb7f1a75c181158ac7e50b3b66a29fd72f99e42558cd81db08b1a8d0bf1b9c6e37860410de8eeb21066f480a9d9b939993026ec1007fc6810"
+        },
+        {
+          "squeeze": 4,
+          "output": "e0c817ba"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "aaac9d50d93af09af2139b16a28f75a6393975c844a51a227eacad2c5f3f9462b8"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 33,
+          "output": "74e02a6860cca5be43be241047d412e69558d4eb82a05fc28cff8f2d0fed137786"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "0c7e8bfc65da6cfef3bfe15d986a0f4685ff86b614baa8dc7b470be683a3f1f0599a17075dcc2268f109d2e1190ca76c30f156b4afdf20a591e8c359eeb3ba7b70"
+        },
+        {
+          "squeeze": 4,
+          "output": "e8773fb8"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "054fd55b53ef38fe63107cf26bdbecdf54da962efb5143e8050d6bec4b2c6a00dc"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 63,
+          "output": "74e02a6860cca5be43be241047d412e69558d4eb82a05fc28cff8f2d0fed137786a42a1d50ca8e828cd87286b1fc82a939183b1be27ed97b233551121f5428"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "4c4177c02f585f4a9f00037a8a67f205d97a9811aaaad287e4f79bc9964a94ffe72fc1e938b94a764155adf4f7b6ece44d81cda7a01def91313966f24a2c521cf3"
+        },
+        {
+          "squeeze": 4,
+          "output": "dffef63a"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "9e3971d481220b919704ec7c482d4f5bb6810effd4efef94fcb1861e5aa2955644"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 64,
+          "output": "74e02a6860cca5be43be241047d412e69558d4eb82a05fc28cff8f2d0fed137786a42a1d50ca8e828cd87286b1fc82a939183b1be27ed97b233551121f5428e3"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "0d086c53a59beaebee93a932cdee39800317fdd86903c2c5bb8e82915ceaaf123b6938833142ce2a9d7559bba4c0f4bcb42c5f1b642572714317a2e161733ce3a7"
+        },
+        {
+          "squeeze": 4,
+          "output": "f3ea6b1a"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "31c4afd3951cbe414530dacd0fb6dcfd7b48fe62bd5acb6f0c76119d88187af13f"
+        }
+      ]
+    },
+    {
+      "absorbed": 55,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30313233343536"
+        },
+        {
+          "squeeze": 65,
+          "output": "74e02a6860cca5be43be241047d412e69558d4eb82a05fc28cff8f2d0fed137786a42a1d50ca8e828cd87286b1fc82a939183b1be27ed97b233551121f5428e387"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "8b16b4d40aa8e5819e60f8e5d89c31c3123f7ef539918f8b861324089be1aef04c3579d8bb1545e45a1cc40f4ff8beb3f3751b5ccfaead9cc257afa7be89bb53c8"
+        },
+        {
+          "squeeze": 4,
+          "output": "20e55ea2"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "df984dc3b9dfb7c404a591675b605d916d6e3f361b7248405387b0ebf8aa203155"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "932e7fc42786a4caca1f2daac152b0e200b5e39d0ab662b006ee354341b29706b3053ad327f7834124e47653646ec9f2da1a2158e6c0f3ef30f91e7ab04bd652e9"
+        },
+        {
+          "squeeze": 4,
+          "output": "d427c824"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "f53b2d4c060fcbfe244b32ae8b6e3f10a5ce72262ce931be6bfec5580e825b4129"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 1,
+          "output": "67"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "215e47365b5ed859693229c5892f1c0193f0da5fca8ab36537fd2ab26cd7520b693668db63c1696aa50b7ed201823fb9cb976f33abb5ce18594725646373e7940c"
+        },
+        {
+          "squeeze": 4,
+          "output": "7ef45e88"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "e149d4f49b477550aa95aa602e2bacf75cf95fff5cef72f6b794240fb8d2906b47"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 15,
+          "output": "67f30f5583cad5e20e29e08d62533a"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a2e4ec2ba480a3f474817b8b3e2a69ea79b69e737e920e6f31ad140a3b20c7da7cda9bfdab82de37b29c4443eef4c7655493cc276ef410c85f0a13728610b5c70e"
+        },
+        {
+          "squeeze": 4,
+          "output": "85db931b"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "c3d3727d892267fe75d7bde00f24a8a3d2618326a9cb740c40363b38fd3b96762b"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 16,
+          "output": "67f30f5583cad5e20e29e08d62533a88"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "06ef8b07a8c1bdfaa41fc7a5b432dca7217e1f2dd48cb07f231629ce2e8bdda7b02f48797a282c1316d10f810aab7e1067f038bdfb729040882fb2ef2f80f21d00"
+        },
+        {
+          "squeeze": 4,
+          "output": "046af6f1"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "4476ab7762c1a08bd4b88223c60922324faf8c5d7a776da5853cb5ac99f84742ee"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 17,
+          "output": "67f30f5583cad5e20e29e08d62533a8840"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "efc720fcfc4ad633a0173f869f4d6c3e06fa4c4a0e76d56cce89d480283b00331f75b0366b73c5aa60ce5610628b20560d179354f7dee97dfdd0c3466a5408628e"
+        },
+        {
+          "squeeze": 4,
+          "output": "89d6346c"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "bec460df5185411fd3de560d67fb0036ee06db40f374cf4a6b7419b752c443af59"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 31,
+          "output": "67f30f5583cad5e20e29e08d62533a8840366f90ff583d318de7c7ae0f4e21"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a4be81ac9b0b0b87484899d8420097b286637111ee30c71ecdc4672eea2703a3100299d70c58e5a41e7b73a726e8cdaf87538f1f9cb17d6e97d0eda3901fede666"
+        },
+        {
+          "squeeze": 4,
+          "output": "024cb04f"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "2aa97404b0f9fb2723544bacfecabf2fafc932531a1da001a3da49591cf3cead6f"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 32,
+          "output": "67f30f5583cad5e20e29e08d62533a8840366f90ff583d318de7c7ae0f4e21cf"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "fe41c038823ef54819071796d59d3d30b62f042fea4ef6bdcc6cc7587881456ab61a5aed39ef15899d94f0122fbe513b3b55fe3f4a01094d352a3b6e565689e88a"
+        },
+        {
+          "squeeze": 4,
+          "output": "cfdfc849"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "133a849b55a05fd1c27613a8a534240a2ad3901b0237dcb85f6cca1e2145314a26"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 33,
+          "output": "67f30f5583cad5e20e29e08d62533a8840366f90ff583d318de7c7ae0f4e21cf0f"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "81fe69de8c278cbb69b69db25ef694e15092ec70f9bd8fadd31050bea34a9beb011254f68023b72cb32711c9a9717b5c2db5706e27907a4e0c5c8c6dbdff82e37b"
+        },
+        {
+          "squeeze": 4,
+          "output": "095c3a49"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "278e90a34be213471facd56b694fe7cf81873fc0a9ae79d063ced01369d2822641"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 63,
+          "output": "67f30f5583cad5e20e29e08d62533a8840366f90ff583d318de7c7ae0f4e21cf0f849458a19c3bd9c2e5796fdad59ea158893401332ae9a5d2e9b80d458286"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "5e31cdeb2bc1ecae90b8ce57a55e452e0ebd629fc862437cf446abe48d09a39be1e08d41a40b3bc0d4fc5c14393738f16b27dc8e59713c565e324fbbfc74a9f14b"
+        },
+        {
+          "squeeze": 4,
+          "output": "69d86029"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "28f1c371c463acc6d786f6f0907c1a1e88b79da7e41fde97fdc6e2272e15517dde"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 64,
+          "output": "67f30f5583cad5e20e29e08d62533a8840366f90ff583d318de7c7ae0f4e21cf0f849458a19c3bd9c2e5796fdad59ea158893401332ae9a5d2e9b80d45828615"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "5a963b6d362c8273736d3ca6292a268baa689dddbbc7d3556c3b8e7b56b81b560c220dfc82073ebaabdd3616a160264d091204648e0081c5fd88cb5d153ab854a9"
+        },
+        {
+          "squeeze": 4,
+          "output": "0f2ad3f4"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "75138ff811a997e1f806a42b81be10d9d916cf342a84643426ba57b90361062324"
+        }
+      ]
+    },
+    {
+      "absorbed": 56,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031323334353637"
+        },
+        {
+          "squeeze": 65,
+          "output": "67f30f5583cad5e20e29e08d62533a8840366f90ff583d318de7c7ae0f4e21cf0f849458a19c3bd9c2e5796fdad59ea158893401332ae9a5d2e9b80d4582861507"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "9f0653940250cb3a70ab7d23252e1776ee8b567325658089c78b9f0f8e615a7ec3f2b5dae4718e0b8dbf1d346431d8953c59e8fff3c5ec2d6cdaafbb109196f2a0"
+        },
+        {
+          "squeeze": 4,
+          "output": "e0d90d75"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "0f59d956645d76d700c545a2eab0977fdbd1047a2723885f555aff0bc227eb6a9a"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "3dce8a27bf287fdbb7a6c7a6c9b4d7b10892484569c0073d476ed1cd32fd9e146e5316e3d54a7f36e3a4ebf462e5ca89ce7b78fc8a6debb5604ffb0625643c112f"
+        },
+        {
+          "squeeze": 4,
+          "output": "27291033"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "64510b37eebed6d4c5eb52dfb2c6ccc8cf95f28f4aadc0df708c4718f0bcfff768"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 1,
+          "output": "e1"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "c8455c97972c3821b2ea4659c5762e051fadca98e627f0e5b51c966b4685c75b97af012b1c05124edba5dc90654ec384dc9da7639fb9aaebf58864f0ecaa3b03f8"
+        },
+        {
+          "squeeze": 4,
+          "output": "9b6d4297"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "4dc241f7a6e7c875841f72c212dc78fd0477ee8dfd1fba01a0472f01216623ea50"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 15,
+          "output": "e1ca67b63ceda76cff46e2fbc2b393"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a7345d817a228fdf7b32bc5bd339f4dd21eabbe2f7a8ee4e1aab20795240ab810d5ab8f533a199eb481ee99c30e9c0f00e8fa7672f65266d24112e0683785bbfbc"
+        },
+        {
+          "squeeze": 4,
+          "output": "6bcfda5d"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "f5cfbc8f7c4f5d3dc0d04d96f61270799a06d2c49a9143940ec41913c76711f8ba"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 16,
+          "output": "e1ca67b63ceda76cff46e2fbc2b3931f"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "fa5c7d6b16d9a53d2de9de7ae20386aea83d1209a7186242d6ce56039d1a5227ae887f8116219279e467a35772b931475242a83ce65a0773fa3dbee6608499535d"
+        },
+        {
+          "squeeze": 4,
+          "output": "24c066b4"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "0a95e6cd5ea62b9151c4494cdb8a510b1ef12da269a9fda552a3c3dc9700df757f"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 17,
+          "output": "e1ca67b63ceda76cff46e2fbc2b3931f4b"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "df3129e8d1da7dd0682353c2881dfe5715ba2f00d7f81c8d28f311de9340ed784320aff040244f204c306d87583ac49bc00be305b7e2026df0eca60afdc627a96b"
+        },
+        {
+          "squeeze": 4,
+          "output": "86e3de30"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "65f0d9d7a9ccca188785462110095b5fdfbb95e5d4e60360e9d7d77df4c60b5c5f"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 31,
+          "output": "e1ca67b63ceda76cff46e2fbc2b3931f4bbebb098a2272a834bbee2144ae28"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a19b25387c72106d1d6a7582374be69fb3793a4551f3e08366407eaf20d771058059fdf41531d9c5c42a1773a2b70a812ab2defd7d03ededf4d94ccce63b83f5d4"
+        },
+        {
+          "squeeze": 4,
+          "output": "ced8677b"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "09581220706dd3f9b812c463bc644771aa7bdb8305ff2bfd93bf9f7031fee7324c"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 32,
+          "output": "e1ca67b63ceda76cff46e2fbc2b3931f4bbebb098a2272a834bbee2144ae28ca"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "0b9665905bfde63e19fcdd845bbe4ff89f1da234c3a2d8ef90129b5a1f69e35c1260130ca72448b51f85cf89f4fbcd5404a8654cd7b34ecb3ca7f4ff6096e0ef2b"
+        },
+        {
+          "squeeze": 4,
+          "output": "6fbc9dee"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "35d9d632d9a1246484408cd55a84dc60ea9bb4815904fae7a7e6056e849ce0329a"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 33,
+          "output": "e1ca67b63ceda76cff46e2fbc2b3931f4bbebb098a2272a834bbee2144ae28ca21"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "d391727e316ff33c0ce5ed5defcf420f29cb82eed078a28ba119ad233086a348fd69e92269d883bb90c5e76e6b7f764b63c66332345d40fc64ece531c2a6412217"
+        },
+        {
+          "squeeze": 4,
+          "output": "cfc531e4"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "0fd25790e33340956e7bd0d3697e5edcba22eeb5c8cda4dd5af508f1818981d431"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 63,
+          "output": "e1ca67b63ceda76cff46e2fbc2b3931f4bbebb098a2272a834bbee2144ae28ca212f1f051750c9045f8781c81497df9a317b20131a41c3aba8c25a7e882b0c"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "98b8798df365d5dade3485526cd550f2bb5c032b13fd1f0a7ec303acb35629d945ddc6d93d12308efc2dd9ee3c29be229bb9627b7ef7581be8e965f6ccacd6d3bd"
+        },
+        {
+          "squeeze": 4,
+          "output": "4ba6ae21"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "0a20ecf7a0450d1fa5379b660a54bf687f4ebe0c6bcc240e56aa7499db0a39a2fe"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 64,
+          "output": "e1ca67b63ceda76cff46e2fbc2b3931f4bbebb098a2272a834bbee2144ae28ca212f1f051750c9045f8781c81497df9a317b20131a41c3aba8c25a7e882b0c8e"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "b07ed50ef8bc053c44e72ede18e5a4bd62fbb5bfea44060d493b2eb6763076f752375e7abfa164113ea0dc3c6803be50d0511f7e82e931a2cb34a8828e0af8c3c7"
+        },
+        {
+          "squeeze": 4,
+          "output": "5db8c64c"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "a8bf76d8ff76eecf7b5311c9fb24b437fa7faa9dd3b471fa270c695fe72bd1fbae"
+        }
+      ]
+    },
+    {
+      "absorbed": 57,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738"
+        },
+        {
+          "squeeze": 65,
+          "output": "e1ca67b63ceda76cff46e2fbc2b3931f4bbebb098a2272a834bbee2144ae28ca212f1f051750c9045f8781c81497df9a317b20131a41c3aba8c25a7e882b0c8ef0"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "1fe0f8f4afbae19120619074d7cf3d31af6e67ead6ec0415aa858b5d0dad6135cb20385620224030ae6da79f952a870c932ec6be7abf65d41c6cd73b9ee6bf5df2"
+        },
+        {
+          "squeeze": 4,
+          "output": "9d770a38"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "07381c54445b6aef03b3f29324d226e2afd5f0433b90c7f17689100cc84fef2a88"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "4fa52353c3324e7f32046f32fcf25e0767fe0455d64db321e50db28892fdceb44493745c97ea00c451276f0da95a58557a433814e6a23bfa17e956b439c011c686"
+        },
+        {
+          "squeeze": 4,
+          "output": "a3d5eb52"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "ca09ec58e5f98821a2f51608d4fbdbf5c2acf0661f41b5da344104e4fcf7ec22c4"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 1,
+          "output": "dc"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "7e0b8734b6ade83aca6f7a171ccc5d2f117749e329021cef1f8a943cf97768e7d7b3cb55ee9286d169e4c2675fa32c6d87813ab355d9659ec7081ed6d07ae7b39a"
+        },
+        {
+          "squeeze": 4,
+          "output": "cb2e8eb3"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "c91265bbfa3a82ba6d1644f923ffc10a356c91a98e7894d5a33b40e317c25c3076"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 15,
+          "output": "dcda038379eb3668452412d1aa8a48"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "1cc5f50f0528068753685f5b8ad0c9ba110ed7260a7ef0b65c558059fbf6d3ee4ac6fcb1e2c2d725666fcf182639fb562593f24983ba5d11af73fce088c240558a"
+        },
+        {
+          "squeeze": 4,
+          "output": "56067ef4"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "be2786ae7ad10dcf79a88675f32926fb5294ce046cd0971b850dbaaa1da0750c26"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 16,
+          "output": "dcda038379eb3668452412d1aa8a48c9"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "235b6cc9f97e56aefd82d1fb3e603466be37b5ad564d91837dbb03b810dd465696d1d8d8723157b676b234cfcb1891d06b06e23c18aa53036e218addb202b9297c"
+        },
+        {
+          "squeeze": 4,
+          "output": "b82a8806"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "8e12c0b1e598c930fc14ed846916517847c4d7e2863ee391129eac1ae075cebe0a"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 17,
+          "output": "dcda038379eb3668452412d1aa8a48c918"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "d108eeae754f7e8e7e8ed40bcad7c6f90c1461791f562b5e8a25914055c71f570f7e8417360e0a19de8a259a2d89ee188740a89453333b587029014ff044a4d4fa"
+        },
+        {
+          "squeeze": 4,
+          "output": "880b9248"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "74e3d2ff6b3eae79babcb803062183423ba5661cabaf0190c1c0d2c4d5466494f3"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 31,
+          "output": "dcda038379eb3668452412d1aa8a48c9181ecc035ab8acd222314ebb2c416d"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "34a6a0452240ef58429ce5133fe1bf2de862213ace1e9ea2ddc0641218b10e69563d90bcc8d8d2977bb637d2467e7b0f406ae23157496f0b6354393d84049994b7"
+        },
+        {
+          "squeeze": 4,
+          "output": "7c832c6f"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "927a70aae95ff754a209f8f62ec3417877d7b379049d0d7ba79f96228e023868dc"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 32,
+          "output": "dcda038379eb3668452412d1aa8a48c9181ecc035ab8acd222314ebb2c416d88"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "d3be69b5f9f18d1db39cebeeaea6aaf69dead3840bea233ee8fe59cdf26f20dc3d87fcfb7b413409c8a581aa441f777d281c2dae4d201d193f62df336e88807af4"
+        },
+        {
+          "squeeze": 4,
+          "output": "e3162584"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "0eee4cd92cfa0d1c237aa8cf843e61c31bf63b35ac8cbd9fd0c66482b41c2d003f"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 33,
+          "output": "dcda038379eb3668452412d1aa8a48c9181ecc035ab8acd222314ebb2c416d88ee"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "7ffc303ed36a3d194bde5fec2f387ca844849e5a8a3e46cd45eccc28383ee488e7f92f70849ff465944cd7d2149acc1e03b91c9a69c2a886a40e3ae877f5438f08"
+        },
+        {
+          "squeeze": 4,
+          "output": "4643f05d"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "fd90bc375319546a1f7fdf15decb233a11df481e96689d535deceab29ec369be6c"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 63,
+          "output": "dcda038379eb3668452412d1aa8a48c9181ecc035ab8acd222314ebb2c416d88ee923301aacbf533c7c811629397bf23607eb2fefbb4b67bf4e00679185546"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "0e6df3eb0df307eae106cf1be730ec346f97d5e018ecaa1fdf1b9746c287ce5654a64185abfe197c9d438835a043eab6e573bad32f6a21bce2935ba95c30754d6f"
+        },
+        {
+          "squeeze": 4,
+          "output": "7387037b"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "54dc0819f331c6fa0f44e9149fe1e858891fa081fcb550136eae73f0ab0ae27ce0"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 64,
+          "output": "dcda038379eb3668452412d1aa8a48c9181ecc035ab8acd222314ebb2c416d88ee923301aacbf533c7c811629397bf23607eb2fefbb4b67bf4e00679185546af"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "48237fe53c8d7dea120514101c9b714d8ebf6d94924aeccc5e6d3ba71e082425213725a0c7179a7702e6d4ec8b9b54924aaf8ce210b45470b03e4285f082a8dffb"
+        },
+        {
+          "squeeze": 4,
+          "output": "d876da0c"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "727e06f6afe3e8565e312c2ae44d2e83df6bdf528a81e02acf9f2ba6506e91b68a"
+        }
+      ]
+    },
+    {
+      "absorbed": 63,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e"
+        },
+        {
+          "squeeze": 65,
+          "output": "dcda038379eb3668452412d1aa8a48c9181ecc035ab8acd222314ebb2c416d88ee923301aacbf533c7c811629397bf23607eb2fefbb4b67bf4e00679185546affa"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "47de8d59200e52ec582b9fdf161f51534967de2147e77deb69f4581667db10d69f87c5eac587e2cba10bf4aa70fc76e64fccb5a58786b0f52db5b671a44b182689"
+        },
+        {
+          "squeeze": 4,
+          "output": "0747b3cf"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "ad12efba976e996204f26e7b10995253aaacd5514a85208ad9d87de2194d2367a3"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "88c9f8105f6c5b9d6b54f1b3da1ebbdde380bd7d41738ba2aa5472a66da73bc3221eeee25056d52b7878476535059d2a1125422c4e462148ca1703a1ef7a66503e"
+        },
+        {
+          "squeeze": 4,
+          "output": "e9e6a5c5"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "b6c10cac7aaf2c405dd379e41472736860430399b7470bbddee1e0382394033e88"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 1,
+          "output": "cc"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a1277f951a219927da34ae494411df7a5cf720d6c85b8ed2ea305881115d6e24ca8d179a9f427e64da04fbac49c4863a32251e9bd5d06b467735582ef2bc46f591"
+        },
+        {
+          "squeeze": 4,
+          "output": "035a90d6"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "008d9f6b56cb0115707d0f841ceaa0cfb08be5f974e614b8da6ef6163e70dbe583"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 15,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "a07d62f59f19bbd6309b3dd102476489bcf8e52cfdfbd07d39b1971ae92d870a69658df0804fce46fd357622d86ac354fa77f129c0735bafb3d02fd79bb1096257"
+        },
+        {
+          "squeeze": 4,
+          "output": "4117889d"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "e4010310cae3379affa7355172a6ed67ec6c8a2762fbce606e8cf24da4111bf633"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 16,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b90"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "5c146539cf5201c856afdd4cab4ccb4d1cbf9390baf690344c579d881d5d695024dae25658d6df797b3b435cdad6c12f61cc7414c44bac8b3d683b81898f028d0e"
+        },
+        {
+          "squeeze": 4,
+          "output": "3dcefd9c"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "8de81fc7a76caca5ed73b8af68f5cc5f0a5c4c671d6dd4cb57ba629126971ab095"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 17,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b90c1"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "3b148ac1b308516d2509527e72ffb44a06ab1de70429e7c303985bdbcea0f0ba8869e1319f697acc03b7c461d9f1df265465eb0612194395d266682e5e1c0d43b0"
+        },
+        {
+          "squeeze": 4,
+          "output": "3afdbdeb"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "912aea70be150fcafd60a3c994c46dfa3e0b67a7d1d8a81e26d60dedf74a312ec3"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 31,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b90c102ac088937feb71a6bc9e9bca91f"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "9b9f456d900f68c453070ca75f9659967c6881bda60fb8df50e28318a36156eb4573a295afaf110d2f016765a9d20dcfda31be50db4ab5e6150c5c103907c64b8d"
+        },
+        {
+          "squeeze": 4,
+          "output": "7ca43d2e"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "e9b3ba390bc208e2da958c9c699f0eed0d98956ec22750a2ffd40c3326657d0f94"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 32,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b90c102ac088937feb71a6bc9e9bca91f25"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "e889ad1a9a478584bfcbacdc15d272dedfd846091a3c06e594d427791fb54c5106cc52746efa6f04a1c3f2035c979766a500a31356928389521d4abf61ec3d4529"
+        },
+        {
+          "squeeze": 4,
+          "output": "537f6e9b"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "a15afef42f3b7656bbda832211f5b4bb15ac1d70aa65ef80c2600fabc9ef58c6c7"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 33,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b90c102ac088937feb71a6bc9e9bca91f25a4"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "5c2e1d3d12c7689e64781ed902853c05962fcf380dd4ea90f2885b75c08ccfd15b9a43d3abeaf48f6fd854605e0a17b218520ee8ada8be57ccfcca901671c71fa1"
+        },
+        {
+          "squeeze": 4,
+          "output": "e8b45cc7"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "dfbde2886a82d22169d8d69a2c416b6ffc94477a7b81de1d3e124815ace3b47cc7"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 63,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b90c102ac088937feb71a6bc9e9bca91f25a49afabeb4707a7529b7bed8acdb8102e3dfa83f54526e87cf4667f6734382"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "5a255292823c8ab0a33a9c0873ad05ef02bc7451a1ee1be3cd12c972117eb9e61417259bd233fcddc3496b0746858b211fce7eb02d8899a3c4634c50de57411a5b"
+        },
+        {
+          "squeeze": 4,
+          "output": "87a5c731"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "9dfa80dd899acef5bbb533d0867d83b1bf35fbd373f602ee655683b6c542a9f8e1"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 64,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b90c102ac088937feb71a6bc9e9bca91f25a49afabeb4707a7529b7bed8acdb8102e3dfa83f54526e87cf4667f67343821f"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "3752d792ba7deb2dc3f0c9d259702dbd5b381400bc9dd9c2587af40abd540e77bb1e1d9f7adcdec5eb0daa6d8191500efdd926ca5dd4e404eec9c5e86cc29737a3"
+        },
+        {
+          "squeeze": 4,
+          "output": "479b2e09"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "1a40328faf43ca0572851d75802713d552eb90c6feea77225045114f3f44cafef1"
+        }
+      ]
+    },
+    {
+      "absorbed": 64,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        },
+        {
+          "squeeze": 65,
+          "output": "cc5e9082a70e7828bcc25d0ff9c95b90c102ac088937feb71a6bc9e9bca91f25a49afabeb4707a7529b7bed8acdb8102e3dfa83f54526e87cf4667f67343821f39"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "1408200ceb38dffb66973022967191a37d3d98c44f7dc79afa0fe66729621a0b474448f470f38f05c842299054598457a2afc8a8ca3ffd98de4683d042a06b3521"
+        },
+        {
+          "squeeze": 4,
+          "output": "4b87112d"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "fdaad51c01442f99509c8c5a23eaeef24476fb64cdf31eb3a3a5171fb8ccddafae"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 0,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 0,
+          "output": ""
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "c9f4a2f36b58c0f7d73abd65be50347b23f698dfed865ef8509f2ac78d6fdcf2e20717ac72c03efdf815c94f117867cc7e9c68e415fa91c79874eee7ca60242d44"
+        },
+        {
+          "squeeze": 4,
+          "output": "c9be7e8a"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "e65053340564749775235b66aa7946374af5acd1264b7dd82b5f9fd0906a16c46f"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 1,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 1,
+          "output": "cc"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "1b8a7a3043a4075f00929b0ed88f9c02492fcde79661ddc92873a2a6a844bcc2ad6de4355203526c48ab6808a29a2bd024482612d963aa182995f38586aff8da20"
+        },
+        {
+          "squeeze": 4,
+          "output": "176054d2"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "68834b744538c86c2b6e1b733f80663f950dab4862c4b29118777df9a1c5ddecdd"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 15,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 15,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "91a1f166d998bbd626022319ca6ebd4b6d49217c0a5a1fffadb48533ae4ec36a1602754e4cb794fcd0ee5307481d9259946f07e94ad8477fe5e5148a0947a6a984"
+        },
+        {
+          "squeeze": 4,
+          "output": "6bb13d7c"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "4e23cc1d23469d5297dd9654e4b6552e7f8d1a4d1299226bcdbd6de1094c8f7b27"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 16,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 16,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5bd"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "f8f0292d44cdc04d66c50083ec5ef4e59ac85a8daa773609d8973af2a17ff5c0f2c73e46e10307c0e583add67e2477755aba969f2318d2ee7f5b98bdd9fb387383"
+        },
+        {
+          "squeeze": 4,
+          "output": "9957d55f"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "0e64679002d5bcb4846d2a114da7607f5abe61b5cb8fc7e1d7aab0c36c2ede8bf7"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 17,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 17,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5bd5d"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "963692b40daa0347b54c8885e342e63a20db683e5d8adcffd015d8d6529107bf36fa2c052ed7143537dc4ca61827bb6bd9b1d723080ddd578fc60af130989198f5"
+        },
+        {
+          "squeeze": 4,
+          "output": "3c01d3d3"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "d311872f75c2de88b1a15eabfe693369efd79dd60917098b50f2b99b42d6af8e9e"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 31,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 31,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5bd5dac788f2dec821797d2bef3849046"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "4e5d6c59717633890d882cce9b12720da30d5d2cab3ae6cd67c01a68706a59284c0d4bca59577252c7a5bc34f2ebe0b2fff33a322e5578317cdfe06686da1ec3d1"
+        },
+        {
+          "squeeze": 4,
+          "output": "9a3b11d8"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "9ececd22df691a9fd6a51d87406a793e98abe275cdaec1ffa208d57f7cda8e0d88"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 32,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 32,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5bd5dac788f2dec821797d2bef3849046fa"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "dce445ca6ff5d2a0d6a79c494b32beca64ab183928d6697ddb5a034a2805ba897e1ba32e2d08e1b94a43e63007fdeeaad92662a7390e9b5dcc2b7bd6ac0a694b6d"
+        },
+        {
+          "squeeze": 4,
+          "output": "c17f29dc"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "92502646ade3546562e765236d3735242c15dba7b9dedb1ea9500550e37a1eed9e"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 33,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 33,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5bd5dac788f2dec821797d2bef3849046fa47"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "03caddc0f8ac1a6b17c80d68f624fc90baebee68685e3e0b649693d7109cb50ae93639f00a46ccdcaec3304ead6ae3e4644ad8f7188dd97fa729c20e0de6ba9733"
+        },
+        {
+          "squeeze": 4,
+          "output": "07d5e246"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "c9b5b5220a7db7703950c8461158ea14665a6132fadf15eeb04baa2d9ed2ae7c5b"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 63,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 63,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5bd5dac788f2dec821797d2bef3849046fa47a7072c03ef649ff0ba2583250116afa19978d6936119478abb519f78c6e1"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "eca44ee75701ef12f76a72c0be0118a395779ee761d4ef826ca5a4613ca191502978d66f947f6f2268a98e4964c584ff5bdc371c467c3e24b7e4e0b6a5c9fbfbe5"
+        },
+        {
+          "squeeze": 4,
+          "output": "fb671668"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "f8a40b093db17690e177e3777474b2d092e6654ea9ed555d42c6719e4c25e6a353"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 64,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 64,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5bd5dac788f2dec821797d2bef3849046fa47a7072c03ef649ff0ba2583250116afa19978d6936119478abb519f78c6e10c"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "3095c735006f4f30d607e776e1c675f1a82d7d3a1037e1f998a070abd1068f901ab4ab76bb5cc768d200b53e6deb77d8490eb6a2e1db42fd55c691ad2e21e0d4a3"
+        },
+        {
+          "squeeze": 4,
+          "output": "6c1b0dd9"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "514d8be94e9b8576a61a91a2024dfc9d05525405cc4d8ed2efa48126f2159f5a45"
+        }
+      ]
+    },
+    {
+      "absorbed": 65,
+      "consumed": 65,
+      "operations": [
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+        },
+        {
+          "squeeze": 65,
+          "output": "cc14d2be8e56db71aa5ec8751c41e5bd5dac788f2dec821797d2bef3849046fa47a7072c03ef649ff0ba2583250116afa19978d6936119478abb519f78c6e10cbd"
+        },
+        {
+          "absorb": ""
+        },
+        {
+          "absorb": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        },
+        {
+          "squeeze": 65,
+          "output": "3f290d060b429dc686fa2f71eaee3a1f9ba86e6579aa0c54683b68458a48816e1ec5d50078e2145a46a8dcc39f6af10fa69fe1f7aaa5c39b282f4a7d835b10a11d"
+        },
+        {
+          "squeeze": 4,
+          "output": "4a252562"
+        },
+        {
+          "absorb": "00000000000000000000000000000000"
+        },
+        {
+          "squeeze": 33,
+          "output": "1f4ff84fbb546224a8aeb1bf92895acb1d1eeda4ecde8192be02a24a51cca9a9fc"
+        }
+      ]
+    }
+  ],
+  "production_traces": [
+    {
+      "name": "w1",
+      "trace_sha256": "2c7b4890619024de65ae147124cb39a39dee393934173286f94b93dad0407148",
+      "fields": 3592,
+      "indices": 232,
+      "full_digest_calls": 3558,
+      "primitive_entries": 10719,
+      "epoch_lengths_mod16": [
+        0,
+        8
+      ]
+    },
+    {
+      "name": "mixed",
+      "trace_sha256": "b1ef3a8f09a527b8c67c20193ff8b3d8c18fe764a2bab3bcf56204315aafa5b1",
+      "fields": 4731,
+      "indices": 232,
+      "full_digest_calls": 4690,
+      "primitive_entries": 13964,
+      "epoch_lengths_mod16": [
+        0,
+        8
+      ]
+    },
+    {
+      "name": "mixed-k5",
+      "trace_sha256": "b1ef3a8f09a527b8c67c20193ff8b3d8c18fe764a2bab3bcf56204315aafa5b1",
+      "fields": 4731,
+      "indices": 232,
+      "full_digest_calls": 4690,
+      "primitive_entries": 13964,
+      "epoch_lengths_mod16": [
+        0,
+        8
+      ]
+    }
+  ],
+  "conflict_ledgers": [
+    {
+      "name": "w1",
+      "adversary_bits": 20,
+      "counters": {
+        "M": 2213839608,
+        "Rg": 16400,
+        "G": 11650558416,
+        "Z": 2212791032,
+        "U_F": 1941759736,
+        "denominator_exclusion": 55927416184
+      },
+      "events": {
+        "output_orbit": "204211908655656419/4824670384888174809315457708695329493886249361068356834977399333660716759323",
+        "earlier_state": "358228717915855258/4824670384888174809315457708695329493886249361068356834977399333660716759323",
+        "old_children": "716457435462737248/4824670384888174809315457708695329493886249361068356834977399333660716759323",
+        "old_buffer_candidates": "358228717731368624/4824670384888174809315457708695329493886249361068356834977399333660716759323",
+        "root_candidates": "15922429835200/14474011154664524427946373126085988481658748083205070504932198000982150277969",
+        "hidden_anchor_guesses": "1074177132529871888/4824670384888174809315457708695329493886249361068356834977399333660716759323",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "65154645021949952/14474011154664524427946373126085943880125815726093670125562730878371275301665"
+      },
+      "total": "209496998905353079721226677067001223698501266360643544015392322396153794619608226963148871120721604125542563778161385799711354042178896944788000842557553/71288134650346800291268306339066832277722074247342516414793468347129858645315339105454479952140027885454820745926820643790018354708072627375145161898847425893941294432366059059560281863618560",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "w1",
+      "adversary_bits": 32,
+      "counters": {
+        "M": 6507758328,
+        "Rg": 16400,
+        "G": 37414070736,
+        "Z": 2212791032,
+        "U_F": 6235678456,
+        "denominator_exclusion": 167569302904
+      },
+      "events": {
+        "output_orbit": "1764621602047733219/4824670384888174809315457708695329493886249361068356834977399333656065014043",
+        "earlier_state": "3381690700772661658/4824670384888174809315457708695329493886249361068356834977399333656065014043",
+        "old_children": "6763381400460696928/4824670384888174809315457708695329493886249361068356834977399333656065014043",
+        "old_buffer_candidates": "3381690700230348464/4824670384888174809315457708695329493886249361068356834977399333656065014043",
+        "root_candidates": "51132563339200/14474011154664524427946373126085988481658748083205070504932198000968195042129",
+        "hidden_anchor_guesses": "3449563341468101648/4824670384888174809315457708695329493886249361068356834977399333656065014043",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "209234648725716992/14474011154664524427946373126085943880125815726093670125562730878370738561825"
+      },
+      "total": "209496998905353079958786527743607676462074159990972562468715668540727093963240069774747804424816738596908288213542863792902396830443461064754807640402033/71288134650346800291268306339066832277722074247342516414793468347058482030872669343400653276326899845283726676119929164654653165260841814470782867646803748713674198452124176369847274097868800",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "w1",
+      "adversary_bits": 64,
+      "counters": {
+        "M": 18446744075922342648,
+        "Rg": 16400,
+        "G": 110680464453901576656,
+        "Z": 2212791032,
+        "U_F": 18446744075650262776,
+        "denominator_exclusion": 479615345972348495224
+      },
+      "events": {
+        "output_orbit": "1090648612187743728082152541937170863/371128491145244216101189054515025345683557643159104371919801181608784554951",
+        "earlier_state": "2181297224343314457894431871580987266/371128491145244216101189054515025345683557643159104371919801181608784554951",
+        "old_children": "4362594448686628915552367024239893216/371128491145244216101189054515025345683557643159104371919801181608784554951",
+        "old_buffer_candidates": "2181297224343314457776183512119946608/371128491145244216101189054515025345683557643159104371919801181608784554951",
+        "root_candidates": "151263301420332154763200/14474011154664524427946373126085988481658748083205070504872246082742597643089",
+        "hidden_anchor_guesses": "10204697465049507759794056208/4824670384888174809315457708695329493886249361068356834957415360914199214363",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "618970019707809598099423232/14474011154664524427946373126085943880125815726093670125560425035362061738785"
+      },
+      "total": "2179989583387084994918313104635812901203907891602055063728572371987287371487181036894588827563111639867704270099996913693809035044085174447126366458033/74181201509205827566356198063545090819689983608056728839216267700642733526068179199411768081749391999125485855909906253746636124566762949707481986530618568109686186172365552276439344087040",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "mixed",
+      "adversary_bits": 20,
+      "counters": {
+        "M": 8538136208,
+        "Rg": 20500,
+        "G": 44757544800,
+        "Z": 8537087632,
+        "U_F": 7459590800,
+        "denominator_exclusion": 215520350968
+      },
+      "events": {
+        "output_orbit": "9112471237227810382/14474011154664524427946373126085988481658748083205070504932198000962201161121",
+        "earlier_state": "5307583526240151884/4824670384888174809315457708695329493886249361068356834977399333654067053707",
+        "old_children": "403107609533820800/183215331071702840860080672482101120020996811179811019049774658240027862799",
+        "old_buffer_candidates": "201553804766910400/183215331071702840860080672482101120020996811179811019049774658240027862799",
+        "root_candidates": "967858300000/183215331071702840860080672482101120020996811179811019049774658240027862799",
+        "hidden_anchor_guesses": "201529051767281600/61071777023900946953360224160700373340332270393270339683258219413342620933",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "500604664492851200/7237005577332262213973186563042905037827312271177410455626547494358472981207"
+      },
+      "total": "34916166484225513379932135619875488919338929942471616698150052746086387128333434268184159954785266730720157998574355395083475039948723575153193312718525/11881355775057800048544717723177695542857783618134979692052792755969634196183728797098494133128254090371929710597725328466070129253405856813216888024781614595963971848030333306363148861702144",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "mixed",
+      "adversary_bits": 32,
+      "counters": {
+        "M": 12832054928,
+        "Rg": 20500,
+        "G": 70521057120,
+        "Z": 8537087632,
+        "U_F": 11753509520,
+        "denominator_exclusion": 327162237688
+      },
+      "events": {
+        "output_orbit": "20582704207797128782/14474011154664524427946373126085988481658748083205070504932198000948245925281",
+        "earlier_state": "739321959658053772/283804140287539694665615159335019381993308785945197460881023490214671488731",
+        "old_children": "75410839878705457280/14474011154664524427946373126085988481658748083205070504932198000948245925281",
+        "old_buffer_candidates": "37705419939352728640/14474011154664524427946373126085988481658748083205070504932198000948245925281",
+        "root_candidates": "120473472580000/14474011154664524427946373126085988481658748083205070504932198000948245925281",
+        "hidden_anchor_guesses": "25085185188946564160/4824670384888174809315457708695329493886249361068356834977399333649415308427",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "788764671900385280/7237005577332262213973186563042905037827312271177410455626547494358204611287"
+      },
+      "total": "34916166484225513483912753304626873074977845818480034385688513892170751846245435581142865419778228257466091884094268466098372362325295298212708452732605/11881355775057800048544717723177695542857783618134979692052792755957738093776617170089523020492732856243423993396544329177271851395823653313829667508255658380119199852672110723273960502329344",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "mixed",
+      "adversary_bits": 64,
+      "counters": {
+        "M": 18446744082246639248,
+        "Rg": 20500,
+        "G": 110680464487008563040,
+        "Z": 8537087632,
+        "U_F": 18446744081168093840,
+        "denominator_exclusion": 479615346131941430008
+      },
+      "events": {
+        "output_orbit": "42535295904487675610309993438550920782/14474011154664524427946373126085988481658748083205070504872246082722648526241",
+        "earlier_state": "1668050819686302714690760532296753292/283804140287539694665615159335019381993308785945197460879847962406326441691",
+        "old_children": "170141183608002876889234202253145516160/14474011154664524427946373126085988481658748083205070504872246082722648526241",
+        "old_buffer_candidates": "85070591804001438444617101126572758080/14474011154664524427946373126085988481658748083205070504872246082722648526241",
+        "root_candidates": "189079126831972961860000/14474011154664524427946373126085988481658748083205070504872246082722648526241",
+        "hidden_anchor_guesses": "39370367686502334508619846720/4824670384888174809315457708695329493886249361068356834957415360907549508747",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "1237940039785914570647797760/7237005577332262213973186563042905037827312271177410455625394572853866199767"
+      },
+      "total": "349161665215773699044252098283693107144701705279098220255953206235198775289665777312992900539468683516403954499539334627886931992493322335475683139063485/11881355775057800048544717723177695542857783618134979692001686908167602241723092314628532783813261149496677698718646207880903296057125580599691282228321633509243470164393766341966071536287744",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "mixed-k5",
+      "adversary_bits": 20,
+      "counters": {
+        "M": 8538136208,
+        "Rg": 20500,
+        "G": 44757544800,
+        "Z": 8537087632,
+        "U_F": 7459590800,
+        "denominator_exclusion": 215520350968
+      },
+      "events": {
+        "output_orbit": "9112471237227810382/14474011154664524427946373126085988481658748083205070504932198000962201161121",
+        "earlier_state": "5307583526240151884/4824670384888174809315457708695329493886249361068356834977399333654067053707",
+        "old_children": "403107609533820800/183215331071702840860080672482101120020996811179811019049774658240027862799",
+        "old_buffer_candidates": "201553804766910400/183215331071702840860080672482101120020996811179811019049774658240027862799",
+        "root_candidates": "967858300000/183215331071702840860080672482101120020996811179811019049774658240027862799",
+        "hidden_anchor_guesses": "201529051767281600/61071777023900946953360224160700373340332270393270339683258219413342620933",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "500604664492851200/7237005577332262213973186563042905037827312271177410455626547494358472981207"
+      },
+      "total": "34916166484225513379932135619875488919338929942471616698150052746086387128333434268184159954785266730720157998574355395083475039948723575153193312718525/11881355775057800048544717723177695542857783618134979692052792755969634196183728797098494133128254090371929710597725328466070129253405856813216888024781614595963971848030333306363148861702144",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "mixed-k5",
+      "adversary_bits": 32,
+      "counters": {
+        "M": 12832054928,
+        "Rg": 20500,
+        "G": 70521057120,
+        "Z": 8537087632,
+        "U_F": 11753509520,
+        "denominator_exclusion": 327162237688
+      },
+      "events": {
+        "output_orbit": "20582704207797128782/14474011154664524427946373126085988481658748083205070504932198000948245925281",
+        "earlier_state": "739321959658053772/283804140287539694665615159335019381993308785945197460881023490214671488731",
+        "old_children": "75410839878705457280/14474011154664524427946373126085988481658748083205070504932198000948245925281",
+        "old_buffer_candidates": "37705419939352728640/14474011154664524427946373126085988481658748083205070504932198000948245925281",
+        "root_candidates": "120473472580000/14474011154664524427946373126085988481658748083205070504932198000948245925281",
+        "hidden_anchor_guesses": "25085185188946564160/4824670384888174809315457708695329493886249361068356834977399333649415308427",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "788764671900385280/7237005577332262213973186563042905037827312271177410455626547494358204611287"
+      },
+      "total": "34916166484225513483912753304626873074977845818480034385688513892170751846245435581142865419778228257466091884094268466098372362325295298212708452732605/11881355775057800048544717723177695542857783618134979692052792755957738093776617170089523020492732856243423993396544329177271851395823653313829667508255658380119199852672110723273960502329344",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "mixed-k5",
+      "adversary_bits": 64,
+      "counters": {
+        "M": 18446744082246639248,
+        "Rg": 20500,
+        "G": 110680464487008563040,
+        "Z": 8537087632,
+        "U_F": 18446744081168093840,
+        "denominator_exclusion": 479615346131941430008
+      },
+      "events": {
+        "output_orbit": "42535295904487675610309993438550920782/14474011154664524427946373126085988481658748083205070504872246082722648526241",
+        "earlier_state": "1668050819686302714690760532296753292/283804140287539694665615159335019381993308785945197460879847962406326441691",
+        "old_children": "170141183608002876889234202253145516160/14474011154664524427946373126085988481658748083205070504872246082722648526241",
+        "old_buffer_candidates": "85070591804001438444617101126572758080/14474011154664524427946373126085988481658748083205070504872246082722648526241",
+        "root_candidates": "189079126831972961860000/14474011154664524427946373126085988481658748083205070504872246082722648526241",
+        "hidden_anchor_guesses": "39370367686502334508619846720/4824670384888174809315457708695329493886249361068356834957415360907549508747",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "1237940039785914570647797760/7237005577332262213973186563042905037827312271177410455625394572853866199767"
+      },
+      "total": "349161665215773699044252098283693107144701705279098220255953206235198775289665777312992900539468683516403954499539334627886931992493322335475683139063485/11881355775057800048544717723177695542857783618134979692001686908167602241723092314628532783813261149496677698718646207880903296057125580599691282228321633509243470164393766341966071536287744",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "typing-100k-k5",
+      "adversary_bits": 20,
+      "counters": {
+        "M": 134426598920,
+        "Rg": 24600,
+        "G": 703433634864,
+        "Z": 134425550344,
+        "U_F": 117238939144,
+        "denominator_exclusion": 3391965711672
+      },
+      "events": {
+        "output_orbit": "2258813812133014820935/14474011154664524427946373126085988481658748083205070504932198000565145491033",
+        "earlier_state": "3940007962562800680850/14474011154664524427946373126085988481658748083205070504932198000565145491033",
+        "old_children": "7880015925058388062240/14474011154664524427946373126085988481658748083205070504932198000565145491033",
+        "old_buffer_candidates": "3940007962529194031120/14474011154664524427946373126085988481658748083205070504932198000565145491033",
+        "root_candidates": "1442038951471200/14474011154664524427946373126085988481658748083205070504932198000565145491033",
+        "hidden_anchor_guesses": "11819931687134193199152/14474011154664524427946373126085988481658748083205070504932198000565145491033",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "251768704720607117312/14474011154664524427946373126083133986230800867577836625060377325510242367551"
+      },
+      "total": "209496998905353227884336502756227750792549815559797062838089109790365892728552066625732174354468069693235466729696199924578312303680002543150860562364391/71288134650346800291268306339052992845639250938157112902782520949277220411041322099503269957670734644609858063414350713421263258446967349790019932744273283189848332423429938468636039418216448",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "typing-100k-k5",
+      "adversary_bits": 32,
+      "counters": {
+        "M": 138720517640,
+        "Rg": 24600,
+        "G": 729197147184,
+        "Z": 134425550344,
+        "U_F": 121532857864,
+        "denominator_exclusion": 3503607598392
+      },
+      "events": {
+        "output_orbit": "2405422751771353831495/14474011154664524427946373126085988481658748083205070504932198000551190255193",
+        "earlier_state": "4214775238325336309650/14474011154664524427946373126085988481658748083205070504932198000551190255193",
+        "old_children": "8429550476581312360480/14474011154664524427946373126085988481658748083205070504932198000551190255193",
+        "old_buffer_candidates": "4214775238290656180240/14474011154664524427946373126085988481658748083205070504932198000551190255193",
+        "root_candidates": "1494854151727200/14474011154664524427946373126085988481658748083205070504932198000551190255193",
+        "hidden_anchor_guesses": "12252840977435496228912/14474011154664524427946373126085988481658748083205070504932198000551190255193",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "260989824957648207872/14474011154664524427946373126083133986230800867577836625060377325509705627711"
+      },
+      "total": "209496998905353236197216654414767955927647374416869818885829775840748637335695662694294905678222094351368436627848732456057611939812765769725472907360231/71288134650346800291268306339052992845639250938157112902782520949205843796598652337449443281857619947840019092203374385739984036719462327506521724121506026520393483971675285039018906052722688",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "typing-100k-k5",
+      "adversary_bits": 64,
+      "counters": {
+        "M": 18446744208135101960,
+        "Rg": 24600,
+        "G": 110680465145684653104,
+        "Z": 134425550344,
+        "U_F": 18446744190947442184,
+        "denominator_exclusion": 479615349308386790712
+      },
+      "events": {
+        "output_orbit": "42535296485045741230226300461432592455/14474011154664524427946373126085988481658748083205070504872246082325592856153",
+        "earlier_state": "85070592890827391613594807044045045650/14474011154664524427946373126085988481658748083205070504872246082325592856153",
+        "old_children": "170141185781654783217966241984022540320/14474011154664524427946373126085988481658748083205070504872246082325592856153",
+        "old_buffer_candidates": "85070592890827391608983120992011270160/14474011154664524427946373126085988481658748083205070504872246082325592856153",
+        "root_candidates": "226894953548653538863200/14474011154664524427946373126085988481658748083205070504872246082325592856153",
+        "hidden_anchor_guesses": "1859785304942321203772490983472/14474011154664524427946373126085988481658748083205070504872246082325592856153",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "39614081508898621717565407232/14474011154664524427946373126083133986230800867577836625058071482501028804671"
+      },
+      "total": "2094970024326695080566669129380724218908007457758084806622774760247467041191076649526490330750644949882242808602991902026855545922918913373151149075101671/71288134650346800291268306339052992845639250938157112902475885862465028684277503204683556455558867580232681334598396195830636513433125947739646815399454400537939055026274766811959916209635328",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "typing-100k",
+      "adversary_bits": 20,
+      "counters": {
+        "M": 268414908096,
+        "Rg": 24600,
+        "G": 1404283936896,
+        "Z": 268413859520,
+        "U_F": 234047322816,
+        "denominator_exclusion": 6772582197224
+      },
+      "events": {
+        "output_orbit": "9005820360989463929640/14474011154664524427946373126085988481658748083205070504932198000142568430339",
+        "earlier_state": "15705447661009974706608/14474011154664524427946373126085988481658748083205070504932198000142568430339",
+        "old_children": "31410895321885741959168/14474011154664524427946373126085988481658748083205070504932198000142568430339",
+        "old_buffer_candidates": "15705447660942870979584/14474011154664524427946373126085988481658748083205070504932198000142568430339",
+        "root_candidates": "2878782070636800/14474011154664524427946373126085988481658748083205070504932198000142568430339",
+        "hidden_anchor_guesses": "47116158920524436106240/14474011154664524427946373126085988481658748083205070504932198000142568430339",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "41884399883794776064/603083798111021851164432213586678312118557872825655002213394948226472711943"
+      },
+      "total": "8729041621056402935822559301599896319308026940149789393751172229453319791899756830332758741911151988216349718535030971234727117871193252746146476196373/2970338943764450012136179430793288905834637643727534582081083513888222168245733640744366706066325746788703150109327854591980644982320918432232258967173344592043233444985924704147239927283712",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "typing-100k",
+      "adversary_bits": 32,
+      "counters": {
+        "M": 272708826816,
+        "Rg": 24600,
+        "G": 1430047449216,
+        "Z": 268413859520,
+        "U_F": 238341241536,
+        "denominator_exclusion": 6884224083944
+      },
+      "events": {
+        "output_orbit": "546839001640340969640/851412420862619083996845478005058145979926357835592382643070470595800776147",
+        "earlier_state": "16249440090356039664048/14474011154664524427946373126085988481658748083205070504932198000128613194499",
+        "old_children": "32498880180575724914688/14474011154664524427946373126085988481658748083205070504932198000128613194499",
+        "old_buffer_candidates": "16249440090287862457344/14474011154664524427946373126085988481658748083205070504932198000128613194499",
+        "root_candidates": "71502372460800/353024662308890839706009100636243621503871904468416353778834097564112516939",
+        "hidden_anchor_guesses": "2822386434858807045120/851412420862619083996845478005058145979926357835592382643070470595800776147",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "42652826570214866944/603083798111021851164432213586678312118557872825655002213394948226450347783"
+      },
+      "total": "8729041621056403623154674820140132907590666359420420590653109854500120911666837506559787257053737386471709933914454143510311853451744054364718273413653/2970338943764450012136179430793288905834637643727534582081083513885248142643955733992123927907446532556679652175364270629772252708298954117573189824370573147278058010861473182744938337533952",
+      "dominated_by_existing_envelope": true
+    },
+    {
+      "name": "typing-100k",
+      "adversary_bits": 64,
+      "counters": {
+        "M": 18446744342123411136,
+        "Rg": 24600,
+        "G": 110680465846534955136,
+        "Z": 268413859520,
+        "U_F": 18446744307755825856,
+        "denominator_exclusion": 479615352689003276264
+      },
+      "events": {
+        "output_orbit": "2502076300173985884522529933752686760/851412420862619083996845478005058145979926357835592382639543887170765635027",
+        "earlier_state": "85070594047423005253918432793407635888/14474011154664524427946373126085988481658748083205070504872246081903015795459",
+        "old_children": "170141188094846010498613493415753566208/14474011154664524427946373126085988481658748083205070504872246081903015795459",
+        "old_buffer_candidates": "85070594047423005249306746707876783104/14474011154664524427946373126085988481658748083205070504872246081903015795459",
+        "root_candidates": "226894954985396658028800/14474011154664524427946373126085988481658748083205070504872246081903015795459",
+        "hidden_anchor_guesses": "218442433906911700931204459520/851412420862619083996845478005058145979926357835592382639543887170765635027",
+        "setup_symmetry": "1/340282366920938463463374607431768211456",
+        "raw_salt_prequery": "1100391159992853211180433408/201027932703673950388144071195559437372852624275218334071099623811474048941"
+      },
+      "total": "29096806381685900103273050984544467720564548370441544911905637740009620137835868465932696283888884122901436693566229632990562364147562136377941160891911/990112981254816670712059810264429635278212547909178194022769017312571393210191506708960356622822881640985970913384289907905077320494743318479512632616246197563141738762708146062808594776064",
+      "dominated_by_existing_envelope": true
+    }
+  ],
+  "sources": {
+    "spec/ietf/check-shared-compression-simulator.py": "c0ca86cdbedb04e0b7b87f8f6a132ac3f4fded7880de630ca2b045ff9923b802",
+    "spec/ietf/check-compiler-map.py": "ae75e07e69f0adb8514fda3af25ddc0fa36ae58cff0da97897b83055ee37dfad",
+    "spec/ietf/check-transcript.py": "9e5d8158364129880f561f8994420b64267b87d80bd504457839fb52c91d5635",
+    "spec/ietf/check-composition-lemmas.py": "86eb0cec6e62aae08ac23aab8bc6d4d0b8d993d854c969a3c90831809d24780e",
+    "spec/ietf/vectors/packed-r8/manifest.json": "a9144e3e26b1dff2d5069af4400b608e917cd9f26f19dbdb47f1b228ba5d8fe3",
+    "experiments/wave62-verifier/src/transcript.rs": "d9dc1dd7132eb0331d99813481a3965fae741292edec610829c0edf773a18ce1",
+    "experiments/wave62-verifier/tests/shared_compression_challenger.rs": "52fbe5efbe2e6ddde97b79143fd1cdda0a36fc4aa7a9a20444a55658ea05b8d0",
+    "experiments/wave61-native-prover/src/lowmem/prove.rs": "68e499c9c94c30d444b928eb7b185577dd518d1ff41d39919eb3db1ad22948db",
+    "build/upstream-binius64-ca91c46/crates/transcript/src/fiat_shamir/hasher_challenger.rs": "1eacc6c2565d40c7f8dedddf103967e4793d22fb60248f3ec483e50c8013cc34"
+  }
+}

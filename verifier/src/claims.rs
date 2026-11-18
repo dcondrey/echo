@@ -106,6 +106,21 @@ fn xi(eq_bits: &[B128]) -> B128 {
         .sum()
 }
 
+fn carry_weight(q: &[B128], p: &[B128]) -> B128 {
+    assert_eq!(q.len(), p.len());
+    let mut suffix = vec![B128::ONE; q.len() + 1];
+    for i in (0..q.len()).rev() {
+        suffix[i] = suffix[i + 1] * (B128::ONE + q[i] + p[i]);
+    }
+    let mut prefix = B128::ONE;
+    let mut sum = B128::ZERO;
+    for i in 0..q.len() {
+        sum += prefix * (B128::ONE + q[i]) * p[i] * suffix[i + 1];
+        prefix *= q[i] * (B128::ONE + p[i]);
+    }
+    sum
+}
+
 /// `W(P) = sum_i mu^i w_i(P)` over the claims, `P` the 7 bit coordinates then the element index.
 pub fn batched_weight(claims: &[Claim], mu: B128, point: &[B128], cols: &Columns) -> B128 {
     let (bits, elems) = point.split_at(LOG_PACKING);
@@ -157,12 +172,10 @@ pub fn batched_weight(claims: &[Claim], mu: B128, point: &[B128], cols: &Columns
                     // of word b takes weight 63 of word b - 1
                     let in_word: B128 = (1..64).map(|j| r.point.bits[j - 1] * eq6[j]).sum();
                     let carry = *carries.entry(Rc::as_ptr(&r.point)).or_insert_with(|| {
-                        let eq_q = eq_scalars(q);
                         let pb: Vec<B128> = std::iter::once(p6)
                             .chain(elems[..lbp - 1].iter().copied())
                             .collect();
-                        let eq_pb = eq_scalars(&pb);
-                        (1..1usize << lbp).map(|b| eq_q[b - 1] * eq_pb[b]).sum()
+                        carry_weight(q, &pb)
                     });
                     in_word * half * in_block + r.point.bits[63] * eq6[0] * carry
                 }
@@ -209,6 +222,32 @@ mod tests {
             total += w * e;
         }
         total
+    }
+
+    #[test]
+    fn carry_weight_matches_dense_cube() {
+        for dim in 0..=8 {
+            for mode in 0..4 {
+                let q: Vec<_> = (0..dim)
+                    .map(|i| match mode {
+                        0 => B128::ZERO,
+                        1 => B128::ONE,
+                        _ => B128::new((3 + i * 7 + mode * 11) as u128),
+                    })
+                    .collect();
+                let p: Vec<_> = (0..dim)
+                    .map(|i| match mode {
+                        0 => B128::ONE,
+                        1 => B128::ZERO,
+                        _ => B128::new((5 + i * 13 + mode * 17) as u128),
+                    })
+                    .collect();
+                let eq_q = eq_scalars(&q);
+                let eq_p = eq_scalars(&p);
+                let expected: B128 = (1..1usize << dim).map(|b| eq_q[b - 1] * eq_p[b]).sum();
+                assert_eq!(carry_weight(&q, &p), expected, "dim {dim} mode {mode}");
+            }
+        }
     }
 
     #[test]

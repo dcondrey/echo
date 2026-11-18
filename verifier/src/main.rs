@@ -33,13 +33,7 @@ fn ms(t: Instant) -> f64 {
 }
 
 fn read_json(path: &str) -> Result<Value> {
-    let bytes = std::fs::read(Path::new(path))?;
-    ensure!(
-        bytes.len() <= export::MAX_EXPORT_BYTES,
-        "export of {} bytes exceeds {}",
-        bytes.len(),
-        export::MAX_EXPORT_BYTES
-    );
+    let bytes = export::read_bounded(Path::new(path), export::MAX_EXPORT_BYTES)?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -53,8 +47,59 @@ fn reject(name: &str, reason: String, extra: Value) -> Result<i32> {
     Ok(1)
 }
 
+fn validate_args(raw: &[String]) -> Result<()> {
+    ensure!(
+        raw.iter().filter(|a| a.as_str() == "--legacy-r7").count() <= 1,
+        "duplicate option --legacy-r7"
+    );
+    let args: Vec<&str> = raw
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--legacy-r7")
+        .collect();
+    if args.get(1) == Some(&"--shape") {
+        ensure!(
+            args.len() == 3 && !args[2].starts_with("--"),
+            "--shape needs exactly one path"
+        );
+        return Ok(());
+    }
+    ensure!(
+        args.len() >= 3 && !args[1].starts_with("--"),
+        "expected EXPORT.json and proof or --digest-only"
+    );
+    if args[2] == "--digest-only" {
+        ensure!(args.len() == 3, "--digest-only takes no other options");
+        return Ok(());
+    }
+    ensure!(!args[2].starts_with("--"), "expected proof path");
+    let (mut flip, mut any) = (false, false);
+    let mut i = 3;
+    while i < args.len() {
+        match args[i] {
+            "--any-description" => {
+                ensure!(!any, "duplicate option --any-description");
+                any = true;
+            }
+            "--flip" => {
+                ensure!(!flip, "duplicate option --flip");
+                let value = args.get(i + 1).context("--flip needs a byte index")?;
+                value
+                    .parse::<usize>()
+                    .context("--flip needs a byte index")?;
+                flip = true;
+                i += 1;
+            }
+            other => bail!("unknown option or argument {other}"),
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 fn run() -> Result<i32> {
     let raw_args: Vec<String> = std::env::args().collect();
+    validate_args(&raw_args)?;
     let legacy_r7 = raw_args.iter().any(|a| a == "--legacy-r7");
     let args: Vec<String> = raw_args
         .into_iter()
@@ -147,7 +192,8 @@ fn run() -> Result<i32> {
             d.rel
         }
     };
-    let mut proof = std::fs::read(&args[2]).context("proof")?;
+    let mut proof =
+        export::read_bounded(Path::new(&args[2]), export::MAX_PROOF_BYTES).context("proof")?;
     let flipped = match args.iter().position(|a| a == "--flip") {
         Some(i) => {
             let at: usize = args
@@ -195,6 +241,43 @@ fn main() {
         Err(e) => {
             eprintln!("error: {e:#}");
             std::process::exit(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod argument_tests {
+    use super::*;
+
+    #[test]
+    fn validates_modes_and_rejects_duplicate_or_unknown_options() {
+        let check =
+            |v: &[&str]| validate_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        for args in [
+            vec!["bin", "export", "proof"],
+            vec![
+                "bin",
+                "export",
+                "proof",
+                "--flip",
+                "0",
+                "--any-description",
+                "--legacy-r7",
+            ],
+            vec!["bin", "export", "--digest-only"],
+            vec!["bin", "--shape", "shape"],
+        ] {
+            assert!(check(&args).is_ok());
+        }
+        for args in [
+            vec!["bin", "export", "proof", "--flp"],
+            vec!["bin", "export", "proof", "--flip", "0", "--flip", "1"],
+            vec!["bin", "export", "proof", "--flip", "--legacy-r7"],
+            vec!["bin", "export", "--digest-only", "--any-description"],
+            vec!["bin", "--shape", "shape", "extra"],
+            vec!["bin", "export", "proof", "--legacy-r7", "--legacy-r7"],
+        ] {
+            assert!(check(&args).is_err());
         }
     }
 }

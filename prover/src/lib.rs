@@ -51,32 +51,20 @@ use rand::CryptoRng;
 
 pub type B128 = Ghash128b;
 
-#[repr(C)]
-struct Timeval {
-    sec: i64,
-    usec: i32,
-}
-#[repr(C)]
-struct Rusage {
-    utime: Timeval,
-    stime: Timeval,
-    maxrss: i64,
-    rest: [i64; 13],
-}
-unsafe extern "C" {
-    fn getrusage(who: i32, usage: *mut Rusage) -> i32;
-}
-
 /// The process's CPU seconds (user plus system) and peak resident set in MiB so far.
 pub fn rusage() -> (f64, f64) {
-    let mut ru = std::mem::MaybeUninit::<Rusage>::uninit();
-    // SAFETY: getrusage fills the whole struct for RUSAGE_SELF (0); the layout matches macOS.
+    let mut ru = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: the platform declaration matches the initialized RUSAGE_SELF output.
     let ru = unsafe {
-        assert_eq!(getrusage(0, ru.as_mut_ptr()), 0);
+        assert_eq!(libc::getrusage(libc::RUSAGE_SELF, ru.as_mut_ptr()), 0);
         ru.assume_init()
     };
-    let t = |tv: &Timeval| tv.sec as f64 + tv.usec as f64 * 1e-6;
-    (t(&ru.utime) + t(&ru.stime), ru.maxrss as f64 / 1048576.0)
+    let t = |tv: &libc::timeval| tv.tv_sec as f64 + tv.tv_usec as f64 * 1e-6;
+    #[cfg(target_os = "macos")]
+    let rss_mib = ru.ru_maxrss as f64 / 1048576.0;
+    #[cfg(not(target_os = "macos"))]
+    let rss_mib = ru.ru_maxrss as f64 / 1024.0;
+    (t(&ru.ru_utime) + t(&ru.ru_stime), rss_mib)
 }
 pub type P = OptimalPackedB128;
 pub type Challenger = HasherChallenger<StdDigest>;

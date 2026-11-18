@@ -134,3 +134,18 @@ fn a_flipped_constant_bit_in_the_description_is_rejected() {
         );
     }
 }
+
+#[test]
+fn bounded_file_read_accepts_limit_and_rejects_larger() {
+    let path = scratch("bounded-file-read.bin");
+    for size in [15, 16, 17] {
+        std::fs::write(&path, vec![7u8; size]).unwrap();
+        let result = echo_wave62_verifier::export::read_bounded(&path, 16);
+        if size <= 16 {
+            assert_eq!(result.unwrap(), vec![7u8; size]);
+        } else {
+            assert!(result.is_err());
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}

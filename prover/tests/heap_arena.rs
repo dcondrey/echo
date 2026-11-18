@@ -65,3 +65,48 @@ fn a_panic_inside_the_build_stops_bumping() {
     drop(unsafe { Frozen::new(1 << 20, || build(10)) });
     assert_eq!(kept, build(500));
 }
+
+#[test]
+fn concurrent_arenas_and_ordinary_allocations_remain_valid() {
+    let threads: Vec<_> = (0..12)
+        .map(|t| {
+            std::thread::spawn(move || {
+                for i in 0..80 {
+                    let outside = vec![t as u8; 1000 + i];
+                    // SAFETY: the closure keeps no allocation outside its result.
+                    let value = unsafe { Frozen::new(1 << 16, || build(300)) };
+                    assert_eq!(value.len(), 300);
+                    assert!(outside.iter().all(|&b| b == t as u8));
+                    drop(value);
+                    assert!(outside.iter().all(|&b| b == t as u8));
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}
+
+#[test]
+fn reserve_rounding_and_overflow_fall_back_safely() {
+    for reserve in [0, (1 << 14) - 1, 1 << 14, (1 << 14) + 1, usize::MAX] {
+        // SAFETY: the closure keeps no allocation outside its result.
+        let value = unsafe { Frozen::new(reserve, || build(30)) };
+        assert_eq!(*value, build(30));
+    }
+}
+
+#[test]
+fn panic_payload_can_outlive_the_build() {
+    let result = std::panic::catch_unwind(|| {
+        // SAFETY: the only escaped allocation is the panic payload, for which the arena is retained.
+        unsafe {
+            Frozen::new(1 << 16, || -> () {
+                std::panic::panic_any(vec![0x5au8; 1024]);
+            })
+        }
+    });
+    let payload = result.err().unwrap().downcast::<Vec<u8>>().unwrap();
+    assert_eq!(*payload, vec![0x5au8; 1024]);
+}

@@ -1,6 +1,6 @@
-# Clean-room verifier of the packed relation protocol, written from the draft
+# Separate verifier of the packed relation protocol, implemented from the draft
 # (spec/ietf/draft-condrey-echo-edit-proof.md, "Packed Relation Protocol" and "Proof Format").
-# Its verification arithmetic is independent of proof generation and uses no Binius crates.
+# It uses no Binius crates; portable field arithmetic attribution is in src/field.rs.
 # Field arithmetic, transcript, ring switch, Merkle trees and FRI implement the draft directly.
 [package]
 name = "echo-wave62-verifier"
@@ -11,11 +11,20 @@ publish = false
 
 [workspace]
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+wasm = ["dep:wasm-bindgen"]
+
 [dependencies]
 anyhow = "=1.0.102"
 ed25519-dalek = { version = "=2.1.1", default-features = false, features = ["std", "zeroize"] }
 serde_json = "=1.0.151"
 sha2 = "=0.11.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "=0.2.126", optional = true }
 
 [profile.release]
 opt-level = 3

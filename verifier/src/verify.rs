@@ -98,6 +98,7 @@ pub fn verify(rel: &Relation, proof: Vec<u8>) -> Result<Report> {
 }
 
 pub fn verify_profile(rel: &Relation, proof: Vec<u8>, salted: bool) -> Result<Report> {
+    crate::export::check_constant_row0(&rel.row0.terms, &rel.row0.konst)?;
     // step 1: the device's checkpoint signatures
     let checkpoints = device::verify(rel)?;
     // extra cells: each lookup's tree, then each constrained domain's AND-check, then each chain

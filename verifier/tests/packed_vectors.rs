@@ -11,6 +11,24 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn constant_only_false_relation_is_rejected_before_the_proof() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed-r8");
+    let mut doc: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("w1.public.json")).unwrap()).unwrap();
+    doc["row0"] = serde_json::json!({"terms": [], "konst": [0]});
+    let rel = echo_wave62_verifier::export::parse(&doc).unwrap();
+    for salted in [false, true] {
+        let err = echo_wave62_verifier::verify::verify_profile(&rel, vec![], salted)
+            .err()
+            .expect("a constant-only false equation must reject");
+        assert!(
+            err.to_string()
+                .contains("inconsistent constant-only equation")
+        );
+    }
+}
+
+#[test]
 fn committed_packed_vectors_verify_against_the_derived_relation() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors/packed");
     let manifest: Value =
@@ -117,6 +135,21 @@ fn salted_r8_vector_verifies_and_binds_every_salt_byte() {
         let result: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(result["description_agrees"], true);
         assert_eq!(result["profile"], "r8");
+        let public_bytes = std::fs::read(&public).unwrap();
+        let doc: Value = serde_json::from_slice(&public_bytes).unwrap();
+        let key = echo_wave62_verifier::device::parse(&doc["device"])
+            .unwrap()
+            .public_key;
+        let report = echo_wave62_verifier::api::verify_r8(
+            &public_bytes,
+            std::fs::read(&proof).unwrap(),
+            &key,
+        )
+        .unwrap();
+        assert_eq!(
+            report.description.as_slice(),
+            hex_bytes(vector["description_sha256"].as_str().unwrap())
+        );
     }
     let vector = &manifest["vectors"][0];
     let public = dir.join("w1.public.json");
@@ -139,4 +172,42 @@ fn salted_r8_vector_verifies_and_binds_every_salt_byte() {
             "{result}"
         );
     }
+}
+
+fn hex_bytes(s: &str) -> Vec<u8> {
+    s.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+#[test]
+fn r8_api_rejects_untrusted_keys_descriptions_and_legacy_proofs() {
+    use echo_wave62_verifier::{api::verify_r8, device};
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/ietf/vectors");
+    let current = root.join("packed-r8");
+    let public = std::fs::read(current.join("w1.public.json")).unwrap();
+    let proof = std::fs::read(current.join("w1.proof")).unwrap();
+    let mut doc: Value = serde_json::from_slice(&public).unwrap();
+    let key = device::parse(&doc["device"]).unwrap().public_key;
+    let mut wrong_key = key;
+    wrong_key[0] ^= 1;
+    let error = verify_r8(&public, proof.clone(), &wrong_key).err().unwrap();
+    assert!(error.to_string().contains("unexpected device public key"));
+
+    let bit = &mut doc["domains"]["step"]["relations"][0]["c"]["k"];
+    *bit = (1 - bit.as_u64().unwrap()).into();
+    assert!(verify_r8(&serde_json::to_vec(&doc).unwrap(), proof, &key).is_err());
+
+    let legacy = root.join("packed");
+    assert!(
+        verify_r8(
+            &std::fs::read(legacy.join("w1.public.json")).unwrap(),
+            std::fs::read(legacy.join("w1.proof")).unwrap(),
+            &key,
+        )
+        .is_err()
+    );
 }

@@ -12,7 +12,10 @@
 //! after it is freed.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicUsize,
+    Ordering::{Acquire, Relaxed, Release},
+};
 
 pub struct Counting;
 
@@ -56,6 +59,25 @@ const ARENA_SLOTS: usize = 8;
 static ARENA_RANGES: [(AtomicUsize, AtomicUsize); ARENA_SLOTS] =
     [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; ARENA_SLOTS];
 static ARENAS: AtomicUsize = AtomicUsize::new(0);
+static ARENA_LOCK: AtomicBool = AtomicBool::new(false);
+
+struct ArenaLock;
+impl ArenaLock {
+    fn acquire() -> Self {
+        while ARENA_LOCK
+            .compare_exchange_weak(false, true, Acquire, Relaxed)
+            .is_err()
+        {
+            std::hint::spin_loop();
+        }
+        Self
+    }
+}
+impl Drop for ArenaLock {
+    fn drop(&mut self) {
+        ARENA_LOCK.store(false, Release);
+    }
+}
 
 std::thread_local! {
     /// This thread's bump position and end while it runs a [`Frozen::new`] parse, else `(0, 0)`.
@@ -64,11 +86,14 @@ std::thread_local! {
 
 /// Whether `p` lies in a live arena (its blocks are freed only by unmapping the arena).
 fn in_arena(p: *mut u8) -> bool {
-    ARENAS.load(Relaxed) != 0
-        && ARENA_RANGES.iter().any(|(lo, hi)| {
-            let p = p as usize;
-            p >= lo.load(Relaxed) && p < hi.load(Relaxed)
-        })
+    if ARENAS.load(Acquire) == 0 {
+        return false;
+    }
+    let _lock = ArenaLock::acquire();
+    ARENA_RANGES.iter().any(|(lo, hi)| {
+        let p = p as usize;
+        p >= lo.load(Relaxed) && p < hi.load(Relaxed)
+    })
 }
 
 /// A block from this thread's arena, or null when it runs none or the arena is full.
@@ -78,7 +103,10 @@ fn bump(layout: &Layout) -> *mut u8 {
         if cur == 0 {
             return std::ptr::null_mut();
         }
-        let start = (cur + layout.align() - 1) & !(layout.align() - 1);
+        let Some(aligned) = cur.checked_add(layout.align() - 1) else {
+            return std::ptr::null_mut();
+        };
+        let start = aligned & !(layout.align() - 1);
         match start.checked_add(layout.size()) {
             Some(next) if next <= end => {
                 b.set((next, end));
@@ -177,38 +205,54 @@ pub struct Frozen<T> {
 impl<T> Frozen<T> {
     /// Runs `f` on this thread with its allocations in a new arena of `reserve` bytes (address
     /// space; only touched pages become resident). Allocations past `reserve` fall back to the
-    /// ordinary allocator.
+    /// ordinary allocator. If `f` panics, the arena stays mapped and occupies a slot because a
+    /// panic payload may retain an arena allocation. At most eight such arenas can be retained;
+    /// later calls fall back to the ordinary allocator.
     ///
     /// # Safety
     /// `f` keeps no block it allocates except through its return value (no globals, thread
-    /// locals or other threads), and must not run a nested `Frozen::new`.
+    /// locals or other threads), and must not run a nested `Frozen::new`. For the entire
+    /// lifetime of the returned `Frozen`, its value must not allow arena-backed allocations to
+    /// escape, including through interior mutability, and all such allocations must be dropped
+    /// with the value. A panic payload may retain allocations; on unwind its arena is retained
+    /// to keep those allocations valid.
     pub unsafe fn new(reserve: usize, f: impl FnOnce() -> T) -> Self {
-        let reserve = reserve.next_multiple_of(1 << 14);
-        // SAFETY: as in `map`.
-        let base = unsafe { map(reserve) } as usize;
+        BUMP.with(|b| assert_eq!(b.get().0, 0, "nested Frozen::new"));
+        let reserve = reserve.checked_next_multiple_of(1 << 14).unwrap_or(0);
+        // SAFETY: as in `map`; a zero or unrepresentable reserve falls back to malloc.
+        let base = if reserve == 0 {
+            0
+        } else {
+            unsafe { map(reserve) as usize }
+        };
+        let end = base.checked_add(reserve);
         let slot = if base == 0 {
             None
+        } else if let Some(end) = end {
+            let _lock = ArenaLock::acquire();
+            let slot = ARENA_RANGES
+                .iter()
+                .position(|(lo, _)| lo.load(Relaxed) == 0);
+            if let Some(slot) = slot {
+                let (lo, hi) = &ARENA_RANGES[slot];
+                lo.store(base, Relaxed);
+                hi.store(end, Relaxed);
+                ARENAS.fetch_add(1, Release);
+            }
+            slot.map(|slot| (slot, end))
         } else {
-            ARENA_RANGES.iter().position(|(lo, hi)| {
-                lo.compare_exchange(0, base, Relaxed, Relaxed).is_ok() && {
-                    hi.store(base + reserve, Relaxed);
-                    true
-                }
-            })
+            None
         };
         let arena = match slot {
-            Some(s) => {
-                ARENAS.fetch_add(1, Relaxed);
-                BUMP.with(|b| {
-                    assert_eq!(b.get().0, 0, "nested Frozen::new");
-                    b.set((base, base + reserve));
-                });
+            Some((s, end)) => {
+                BUMP.with(|b| b.set((base, end)));
                 Some((s, base, reserve))
             }
             None => {
                 if base != 0 {
                     // SAFETY: mapped above and never handed out.
-                    unsafe { libc::munmap(base as *mut libc::c_void, reserve) };
+                    let rc = unsafe { libc::munmap(base as *mut libc::c_void, reserve) };
+                    assert_eq!(rc, 0, "munmap of an unused arena failed");
                 }
                 None
             }
@@ -242,10 +286,13 @@ impl<T> Drop for Frozen<T> {
         // SAFETY: dropped once, here; its arena blocks become no-op frees.
         unsafe { std::mem::ManuallyDrop::drop(&mut self.value) };
         if let Some((slot, base, size)) = self.arena {
-            let (lo, hi) = &ARENA_RANGES[slot];
-            hi.store(0, Relaxed);
-            lo.store(0, Relaxed);
-            ARENAS.fetch_sub(1, Relaxed);
+            {
+                let _lock = ArenaLock::acquire();
+                let (lo, hi) = &ARENA_RANGES[slot];
+                lo.store(0, Relaxed);
+                hi.store(0, Relaxed);
+                ARENAS.fetch_sub(1, Release);
+            }
             // SAFETY: the arena's blocks all belonged to `value` (the contract of `new`), which
             // is gone.
             let rc = unsafe { libc::munmap(base as *mut libc::c_void, size) };

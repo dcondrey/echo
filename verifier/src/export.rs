@@ -47,6 +47,20 @@ pub struct Row0 {
     pub konst: Vec<u32>,
 }
 
+pub fn check_constant_row0(terms: &[(usize, usize, u32)], konst: &[u32]) -> Result<()> {
+    if !terms.is_empty() {
+        return Ok(());
+    }
+    let mut odd = std::collections::BTreeSet::new();
+    for &equation in konst {
+        if !odd.insert(equation) {
+            odd.remove(&equation);
+        }
+    }
+    ensure!(odd.is_empty(), "row0: inconsistent constant-only equation");
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Domain {
     pub name: String,
@@ -123,13 +137,15 @@ fn parse_form(f: &Value, n_cols: usize) -> Result<Form> {
         .context("form terms")?
         .iter()
         .map(|t| {
-            let c = u64_of(&t[0], "column")? as usize;
+            let c = usize::try_from(u64_of(&t[0], "column")?).context("column overflow")?;
             let s = u64_of(&t[1], "shift")?;
             ensure!(c < n_cols && s <= 1, "read ({c}, {s}) out of range");
             Ok((c, s as u8))
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok((reads, f["k"].as_u64() == Some(1)))
+    let k = f["k"].as_u64().context("form constant")?;
+    ensure!(k <= 1, "form constant is not a bit");
+    Ok((reads, k == 1))
 }
 
 /// Object keys in byte order: the statement's order for domains and fields.
@@ -148,6 +164,8 @@ fn sorted_keys(v: &Value, what: &str) -> Result<Vec<String>> {
 /// rows (`2^(6 + MAX_LB)`) and columns of a domain, its relations, the domain and lookup counts,
 /// and the column cells of all domains together (the 100,000-event layouts have about 2^31).
 pub const MAX_EXPORT_BYTES: usize = 1 << 28;
+/// Maximum proof size accepted by the release API and CLI.
+pub const MAX_PROOF_BYTES: usize = 2 << 20;
 pub const MAX_LB: usize = 24;
 pub const MAX_COLS: usize = 1 << 16;
 pub const MAX_RELS: usize = 1 << 20;
@@ -155,13 +173,22 @@ pub const MAX_DOMAINS: usize = 256;
 pub const MAX_LOOKUPS: usize = 256;
 pub const MAX_CELLS: u128 = 1 << 36;
 
+/// Read at most `limit` bytes, including for files that grow while being read.
+pub fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let cap = u64::try_from(limit)?
+        .checked_add(1)
+        .context("file limit overflow")?;
+    std::fs::File::open(path)?
+        .take(cap)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= limit, "file exceeds {limit} bytes");
+    Ok(bytes)
+}
+
 pub fn load(path: &Path) -> Result<Relation> {
-    let bytes = std::fs::read(path)?;
-    ensure!(
-        bytes.len() <= MAX_EXPORT_BYTES,
-        "export of {} bytes exceeds {MAX_EXPORT_BYTES}",
-        bytes.len()
-    );
+    let bytes = read_bounded(path, MAX_EXPORT_BYTES)?;
     parse(&serde_json::from_slice(&bytes)?)
 }
 
@@ -325,10 +352,13 @@ fn parse_chains(doc: &Value, domains: &mut [Domain]) -> Result<()> {
         let di = domain_index(domains, &ch["domain"])?;
         let fin = domain_index(domains, &ch["fin"])?;
         let col = |k: &str| ch[k].as_u64().with_context(|| format!("chain {k}"));
-        let (inp, block) = (col("in")? as usize, col("block")? as usize);
+        let inp = usize::try_from(col("in")?).context("chain input column overflow")?;
+        let block = usize::try_from(col("block")?).context("chain block column overflow")?;
         let d = &domains[di];
         let committed = |from: usize, n: usize| {
-            from + n <= d.n_cols && d.transparent[from..from + n].iter().all(Option::is_none)
+            from.checked_add(n).is_some_and(|end| {
+                end <= d.n_cols && d.transparent[from..end].iter().all(Option::is_none)
+            })
         };
         ensure!(
             committed(inp, crate::chain::STATE_BITS) && committed(block, crate::chain::RATE_BITS),
@@ -358,19 +388,19 @@ fn parse_row0(doc: &Value, domains: &[Domain]) -> Result<Row0> {
     let mut row0 = Row0::default();
     for t in doc["row0"]["terms"].as_array().unwrap_or(&empty) {
         let di = domain_index(domains, &t[0])?;
-        let c = u64_of(&t[1], "row0 column")? as usize;
+        let c = usize::try_from(u64_of(&t[1], "row0 column")?).context("row0 column overflow")?;
         ensure!(
             c < domains[di].n_cols,
             "row0: column {c} of {}",
             domains[di].name
         );
         let e = u64_of(&t[2], "row0 equation")?;
-        ensure!(e < u64::from(u32::MAX), "row0: equation {e}");
+        ensure!(e < MAX_RELS as u64, "row0: equation {e} exceeds limit");
         row0.terms.push((di, c, e as u32));
     }
     for e in doc["row0"]["konst"].as_array().unwrap_or(&empty) {
         let e = u64_of(e, "row0 constant")?;
-        ensure!(e < u64::from(u32::MAX), "row0: equation {e}");
+        ensure!(e < MAX_RELS as u64, "row0: equation {e} exceeds limit");
         row0.konst.push(e as u32);
     }
     Ok(row0)
@@ -460,7 +490,7 @@ fn parse_lookups(doc: &Value, domains: &[Domain]) -> Result<Vec<Lookup>> {
                 sides[1].push(Block {
                     set: sets.len() - 1,
                     gate: Some(parse_form(m, domains[d].n_cols)?),
-                    twist: k as u32,
+                    twist: u32::try_from(k).context("lookup multiplicity index overflow")?,
                     rows_log: None,
                 });
             }
@@ -477,10 +507,13 @@ fn parse_lookups(doc: &Value, domains: &[Domain]) -> Result<Vec<Lookup>> {
                     .iter()
                     .map(|b| b.as_u64() == Some(1))
                     .collect(),
-                addr: (at(&r["addr"], 0)? as usize, at(&r["addr"], 1)? as usize),
+                addr: (
+                    usize::try_from(at(&r["addr"], 0)?)?,
+                    usize::try_from(at(&r["addr"], 1)?)?,
+                ),
                 ts: (
-                    at(&r["ts"], 0)? as usize,
-                    at(&r["ts"], 1)? as usize,
+                    usize::try_from(at(&r["ts"], 0)?)?,
+                    usize::try_from(at(&r["ts"], 1)?)?,
                     at(&r["ts"], 2)?,
                 ),
             });
@@ -500,8 +533,11 @@ fn parse_lookups(doc: &Value, domains: &[Domain]) -> Result<Vec<Lookup>> {
         for r in &public {
             ensure!(
                 r.value.len() == width
-                    && r.addr.0 + r.addr.1 <= width
-                    && r.ts.0 + r.ts.1 <= width
+                    && r.addr
+                        .0
+                        .checked_add(r.addr.1)
+                        .is_some_and(|end| end <= width)
+                    && r.ts.0.checked_add(r.ts.1).is_some_and(|end| end <= width)
                     && r.addr.1 <= 64
                     && r.ts.1 <= 64,
                 "{name}: public run layout"
@@ -530,6 +566,45 @@ mod tests {
                 "relations": []}},
             "device": {"algorithm": "Ed25519", "public_key": "00".repeat(32), "signatures": []}
         })
+    }
+
+    #[test]
+    fn forms_require_a_bit_constant() {
+        for k in [json!(0), json!(1)] {
+            assert!(parse_form(&json!({"t": [], "k": k}), 0).is_ok());
+        }
+        for k in [json!(2), json!(null), json!(true), json!(-1)] {
+            assert!(parse_form(&json!({"t": [], "k": k}), 0).is_err());
+        }
+    }
+
+    #[test]
+    fn row0_equation_index_is_bounded() {
+        for e in [MAX_RELS - 1, MAX_RELS, MAX_RELS + 1] {
+            let mut value = doc(128, 1);
+            value["row0"] = json!({"terms": [["d", 0, e]], "konst": []});
+            assert_eq!(parse(&value).is_ok(), e < MAX_RELS);
+        }
+    }
+
+    #[test]
+    fn constant_only_row0_checks_each_equation_over_gf2() {
+        for constants in [vec![], vec![0, 0], vec![0, 1, 0, 1]] {
+            assert!(check_constant_row0(&[], &constants).is_ok());
+        }
+        for constants in [vec![0], vec![0, 1], vec![0, 0, 0]] {
+            assert!(check_constant_row0(&[], &constants).is_err());
+        }
+        assert!(check_constant_row0(&[(0, 0, 0)], &[0]).is_ok());
+    }
+
+    #[test]
+    fn oversized_form_and_chain_indices_are_rejected() {
+        assert!(parse_form(&json!({"t": [[u64::MAX, 0]], "k": 0}), 1).is_err());
+        let mut value = doc(2048, 1);
+        value["domains"]["fin"] = value["domains"]["d"].clone();
+        value["chains"] = json!([{"domain": "d", "fin": "fin", "in": u64::MAX, "block": 0}]);
+        assert!(parse(&value).is_err());
     }
 
     #[test]

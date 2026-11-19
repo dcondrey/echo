@@ -31,7 +31,11 @@ Echo and his proof state different things (process versus signer). Neither repla
   events (diagnostic, uncalibrated), so Echo travels as its own assertion, never as an in-place
   signature replacement.
 
-## Open design obligations (not done)
+## Open design obligations
+
+Proposed resolutions for obligations 1 to 5 are in [c2pa-binding-design.md](c2pa-binding-design.md); they are
+design only and not implemented.
+
 
 1. **Blinded public statement.** r8 publishes session, key, checkpoint values, E, C, step budget,
    checkpoint-list size, live-piece count, record-chain rows, final text and selection. Disclosed

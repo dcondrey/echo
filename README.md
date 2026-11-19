@@ -53,12 +53,12 @@ and a proof of a declared history does not establish human authorship.
 - **Not claimed:** human authorship, truthful capture, key authorization, revocation.
 - **C2PA:** a proposed way to carry the proof as a disclosable assertion next to Christian Paquin's
   [signer-privacy work](https://github.com/christianpaquin/c2pa-signer-privacy) is in
-  [docs/c2pa-integration.md](docs/c2pa-integration.md). The public statement still needs blinding.
+  [docs/c2pa-integration.md](docs/c2pa-integration.md), with proposed resolutions of its open design questions (linkability, signature stack, asset binding, timestamps) in [docs/c2pa-binding-design.md](docs/c2pa-binding-design.md). Design only; not implemented.
 
 ## Reading order
 
 1. [docs/mission.md](docs/mission.md): objective, decisions, open work.
-2. [docs/c2pa-integration.md](docs/c2pa-integration.md): how this relates to C2PA signer privacy.
+2. [docs/c2pa-integration.md](docs/c2pa-integration.md) and [docs/c2pa-binding-design.md](docs/c2pa-binding-design.md): how this relates to C2PA signer privacy, and what we propose.
 3. [docs/security-model.md](docs/security-model.md): the attacker model and what a verified history does not show.
 4. [docs/value-assessment.md](docs/value-assessment.md): prior art and whether this is worth building.
 5. [spec/draft-condrey-echo-edit-proof.md](spec/draft-condrey-echo-edit-proof.md): the relation and proof format.
